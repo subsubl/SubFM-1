@@ -186,10 +186,13 @@ code {
   mask-image: linear-gradient(180deg, #000 0%, #000 38%, transparent 78%);
   -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 38%, transparent 78%);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .hub-hero::before { animation: grid-breathe 14s ease-in-out infinite; }
-  @keyframes grid-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
-}
+/* Round-2 A/B (measured, same session): the infinite grid "breathe" opacity
+   animation forced continuous re-rasterisation of the masked multi-layer plane
+   under software rendering — Lighthouse TBT 6-235ms with it vs 0-107ms without,
+   perf 90-99 vs 98-100 (home desktop x3 each way). Decorative motion is not
+   worth a measured blocking-time cost, so the grid is STATIC (brief allowed
+   "static or ultra-subtle"). Re-add behind prefers-reduced-motion: no-preference
+   if a future measurement on representative hardware justifies it. */
 
 /* CRT scanlines — hero only. Round-2 fix: dark-on-dark stripes were structurally
    invisible (black over near-black reads as nothing), so the tube texture is now a
