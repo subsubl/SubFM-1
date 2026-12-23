@@ -1931,7 +1931,7 @@ typedef struct {
     uint8_t  ui_cur;                 /* cursor row within that page */
     uint8_t  ui_vals[3];             /* animation / backdrop / palette */
     uint8_t  reserved;               /* zero-filled: alignment + future use */
-} st_persist_t;                      /* 12 bytes << SECTOR_MAX */
+} st_persist_t;                      /* 14 bytes of fields (16 with struct alignment) << SECTOR_MAX */
 static uint8_t  st_persist_state = ST_P_FACTORY;   /* recall outcome; REFUSED is the loud diagnostic */
 static uint8_t  st_persist_force = 0;             /* SAVE-button request: skip settle, still silence-gated */
 static st_persist_t st_committed;                 /* last state written to flash (settle baseline) */
