@@ -63,7 +63,7 @@ measures the app's own emitted UI asset tables against the ratified q5 ceilings
 (fonts 24 / icons 8 / splash 16 / backdrop 32 KiB; total 64 unless declared
 otherwise in app.json `asset_budget`) and fails loudly — exit 6 — over ceiling.
 Convert PNG art to paste-ready RGB565 C tables with `tools/img2subcore.py`; see
-`docs/ADDING-AN-APP.md` ("Asset budget").
+`docs/ADDING-AN-APP.md` ("Asset budget") and `docs/PREVIEW-LOOP.md`.
 
 The builder (SPEC §5.2): materializes `build/ws/<id>/` (copy of the submodule +
 your `src/app.c` overlaid onto the `firmware/src/dinghy.c` slot + identity

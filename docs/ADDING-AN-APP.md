@@ -135,6 +135,9 @@ against the ceilings above. The enforcement lives in `tools/build_app.py`:
   that survived in the wild. Declaring your budget in app.json makes the
   trade-off explicit and CI-enforced instead of discovered in the field.
 
+Preview renders of your screens (for PRs and the future site gallery) follow
+[`docs/PREVIEW-LOOP.md`](PREVIEW-LOOP.md).
+
 ## Hardware bench (owner window, HANDOFF Q1)
 
 Install on a real FM-1 via the web flasher or `tools/fm1_install.py`, record the
