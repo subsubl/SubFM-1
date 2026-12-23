@@ -347,15 +347,18 @@ jobs:
         set -euo pipefail
         app='${{ needs.resolve.outputs.app }}'
         ver='${{ needs.resolve.outputs.version }}'
-        # M4 note: these two values are the ONLY ${{ }} interpolations left in any
-        # executed script across the three workflows (env routing cannot cross the
-        # reusable-workflow boundary -- build:/test: strings are fm1-build's only
-        # channel, and its pin must stay untouched). Defense in depth: (1) the resolve
-        # job refuses to publish outputs that fail ^[a-z0-9][a-z0-9-]{1,30}$ /
-        # ^[0-9]\.[0-9](\.[0-9])?(-[A-Za-z0-9]+)?$ -- neither charset can contain a
-        # quote, so the single-quoted assignments below cannot break out; (2) the
-        # re-validation greps below fail the build closed if a future edit ever lets
-        # an unexpected value through. Audit trail: VERIFICATION-REPORT M4 / PR body.
+        # M4 note: these two values are the ONLY GitHub-expression interpolations
+        # left in any executed script across the three workflows (env routing cannot
+        # cross the reusable-workflow boundary -- build:/test: strings are fm1-build's
+        # only channel, and its pin must stay untouched). Defense in depth: (1) the
+        # resolve job refuses to publish outputs that fail
+        # ^[a-z0-9][a-z0-9-]{1,30}$ / ^[0-9]\.[0-9](\.[0-9])?(-[A-Za-z0-9]+)?$ --
+        # neither charset can contain a quote, so the single-quoted assignments below
+        # cannot break out; (2) the re-validation greps below fail the build closed if
+        # a future edit ever lets an unexpected value through. Audit trail:
+        # VERIFICATION-REPORT M4 / PR body. (Never write a literal empty-brace GH
+        # expression in a comment here -- GitHub's expression parser scans the RAW
+        # file and rejects the whole workflow over it.)
         printf '%s' "$app" | grep -Eq '^[a-z0-9][a-z0-9-]{1,30}$' || { echo "::error::bad app id"; exit 1; }
         if [ -n "$ver" ]; then
           printf '%s' "$ver" | grep -Eq '^[0-9]\.[0-9](\.[0-9])?(-[A-Za-z0-9]+)?$' \

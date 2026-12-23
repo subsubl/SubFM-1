@@ -57,8 +57,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # M4 fix: the release tag name and default-branch name arrive as ENV VALUES,
           # quoted at every use -- a tag like `v1';rm -rf /;'` can no longer break out
-          # of the script text (GitHub evaluates ${{ }} before the shell sees anything;
-          # env routing keeps untrusted-looking strings data, never code).
+          # of the script text (GitHub evaluates its double-brace expressions before the
+          # shell sees anything; env routing keeps untrusted-looking strings data, never
+          # code). NB: never write a literal empty-brace GH expression in a comment
+          # here -- GitHub's expression parser scans the RAW file and would reject the
+          # whole workflow over it (learned the hard way: phantom zero-job failure run).
           DB: ${{ github.event.repository.default_branch }}
           TAG: ${{ github.event.release.tag_name }}
           REPO: ${{ github.repository }}
