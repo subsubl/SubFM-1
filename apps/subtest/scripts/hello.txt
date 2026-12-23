@@ -1,0 +1,50 @@
+# SUBTEST host acceptance script — grammar: SubCore tests/host.c read_script().
+# Panels only: the experimental MIDI path is deliberately NEVER exercised here
+# (masterplan guard — host tests must not depend on it). Every knob move is
+# followed by a settle gap so each glide completes before the next event; the
+# discontinuity audit (JUMP/STEP classes) then sees glide-mediated transitions,
+# never steps. Splash is ~1.2 s; interactive events start at >= 6000 ms so the
+# render is audible whatever the splash length (TWOOP convention). Masks are raw
+# FM-1 note bits (bit 0 = F3); our 12 white keys are bits 0 2 4 6 7 9 11 12 14
+# 16 18 19. Enc ids are the panel's: ENC_KNOB1 = 2 .. ENC_KNOB4 = 5; buttons:
+# BTN_PLAY = 12, BTN_HOME = 8. "end" stops the renderer.
+6000 btn 12           # PLAY: trigger SINE at the gentle defaults (60.5 Hz, -10.2 dB)
+6800 shot             # screen: SINE page — freq numeral, level bar, state glyph
+7600 enc 2 12         # KNOB1 +12 detents: frequency glides up the log ladder
+8800 enc 2 -20        # KNOB1 back down (-20): glides past the start point
+10000 enc 3 10        # KNOB2 level up (+10): master-gain glide, dB readout follows
+11200 enc 3 -6        # KNOB2 level down (-6)
+12400 keys 0x80       # white-key nudge: C4 bit, cumulative -3 semitones of trim
+13000 keys 0x0        # release (the nudge itself persists until HOME)
+13600 keys 0x1000     # white-key nudge: G4 bit, +2 semitones (net trim -1)
+14200 keys 0x0
+15000 shot            # screen after nudges: the trimmed frequency, shown to 0.1 Hz
+15800 enc 4 26        # KNOB3 +26 -> SWEEP zone while running: dip-ramp swap, then
+                      # the full log sweep 20 -> 200 Hz at the default 10.0 s
+16600 shot            # early-sweep page (DUR line, freq climbing off 20.0 Hz)
+21000 shot            # mid-sweep (geometric-mean region of the decade)
+26300 shot            # sweep complete, fade-out landed: idle glyph, 200.0 held
+27000 enc 5 63        # KNOB4 -> fast-duration end (~1.1 s sweeps) for the bend demo
+27600 btn 12          # trigger the fast sweep
+28200 enc 5 -30       # mid-run duration bend: the trajectory slope changes while
+                      # position and phase stay continuous (documented behaviour)
+31600 shot            # idle page after the bent sweep fades out
+32400 enc 4 26        # KNOB3 -> BURST zone (stopped: silent swap, pattern armed)
+33000 keys 0x1        # nudge F3 bit (-10 st): the trim persists across zones
+33600 keys 0x0
+34000 btn 12          # fire the burst: ramped envelope, isolated cycles, auto-stop
+35000 shot            # idle page after the burst (polarity reference: first
+                      # half-cycle positive, phase origin at the marked dot)
+35800 enc 4 26        # KNOB3 -> NOISE zone (silent swap)
+36400 btn 12          # trigger the noise at the current bandwidth setting
+37400 enc 5 -110      # KNOB4 -> narrow corner: the one-pole coefficient glides,
+                      # the filter state stays continuous (no click, no jump)
+38600 enc 5 110       # KNOB4 -> wide corner: glides back across the spectrum
+39800 shot            # noise page (BW line tracks the knob)
+40600 btn 12          # stop the noise (bounded release ramp to exact zero)
+41400 enc 4 26        # KNOB3 -> IMD zone (silent swap)
+42000 btn 12          # trigger the IMD probe: f1 (the knob frequency) + 7 kHz, 4:1
+43000 shot            # IMD page
+43800 btn 8           # HOME: silence-with-fade (~800 ms linear, then trim resets)
+44300 shot            # mid-fade page (state glyph half-lit)
+45200 end
