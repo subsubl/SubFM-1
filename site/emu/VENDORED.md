@@ -12,9 +12,12 @@
 
 ## What was copied (inventory)
 
-The flat runtime set their `web/build.sh` emits into `_site/`, minus deliberately
-excluded siblings (below). Raw totals: **5,391,380 B (≈5.14 MiB)** for the 14
-artifact files; the whole directory with `LICENSE` + this file is ≈5.15 MiB.
+The flat runtime set their `web/build.sh` emits into `_site/`, plus the two
+sibling catalog JSONs their `main.js` fetches unconditionally at boot (added
+post-E2E 2026-12-23 — see the provenance note under the table), minus the
+deliberately excluded siblings below. Raw totals: **5,422,183 B (≈5.17 MiB)**
+for the 16 artifact files; the whole directory with `LICENSE` + this file is
+recomputed after any edit with `du -sb site/emu` (was ≈5.18 MiB at this revision).
 
 | File | Bytes | sha256 (first 12) | Role |
 | --- | ---: | --- | --- |
@@ -32,6 +35,18 @@ artifact files; the whole directory with `LICENSE` + this file is ≈5.15 MiB.
 | `fm1.glb` | 867,536 | `4cbda1f6b5f5` | 3D model for the optional 3D view |
 | `fonts/archivo-latin.woff2` | 90,096 | `4c98b9d490d1` | Headline face (SIL OFL; `OFL.txt` kept beside it) |
 | `fonts/OFL.txt` | 4,388 | `108b4e57c9c7` | Font licence text |
+| `shots/shots.json` | 17,332 | `0016b0ee6f2d` | Metadata for upstream's thumbnail wall — `main.js` fetches it unconditionally at boot (errors try/caught). Vendored so the fetch resolves on our surfaces instead of 404-ing in the console; the `.webp` images themselves stay excluded (wall is `display:none` under `[data-embed]`). |
+| `smk37/firmwares.json` | 13,471 | `82c6c82d14bc` | SMK-37 board catalog feeding the FM-1↔SMK-37 twin cross-links — same unconditional-boot-fetch story. The sibling *page* (`smk37/index.html`) stays excluded (out of scope: FM-1 apps). |
+
+**Provenance of the two added JSONs (check 3):** downloaded from the same
+deployment as everything above AND compared against the repository blobs at the
+pin via the GitHub contents API — byte-identical both ways
+(`shots/shots.json` sha256 `0016b0ee6f2d04e8874cd6e17e55b0a12447f29d43874187d92af4e33820138b`;
+`smk37/firmwares.json` sha256 `82c6c82d14bcf6ec7702b5742dbeefb10e783c30dd783de2795366e52bad45a3`).
+They are plain source files (their build applies no transforms to JSON), so the
+repo-blob equality is the stronger proof. Motivation: headless E2E on the `/play/`
+chassis showed these two 404s were the only console errors on the route; at
+~30.8 kB total they are cheaper to vendor than to explain.
 
 Full sha256 of every file: regenerate with `find site/emu -type f | sort | xargs sha256sum`
 after any refresh (procedure below).
@@ -65,11 +80,14 @@ Two independent checks were run on 2026-12-23 (method kept so a refresh can re-p
 
 Not vendored, each verified guarded or embed-invisible in `main.js`/`index.html`:
 
-- `shots/` — thumbnail wall for upstream's 203-firmware catalog. Fetch is
-  try/caught ("no pictures here: cards without"); the library/wall sections are
-  `display:none` under `[data-embed]`. Irrelevant to playing our packages.
-- `smk37/` — sibling SMK-37 board page. Its catalog fetch is try/caught; without
-  it the twins map is simply empty (no SMK-37 cross-links). Out of scope (FM-1 apps).
+- `shots/*.webp` — the 203-firmware thumbnail wall (multi-MB). Only the
+  *metadata* (`shots/shots.json`, vendored above) is needed to satisfy the boot
+  fetch; the library/wall sections are `display:none` under `[data-embed]`, so
+  no thumbnail is ever requested on a supported surface. Images stay upstream.
+- `smk37/index.html`, `smk37/og.png` — the sibling SMK-37 board page (nav-hidden
+  under embed; out of scope — this hub is FM-1 apps). Its firmware *list*
+  (`smk37/firmwares.json`) is vendored above because `main.js` fetches it at
+  boot regardless of visibility.
 - `dev/` — developer page. Nav link lives in the header, hidden under `[data-embed]`.
 - `fm1-sid/` — FM-1 SID player sibling product. Same: nav-hidden in embed mode.
 - `og.png` — social-preview image referenced by an **absolute**
