@@ -499,21 +499,38 @@ main blockquote {
 /* ---- hero ---- */
 .hero-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 1.25rem; align-items: start; }
 @media (max-width: 48rem) { .hero-detail { grid-template-columns: 1fr; } }
-.hero-art { min-width: 0; position: relative; }
-/* Round-2 item 5 decision (documented in PR): the hero art is a CI host-test
-   render hot-linked from release assets — provenance-bearing app data. It must
-   NOT get fabricated annotation labels (would misrepresent third-party/CI art
-   and break the template's no-per-app-hardcode contract), so instead it is
-   framed as a deliberate device-screen exhibit: matte + chrome bezel rings,
-   inner phosphor sheen, and a power LED (progressive-enhancement :has()). */
+/* Round-3: physically RECESSED device exhibit. Lesson from harness testing:
+   inset shadows on an <img> paint UNDERNEATH the replaced bitmap (invisible) —
+   the depth cues live on the CHASSIS wrapper (.hero-art): padded indigo surface,
+   top overhang shadow, bottom rim-light, chrome lips; the screen sits recessed
+   inside it. Glass sheen overlays the bitmap via an absolutely-positioned
+   ::before (paints above static content, pointer-events none). LED unchanged.
+   Provenance note kept from round 2: this frames CI host-test release renders
+   verbatim — no annotation labels are added to third-party/CI art. */
+.hero-art {
+  min-width: 0; position: relative;
+  padding: 12px;
+  border-radius: calc(var(--radius) + 8px);
+  background: linear-gradient(180deg, #1a1737, #100e24 72%);
+  box-shadow:
+    inset 0 3px 4px rgba(0, 0, 0, 0.78),
+    inset 0 -1px 0 rgba(207, 203, 230, 0.16),
+    inset 0 0 0 1px rgba(207, 203, 230, 0.10),
+    0 0 0 1px rgba(207, 203, 230, 0.28),
+    0 0 0 5px var(--bg-deep),
+    0 18px 48px -22px rgba(0, 0, 0, 0.95);
+}
+.hero-art::before {
+  content: ""; position: absolute; inset: 12px; z-index: 1; pointer-events: none;
+  border-radius: var(--radius);
+  background:
+    radial-gradient(130% 90% at 50% -10%, rgba(103, 232, 249, 0.12), transparent 55%),
+    linear-gradient(rgba(237, 234, 252, 0.035), transparent 26%);
+}
 .hero-shot {
   width: 100%; height: auto; border-radius: var(--radius);
   border: 1px solid var(--line); background: var(--bg-deep); display: block;
-  box-shadow:
-    0 0 0 4px var(--bg-deep),
-    0 0 0 5px rgba(207, 203, 230, 0.35),
-    inset 0 0 30px -12px rgba(103, 232, 249, 0.28),
-    0 16px 44px -20px rgba(0, 0, 0, 0.95);
+  position: relative;
 }
 .hero-art:has(img.hero-shot)::after {
   content: ""; position: absolute; right: 0.85rem; bottom: 0.85rem;
