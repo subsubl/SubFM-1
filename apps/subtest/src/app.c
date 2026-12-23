@@ -1911,6 +1911,69 @@ static uint8_t ui_dirty, force_repaint, readout_dirty;
 static uint8_t KN[NP];                          /* the panel positions: one canonical array — */
                                                  /* play layer and menu rows write the SAME kn/cells */
 
+/* ---- STATE RECORDING (Workstream C, 2026-12-23): minimal honest persistence ----
+ * Remembers the operator's setup across power cycles. Platform facts VERIFIED from
+ * firmware/subcore platform.c + store.h (read, not assumed): settings_save/load wrap
+ * area_save/area_load with STORE_MAGIC (per-app isolated), a [magic][len][crc32] header
+ * written LAST -- "a cut save stays invalid" (power-cut safety, free); CRC32+magic+len
+ * validation on load returns -1 and leaves the caller's buffer untouched (corruption
+ * refusal is free); one 4 KiB sector at SETTINGS_AT, SECTOR_MAX = 4084 payload bytes;
+ * NOR flash ~100k erase cycles per sector. Writes are BOTH debounce-settle-gated AND
+ * engine-silence-gated, so the ~50 ms erase (interrupts off) never overlaps rendering:
+ * never click, never brick. Epoch field refuses stale schema cleanly on upgrade. */
+#define ST_PERSIST_EPOCH   1u        /* schema version; a bump makes older data refuse -> defaults */
+#define ST_PERSIST_SETTLE_MS 2000u   /* quiet-after-last-change before a write may land */
+enum { ST_P_FACTORY = 0, ST_P_RESTORED, ST_P_REFUSED };  /* boot-recall outcome (INFO reports it) */
+typedef struct {
+    uint32_t epoch;                  /* ST_PERSIST_EPOCH; mismatch => refuse => factory defaults */
+    uint8_t  kn[NP];                 /* freq / level / pattern / context detent positions */
+    uint8_t  ui_page;                /* last menu page */
+    uint8_t  ui_cur;                 /* cursor row within that page */
+    uint8_t  ui_vals[3];             /* animation / backdrop / palette */
+    uint8_t  reserved;               /* zero-filled: alignment + future use */
+} st_persist_t;                      /* 12 bytes << SECTOR_MAX */
+static uint8_t  st_persist_state = ST_P_FACTORY;   /* recall outcome; REFUSED is the loud diagnostic */
+static uint8_t  st_persist_force = 0;             /* SAVE-button request: skip settle, still silence-gated */
+static st_persist_t st_committed;                 /* last state written to flash (settle baseline) */
+static st_persist_t st_prev_live;                 /* previous poll's live state (change detector) */
+static uint32_t st_last_change = 0;               /* fm1_ms when the live state last moved */
+static uint32_t st_t_persist = 0;                 /* writer gate clock */
+/* epoch + range validity: out-of-band or stale data is REFUSED (-> defaults), never applied */
+static uint8_t st_persist_valid(const st_persist_t *r)
+{
+    uint32_t j;
+    if (r->epoch != ST_PERSIST_EPOCH) return 0;
+    for (j = 0; j < NP; j++) if (r->kn[j] > 127u) return 0;
+    if (r->ui_page >= NPAGES) return 0;
+    if (PAGES[r->ui_page].n == 0) { if (r->ui_cur != 0u) return 0; }
+    else if (r->ui_cur >= PAGES[r->ui_page].n) return 0;
+    if (r->ui_vals[0] > 1u) return 0;             /* animation on/off           */
+    if (r->ui_vals[1] > 2u) return 0;             /* backdrop SUBTLE/GRID/DUSK  */
+    if (r->ui_vals[2] > 3u) return 0;             /* palette HOUSE/GREY/MONO/PAPER */
+    return 1;
+}
+/* gather the live setup into a record (main-loop-only callers; never ISR) */
+static void st_persist_pack(st_persist_t *r)
+{
+    uint32_t j;
+    r->epoch = ST_PERSIST_EPOCH;
+    for (j = 0; j < NP; j++) r->kn[j] = KN[j];
+    r->ui_page = ui_page;
+    r->ui_cur  = ui_cur;
+    for (j = 0; j < 3; j++) r->ui_vals[j] = ui_vals[j];
+    r->reserved = 0;
+}
+/* field-wise equality (no libc dependency assumed beyond what platform.c already pulls) */
+static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
+{
+    uint32_t j;
+    if (a->epoch != b->epoch || a->ui_page != b->ui_page || a->ui_cur != b->ui_cur || a->reserved != b->reserved)
+        return 0;
+    for (j = 0; j < NP; j++) if (a->kn[j] != b->kn[j]) return 0;
+    for (j = 0; j < 3; j++) if (a->ui_vals[j] != b->ui_vals[j]) return 0;
+    return 1;
+}
+
 /* the readout string for a frequency in 0.1 Hz units (shared by MAIN + the IMD F1 row) */
 static uint32_t st_fx_now(void)
 {
@@ -2518,6 +2581,21 @@ static void st_draw_info(void)
         cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));
     }
     cv_blit(0, 166);
+    cv_begin(240, 16, st_tok(ST_PANEL));
+    {
+        /* Workstream C: the honest setup-recall outcome, reported distinctly so an absent or
+         * corrupt saved state is NEVER a silent wrong-state (house exit-family culture). RESTORED
+         * and FACTORY are neutral notes; REFUSED wears the warning token -- loud, but proportionate
+         * (a config fallback is not a fatal error, so no crash-screen alarm). Mechanism lives in
+         * TECHNICAL.md §persistence; this is plain instrument voice. */
+        const char *s = st_persist_state == ST_P_RESTORED ? "SETUP RESTORED"
+                      : st_persist_state == ST_P_REFUSED  ? "SAVED DATA UNREADABLE"
+                                                          : "FACTORY DEFAULTS";
+        uint32_t tw = (uint32_t)text_w(&FONT_S, s);
+        cv_text(st_center_x(tw), 0, &FONT_S, s,
+                st_persist_state == ST_P_REFUSED ? ST_T_WARN : st_tok(ST_MID));
+    }
+    cv_blit(0, 186);
 }
 /* the MAIN body — shared by the play layer and menu page 1 (monitoring): readout, level, the
  * duo, context, status rail. Bands sit at fixed y so partial updates stay cheap. */
@@ -2615,7 +2693,8 @@ static void splash(void)
     lcd_sync();
 }
 
-/* ---- the main loop: no settings are kept; every start is the same. The engine owns the clock;
+/* ---- the main loop: the operator's setup is remembered across power cycles (Workstream C --
+   recall at boot, debounce-settle + silence-gated writes below); the engine owns the clock;
    this loop owns the panel and posts intentions through the event ring. ALL animation ticks hang
    off fm1_ms wall-clock gates (host and device agree frame-for-frame; a dropped tick only ever
    slows a picture, never the sound). */
@@ -2629,9 +2708,33 @@ static void app_main(void)
     int32_t e_;
 
     lcd_fill(0, 0, 240, 240, st_tok(ST_BG)); lcd_sync();   /* first of all: the night indigo wipes */
-    st_pal_set(ui_vals[2]);                                /* the house palette at boot (q4 default) */
-    palette_set(PAL_AMBER_BASE);                           /* the base's crash-screen guard only */
-    for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];        /* the knobs restart gentle (defaults) */
+    /* STATE RECALL (Workstream C): restore the operator's last setup, or fall back to the
+     * compiled defaults with a distinct, honest outcome -- house culture is never a silent
+     * wrong-state. settings_load validates magic+len+crc32 and returns -1 on absent/corrupt,
+     * leaving `rec` untouched; the epoch + range check then refuses stale/out-of-band data too.
+     * Absent (first run) and REFUSED (unreadable) both land on factory defaults; they differ
+     * only in what the INFO page reports. A valid record is applied to KN/P/ui_* before the
+     * palette + motion hooks so the recalled prefs take effect on the very first frame. */
+    {
+        st_persist_t rec;
+        int rc = settings_load(&rec, sizeof rec);
+        if (rc == 0 && st_persist_valid(&rec)) {
+            uint32_t j;
+            for (j = 0; j < NP; j++) { KN[j] = rec.kn[j]; P[j] = rec.kn[j]; }
+            ui_page = rec.ui_page;
+            ui_cur  = rec.ui_cur;
+            for (j = 0; j < 3; j++) ui_vals[j] = rec.ui_vals[j];
+            st_persist_state = ST_P_RESTORED;
+        } else {
+            for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];   /* the compiled gentle defaults */
+            st_persist_state = (rc == 0) ? ST_P_REFUSED : ST_P_FACTORY;
+        }
+        st_persist_pack(&st_committed);               /* seed the settle baseline: no gratuitous first write */
+        st_prev_live = st_committed;
+    }
+    st_anim_off_set(ui_vals[0] ? 0u : 1u);                   /* the recalled motion pref hooks every animation */
+    st_pal_set(ui_vals[2]);                                  /* the house palette at boot (recalled or default) */
+    palette_set(PAL_AMBER_BASE);                             /* the base's crash-screen guard only */
     fm1_led_key(BTN_PLAY, 0); fm1_led_key(BTN_HOME, 0); fm1_led_key(BTN_FX, 0); fm1_led_key(BTN_SEL, 0);
 
     splash();
@@ -2723,10 +2826,13 @@ static void app_main(void)
 #endif
             force_repaint = 1;
         }
-        if (b & (1u << BTN_SAVE)) {                   /* manual persist trigger (Workstream C hook) */
-            /* TODO(Workstream-C): call settings_save() once persistence struct defined.
-             * Platform API verified available (settings_save/settings_load CRC32+magic validated).
-             * Stub: marker for integration point; save logic ships with C workstream. */
+        if (b & (1u << BTN_SAVE)) {                   /* manual flush: request a persist write now (R2: real job) */
+            /* Sets the forced-save request; the settle-gated writer (main loop, below) honours
+             * it at the next engine-silent moment. Even a manual save waits for quiet: the ~50 ms
+             * flash erase runs with interrupts off and must never overlap audio rendering (never
+             * click). Honest limitation, documented in TECHNICAL.md §persistence: a setup changed
+             * continuously WHILE playing is not written until the instrument goes silent. */
+            st_persist_force = 1;
         }
         /* Intentionally-unused buttons (documented rationale in TECHNICAL.md §buttons):
          * BTN_ENV(4):   envelope editing parked per owner masterplan ratification pending
@@ -2816,6 +2922,32 @@ static void app_main(void)
         fm1_led_key(BTN_PLAY, (int)(pub_state & 1u));  /* the run lamp on the panel */
         for (k = 0; k < NKEYS; k++)                    /* the lights: the keys held */
             fm1_led_key(KEY_LED(KB[k]), (int)(keys >> k & 1u));
+
+        /* ---- STATE RECORDING writer (Workstream C): debounce-settle + engine-silence gated.
+         * Once the live setup has been QUIET for SETTLE_MS and the engine is idle (run/fade/dip
+         * clear -- pub_state bits 0..2), write it once. The ~50 ms erase (interrupts off) therefore
+         * never overlaps audio rendering: never click, never brick. Change detection compares against
+         * the PREVIOUS poll, so a continuously-moving knob keeps resetting the settle window (that
+         * coalescing bounds flash wear to <= one write per settling action; math in TECHNICAL.md).
+         * SAVE sets st_persist_force to skip the settle wait -- still silence-gated. A failed write
+         * simply retries at the next settle; it never blocks the instrument. */
+        if (fm1_ms - st_t_persist >= 200u) {
+            st_t_persist = fm1_ms;
+            st_persist_t live;
+            uint8_t quiet = (uint8_t)((pub_state & 0x7u) == 0u);
+            st_persist_pack(&live);
+            if (!st_persist_same(&live, &st_prev_live)) {
+                st_prev_live = live;
+                st_last_change = fm1_ms;                 /* real movement resets the settle window */
+            }
+            if (!st_persist_same(&live, &st_committed) && quiet &&
+                (st_persist_force || fm1_ms - st_last_change >= ST_PERSIST_SETTLE_MS)) {
+                if (settings_save(&live, sizeof live) == 0) {
+                    st_committed = live;
+                }
+                st_persist_force = 0;                    /* honoured or declined: drop the request either way */
+            }
+        }
 
         /* ---- the screen: wall-clock gates, redraw-on-change, SPI-bounded (RULES.md: a full
            screen is ~77 ms over SPI at 12 MHz — draw only what moved) ---- */
