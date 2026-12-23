@@ -1,0 +1,256 @@
+// SubFM-1 hub renderer — vanilla ES module, no dependencies, no build step.
+// Renders the app-card grid from catalog.json (SPEC §6/§8), builds client-side
+// tag filters, and feature-detects Web MIDI for the Flash & Backup panel.
+//
+// Rules honoured here:
+//  * every catalog value reaches the DOM via textContent/createElement — the
+//    catalog is external data and must never be parsed as markup;
+//  * a failed fetch degrades to a clear message, never a blank grid (AC-16);
+//  * an empty catalog says so honestly instead of pretending (the seed state);
+//  * Install deep-links into the vendored flasher as flasher/?fw=<id>.
+
+const $ = (id) => document.getElementById(id);
+
+const CHANNEL_RANK = { stable: 0, beta: 1, dev: 2 };
+
+// Tier-2 universal emulator: fm1-emu (MIT, © 2026 Joakim Eriksson) — LINKED, never
+// vendored or forked (license hygiene; see root LICENSING.md). Its cross-site hooks
+// were verified against joakimeriksson/fm1-emu @ e8efd2af90113f96818f20a825807b8f816643ed
+// (cloned 2026-12-23), not guessed:
+//   * web/main.js `linkedFirmware()`: `?package=<URL>` plays a package hosted on
+//     another site; the URL MUST be https (non-https returns null);
+//   * web/main.js: `&name=<label>` names it (default: last path segment minus .fwsc);
+//   * web/index.html + web/style.css `[data-embed]`: `&embed=1` renders the
+//     device-and-controls-only view, "for a window on another site".
+// Our GitHub Pages mirror URLs (site/fw/*.fwsc) are https with CORS `*`, so the
+// hook accepts them (deep-dive §4.1–4.3, verified 2026-12-23).
+const FM1_EMU_BASE = "https://joakimeriksson.github.io/fm1-emu/";
+
+/** Deep link running `entry`'s full .fwsc image in fm1-emu; null when unavailable. */
+export function fm1EmuUrl(entry) {
+  const urls = Array.isArray(entry?.artifact?.urls) ? entry.artifact.urls : [];
+  const pkg = urls.find((u) => typeof u === "string" && u.startsWith("https://")) || entry?.artifact?.url;
+  if (typeof pkg !== "string" || !pkg.startsWith("https://")) return null;
+  const query = new URLSearchParams({ package: pkg, name: String(entry.id ?? ""), embed: "1" });
+  return `${FM1_EMU_BASE}?${query.toString()}`;
+}
+
+async function loadCatalog() {
+  // Same-origin fetch, resolved against the DOCUMENT url (this module lives in
+  // js/ while catalog.json sits at the site root — a bug found by live render
+  // testing on 2026-12-23: import.meta.url here would resolve to js/catalog.json).
+  const response = await fetch(new URL("catalog.json", document.baseURI), { cache: "no-cache" });
+  if (!response.ok) throw new Error(`HTTP ${response.status} fetching catalog.json`);
+  const catalog = await response.json();
+  if (!catalog || catalog.schema_version !== 1 || !Array.isArray(catalog.firmwares)) {
+    throw new Error("catalog.json does not look like a SubFM-1 v1 catalog");
+  }
+  return catalog;
+}
+
+// ---------------------------------------------------------------- card grid
+
+function badge(text, className) {
+  const span = document.createElement("span");
+  span.className = `badge${className ? ` ${className}` : ""}`;
+  span.textContent = text;
+  return span;
+}
+
+function cardFor(entry) {
+  const card = document.createElement("article");
+  card.className = "card";
+  card.dataset.tags = (entry.tags || []).join(" ");
+
+  const heading = document.createElement("h3");
+  heading.textContent = entry.name;
+  const version = document.createElement("span");
+  version.className = "version";
+  version.textContent = `v${entry.version}`;
+  heading.append(" ", version);
+  card.append(heading);
+
+  const badges = document.createElement("div");
+  badges.className = "badges";
+  badges.append(badge(entry.license, "license"));
+  if (entry.channel && entry.channel !== "stable") badges.append(badge(entry.channel, `channel-${entry.channel}`));
+  for (const tag of entry.tags || []) badges.append(badge(tag));
+  card.append(badges);
+
+  if (entry.screenshot) {
+    const img = document.createElement("img");
+    img.className = "shot";
+    img.loading = "lazy";
+    img.alt = `Screenshot of ${entry.name} running on the hardware`;
+    img.src = entry.screenshot;
+    // A missing host-test PNG must not leave a broken-image icon (AC-18 honesty):
+    img.addEventListener("error", () => img.remove(), { once: true });
+    card.append(img);
+  }
+
+  const desc = document.createElement("p");
+  desc.className = "desc";
+  desc.textContent = entry.description || "";
+  card.append(desc);
+
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  const sha = entry.artifact && entry.artifact.sha256 ? String(entry.artifact.sha256) : "";
+  const size = entry.artifact && entry.artifact.size_bytes ? `${Math.max(1, Math.round(entry.artifact.size_bytes / 1024))} KiB` : "";
+  meta.textContent = [entry.author, size, sha ? `sha256 ${sha.slice(0, 8)}…` : ""]
+    .filter(Boolean).join(" · ");
+  if (sha) meta.title = `Full SHA-256: ${sha}\nThe flasher verifies this hash before anything is written.`;
+  card.append(meta);
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  const install = document.createElement("a");
+  install.className = "install";
+  install.href = `flasher/?fw=${encodeURIComponent(entry.id)}`;
+  install.textContent = "Install";
+  install.setAttribute("aria-label", `Install ${entry.name} ${entry.version} with the web flasher`);
+  actions.append(install);
+  // ▶ Play in browser (Tier 1): the catalog's own playable link. play_url wins when
+  // both are present (it is the explicit “direct browser-playable” field); sim_url
+  // (our CI-built WASM sim, landing later) is the fallback. Absent ⇒ no affordance.
+  const playUrl = (typeof entry.play_url === "string" && entry.play_url)
+    || (typeof entry.sim_url === "string" && entry.sim_url)
+    || null;
+  if (playUrl) {
+    const play = document.createElement("a");
+    play.className = "play";
+    play.href = playUrl;
+    play.rel = "noopener";
+    play.target = "_blank";
+    play.textContent = "▶ Play in browser";
+    play.setAttribute("aria-label", `Play ${entry.name} ${entry.version} in the browser (opens a new tab)`);
+    actions.append(play);
+  }
+  // Tier 2: run the FULL firmware image in Chrome via fm1-emu (linked, not vendored).
+  // Honours the catalog's optional emulator_fallback flag (default true).
+  if (entry.emulator_fallback !== false) {
+    const emu = fm1EmuUrl(entry);
+    if (emu) {
+      const run = document.createElement("a");
+      run.className = "emu";
+      run.href = emu;
+      run.rel = "noopener";
+      run.target = "_blank";
+      run.textContent = "▷ Run full image in browser (fm1-emu)";
+      run.title = "Opens joakimeriksson.github.io/fm1-emu (MIT) with this app's package — no hardware needed.";
+      run.setAttribute("aria-label", `Run the full ${entry.name} firmware image in the fm1-emu browser emulator (opens a new tab)`);
+      actions.append(run);
+    }
+  }
+  if (entry.source) {
+    const source = document.createElement("a");
+    source.className = "source";
+    source.href = entry.source;
+    source.rel = "noopener";
+    source.textContent = "Source";
+    actions.append(source);
+  }
+  card.append(actions);
+  return card;
+}
+
+function renderGrid(catalog) {
+  const grid = $("app-grid");
+  const status = $("catalog-status");
+  grid.replaceChildren();
+
+  const entries = [...catalog.firmwares].sort((a, b) =>
+    (CHANNEL_RANK[a.channel] ?? 1) - (CHANNEL_RANK[b.channel] ?? 1)
+    || String(a.name).localeCompare(String(b.name)));
+
+  if (!entries.length) {
+    status.textContent = "The catalog is empty: no app releases have been published yet. "
+      + "Entries appear here automatically once CI publishes a tagged release — nothing is hand-listed.";
+    status.className = "note";
+    return;
+  }
+
+  status.textContent = `${entries.length} app${entries.length === 1 ? "" : "s"} in the catalog`
+    + (catalog.updated ? ` · updated ${catalog.updated}` : "");
+  status.className = "note";
+
+  const cards = entries.map(cardFor);
+  grid.append(...cards);
+  buildFilters(cards);
+}
+
+// ---------------------------------------------------------------- tag filters
+
+function buildFilters(cards) {
+  const box = $("tag-filters");
+  const tags = [...new Set(cards.flatMap((c) => (c.dataset.tags || "").split(" ").filter(Boolean)))].sort();
+  box.replaceChildren();
+  if (tags.length < 1) { box.hidden = true; return; }
+
+  const selected = new Set();
+  const apply = () => {
+    for (const card of cards) {
+      const cardTags = (card.dataset.tags || "").split(" ").filter(Boolean);
+      const show = selected.size === 0 || cardTags.some((t) => selected.has(t));
+      card.hidden = !show;
+    }
+  };
+
+  for (const tag of tags) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = tag;
+    button.setAttribute("aria-pressed", "false");
+    button.addEventListener("click", () => {
+      if (selected.has(tag)) selected.delete(tag); else selected.add(tag);
+      button.setAttribute("aria-pressed", String(selected.has(tag)));
+      apply();
+    });
+    box.append(button);
+  }
+  box.hidden = false;
+}
+
+// ---------------------------------------------------------------- Web MIDI note
+
+function detectWebMidi() {
+  const note = $("midi-note");
+  const hasMidi = typeof navigator !== "undefined" && "requestMIDIAccess" in navigator;
+  const secure = typeof window !== "undefined" ? window.isSecureContext : true;
+  if (!hasMidi) {
+    note.textContent = "This browser has no Web MIDI (navigator.requestMIDIAccess is missing). "
+      + "The web flasher needs a Chromium-based desktop browser — Chrome, Edge, Brave or Opera class — "
+      + "on Windows, macOS or Linux over HTTPS. Use the desktop fallbacks instead: tools/fm1_install.py "
+      + "from the repository, or M-Flasher on a computer (see the Rescue guide).";
+    note.className = "note warn";
+  } else if (!secure) {
+    note.textContent = "Web MIDI is available, but this page is not a secure context (HTTPS or localhost "
+      + "is required). Browsers will refuse MIDI access here — open the hub over HTTPS.";
+    note.className = "note warn";
+  } else {
+    note.textContent = "This browser supports Web MIDI: the flasher can reach a unit over USB MIDI "
+      + "once you connect it and grant access.";
+    note.className = "note ok";
+  }
+}
+
+// ---------------------------------------------------------------- boot
+
+async function boot() {
+  // Importable-module guard: other pages (e.g. /app/<id>/) may import fm1EmuUrl()
+  // from here; skip all DOM work when the landing-page elements are absent.
+  if (!document.getElementById("app-grid") || !document.getElementById("catalog-status")) return;
+  detectWebMidi();
+  try {
+    const catalog = await loadCatalog();
+    renderGrid(catalog);
+  } catch (cause) {
+    const status = $("catalog-status");
+    status.textContent = `Could not load the catalog (${cause.message}). It lives at `
+      + "catalog.json next to this page — if you opened the files from disk, serve the site/ "
+      + "directory over HTTP (e.g. python3 -m http.server) instead.";
+    status.className = "note error";
+  }
+}
+
+boot();

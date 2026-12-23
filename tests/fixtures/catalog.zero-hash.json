@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-23T00:00:00Z",
+  "generator": "tests/fixtures — hand-made TEST DATA, never a real catalog",
+  "data_license": "CC-BY-4.0",
+  "firmwares": [
+    {
+      "id": "fixture-zero",
+      "name": "Fixture Zero — placeholder hash must be refused",
+      "version": "0.1",
+      "author": "SubFM-1 test suite",
+      "license": "GPL-3.0-only",
+      "description": "Everything about this entry is fine except the hash: 64 zeroes is a placeholder, never a real SHA-256 (SPEC §6).",
+      "tags": ["fixture", "negative-test"],
+      "artifact": {
+        "url": "https://example.invalid/releases/fixture-zero-v0.1/fixture-zero-0.1.fwsc",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size_bytes": 614400,
+        "format": "fwsc"
+      },
+      "identity": "FM-1_000",
+      "min_subcore": "subcore-v0.1",
+      "boards": ["fm1"],
+      "source": "https://example.invalid/fixture-zero",
+      "channel": "dev",
+      "notes": "NEGATIVE TEST FIXTURE: the validator must exit 1 on this file."
+    }
+  ]
+}

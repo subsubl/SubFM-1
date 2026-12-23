@@ -1,4 +1,19 @@
+# Build outputs (tools/build_app.py workspace, firmware build artifacts)
 build/
+
+# Package mirrors: copied from GitHub releases into site/fw/ by
+# .github/workflows/pages.yml at deploy time; never committed (SPEC §8).
+site/fw/
+
+# Python
 __pycache__/
+*.py[cod]
 .venv/
-*.pyc
+
+# The site and tools are node-free by design (SPEC §3); the vendored flasher's
+# tests run on bare `node --test` with no npm packages. Ignore anyway, defensively.
+node_modules/
+
+# OS / editor noise
+.DS_Store
+*.swp
