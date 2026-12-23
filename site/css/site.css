@@ -2,15 +2,26 @@
    Dark theme tuned for contrast (AA+); system font stack keeps it fast. */
 
 :root {
-  --bg: #0f1115;
-  --panel: #171a21;
-  --line: #2a2f3a;
-  --text: #e6e8ec;
-  --dim: #a3adbd;
-  --accent: #e0a458;
-  --accent-ink: #14161a;
-  --bad: #e07070;
-  --ok: #6ec9a5;
+  color-scheme: dark;
+  /* ---- night-synth base (Y2K identity; every text pair AA-verified, see PR) ---- */
+  --bg: #0a0918;          /* deep-indigo near-black */
+  --bg-deep: #060512;     /* wells, code blocks, iframe beds */
+  --panel: #161331;       /* raised indigo panels/cards */
+  --line: #322c55;        /* hairlines, borders */
+  --text: #edeafc;        /* lavender white — 16.7:1 on --bg */
+  --dim: #a9a3c9;         /* secondary — 8.2:1 on --bg, 7.5:1 on --panel */
+  /* ---- sunset accents (sparingly: interactive + hero type only) ---- */
+  --accent: #ff6ec7;      /* magenta: links, primary actions — 7.8:1 on --bg */
+  --accent-ink: #1c0616;  /* deep-plum ink on bright accents — 7.6:1 worst stop */
+  --cyan: #67e8f9;        /* 13.6:1 on --bg — focus rings, secondary highlights */
+  --sun: #fb923c;         /* gradient mid-stop; large/decorative use only */
+  --peach: #fdba74;       /* gradient light stop */
+  --ok: #5eead4;
+  --bad: #ffa1b4;
+  --chrome: #cfcbe6;      /* silver/chrome highlight for bevels */
+  --glow-mag: rgba(255, 110, 199, 0.45);
+  --glow-cyan: rgba(103, 232, 249, 0.30);
+  --ramp: linear-gradient(90deg, var(--accent), var(--sun) 50%, var(--cyan));
   --radius: 10px;
 }
 
