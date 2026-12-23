@@ -34,6 +34,19 @@ Modes:  build_app.py <id> [--release X.Y[.Z][-suf]] [--host-tests]
         build_app.py <id> --check
 The builder never touches the submodule in place and never edits the repo
 outside build/. It performs no network access.
+
+After a successful build (and inside `--check`), an asset-budget gate measures
+the app's OWN emitted UI asset tables -- summed from the SUBCORE-ASSET
+provenance markers that tools/img2subcore.py embeds in every C snippet it
+emits -- against the ratified q5 ceilings declared (optionally) in app.json
+as "asset_budget" (defaults: fonts 24 / icons 8 / splash 16 / backdrop 32 KiB,
+total 64). Over ceiling => loud failure, exit 6, per-class breakdown. A marker
+declaring a licence class outside the accepted ledger (CC0 / ORIGINAL / OFL /
+MIT-BSD-Apache-with-text) => loud failure, exit 7; each asset's licence class
+is surfaced in the budget report (amendment: Learn-from-13 systemic-debt
+finding -- SubFM-1 assets never join the all-rights-reserved debt).
+Measurement contract + fixtures: docs/ADDING-AN-APP.md "Asset budget",
+docs/PREVIEW-LOOP.md "Asset licence classes", tests/test_asset_budget.py.
 """
 from __future__ import annotations
 
@@ -68,6 +81,38 @@ BUILD_FIELDS = ["product", "board_prefix", "data_family", "screen_name",
                 "screen_colour", "screen_colour2", "store_magic", "package_stem"]
 META_FIELDS = ["name", "version", "author", "license", "description", "tags",
                "min_subcore", "channel"]
+
+# --- Asset-budget gate (design-language WP-B, owner-ratified q5, 2026-12-23) --
+# Ratified default ceilings: fonts 24 / icons 8 / splash 16 / backdrop 32 KiB,
+# total 64 KiB -- grounded in the FM-1 UI graphics study section 4.3 ecosystem
+# maxima (JIANT rejected 262 KB of pre-baked screens that overflowed the app
+# region by 113,768 B; OberVave's ~31 KB RLE splash is the largest single UI
+# asset that survived in the wild). NOTE, verbatim from the ratification: the
+# per-class defaults sum to 80 while the ratified TOTAL is 64 -- both numbers
+# are enforced literally (see effective_total_kb): with no declaration the
+# 64 KiB total is the binding constraint; an app that DECLARES asset_budget
+# owns its budget and its total becomes the sum of its effective ceilings.
+# app.json MAY declare per-class overrides:
+#
+#     "asset_budget": {"fonts_kb": 24, "icons_kb": 8, "splash_kb": 16,
+#                      "backdrop_kb": 32}          # any subset; rest default
+#
+# MEASUREMENT METHOD (documented contract): the gate sums the `bytes=` payload
+# declared by the SUBCORE-ASSET provenance markers that tools/img2subcore.py
+# embeds in every C snippet it emits, scanning the app's OWN tree
+# (apps/<id>/**/*.c|h). SubCore base assets (e.g. the house font header) are
+# base-owned, ship with every app identically, and are EXCLUDED by construction
+# -- this gate measures what the app contributes, not what the base carries.
+# Identical markers (same class/name/bytes/sha256) count once; a line that
+# looks like a marker but does not parse is a hard error, never silently
+# ignored. Over ceiling => exit 6 with a per-class breakdown. Unit-proven:
+# tests/test_asset_budget.py (under/over/malformed fixtures).
+ASSET_BUDGET_DEFAULTS_KB = {"fonts_kb": 24, "icons_kb": 8, "splash_kb": 16,
+                            "backdrop_kb": 32}
+# budget key -> converter asset class (img2subcore.py --class vocabulary)
+ASSET_CLASS_FOR_BUDGET_KEY = {"fonts_kb": "font", "icons_kb": "icon",
+                              "splash_kb": "splash", "backdrop_kb": "backdrop"}
+ASSET_CLASSES = tuple(ASSET_CLASS_FOR_BUDGET_KEY.values())
 
 # Overlay anchor generations (SubFM-1 <-> fm-1-subcore lockstep contract).
 # The seven identity literals the builder patches are byte-exact AND
@@ -173,7 +218,188 @@ def load_app(app_id):
         if (ord(c) + i + 1) & 0xFF == 0x7D:
             die(f"product {prod!r}: character {c!r} at position {i} collides with the "
                 f"unused-marker byte 0x7D -- the FM-1 package format cannot encode it")
+    # optional asset_budget (WP-B q5): validated here so EVERY mode fails on a
+    # malformed declaration before any build work happens
+    if "asset_budget" in meta:
+        ab = meta["asset_budget"]
+        if not isinstance(ab, dict):
+            die(f"apps/{app_id}/app.json asset_budget must be an object like "
+                f'{{"fonts_kb": 24, "icons_kb": 8, "splash_kb": 16, "backdrop_kb": 32}}')
+        unknown = sorted(set(ab) - set(ASSET_BUDGET_DEFAULTS_KB))
+        if unknown:
+            die(f"apps/{app_id}/app.json asset_budget has unknown key(s) {unknown}; "
+                f"known keys: {sorted(ASSET_BUDGET_DEFAULTS_KB)}")
+        for k, v in sorted(ab.items()):
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                die(f"apps/{app_id}/app.json asset_budget.{k} must be a non-negative "
+                    f"integer (KiB), got {v!r}")
     return d, meta
+
+
+def effective_asset_budget(meta):
+    """Declared asset_budget merged over the ratified q5 defaults (24/8/16/32)."""
+    eff = dict(ASSET_BUDGET_DEFAULTS_KB)
+    eff.update(meta.get("asset_budget") or {})
+    return eff
+
+
+# Ratified q5 total default ceiling (KiB). Deliberately NOT derived from the
+# per-class defaults: the ratified numbers sum to 80 while the ratified total
+# is 64, and both are enforced literally -- see effective_total_kb().
+ASSET_BUDGET_TOTAL_DEFAULT_KB = 64
+
+
+def effective_total_kb(meta):
+    """The total ceiling that binds for this app.
+
+    No asset_budget declaration -> the ratified 64 KiB total binds (it is
+    STRICTER than the 80 KiB sum of the per-class defaults, so the default
+    posture is the conservative one). Any declaration -> the app owns its
+    budget: the total becomes the sum of its effective per-class ceilings,
+    so declaring higher per-class ceilings necessarily raises the total too.
+    """
+    if meta.get("asset_budget"):
+        return sum(effective_asset_budget(meta).values())
+    return ASSET_BUDGET_TOTAL_DEFAULT_KB
+
+
+# Strict marker contract emitted by tools/img2subcore.py (and honourable by
+# hand-authored tables -- see docs/ADDING-AN-APP.md "Asset budget"). Anything
+# that merely LOOKS like a marker but fails this pattern is a hard error: the
+# gate must never silently under-count an app's assets. The `license=` field
+# is OPTIONAL in the pattern (pre-1.1 markers and hand-written tables predate
+# it) but is surfaced per asset in the budget report; a DECLARED licence value
+# outside ASSET_LICENSE_CLASSES fails closed (exit 7, distinct failure mode).
+# Amendment source: Learn-from-13 systemic-debt finding -- the Felucca-lineage
+# "all rights reserved, terms later" asset carve-out must never cross into
+# SubFM-1; class table + rationale live in docs/PREVIEW-LOOP.md.
+ASSET_MARKER_RE = re.compile(
+    r"SUBCORE-ASSET\s+class=(font|icon|splash|backdrop)\s+"
+    r"name=([A-Za-z_][A-Za-z0-9_]*)\s+bytes=(\d+)"
+    r"(?:\s+license=(\S+))?")
+
+# Accepted licence classes -- kept verbatim in sync with img2subcore.py
+# LICENSE_CLASSES by tests/test_asset_budget.py::LicenceClassSyncTest.
+ASSET_LICENSE_CLASSES = ("CC0", "ORIGINAL", "OFL", "MIT-BSD-Apache-with-text")
+
+
+def scan_asset_markers(app_dir):
+    """Scan the app's OWN tree (apps/<id>/**/*.c|h) for SUBCORE-ASSET markers.
+
+    Returns (markers, problems): each marker is
+    {class, name, bytes, sha256|None, file}; problems lists every line that
+    contains SUBCORE-ASSET but does not satisfy ASSET_MARKER_RE (with file:line).
+    Only the app tree is scanned -- the build workspace copies app.c verbatim
+    into the SubCore slot, so scanning both would double-count; base-subcore
+    asset headers are base-owned and deliberately out of scope (see the gate
+    comment above ASSET_BUDGET_DEFAULTS_KB)."""
+    markers, problems = [], []
+    for path in sorted(app_dir.rglob("*")):
+        if path.suffix not in (".c", ".h") or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:  # pragma: no cover -- unreadable source is exotic
+            problems.append(f"{path}: unreadable ({e})")
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if "SUBCORE-ASSET" not in line:
+                continue
+            m = ASSET_MARKER_RE.search(line)
+            if not m:
+                problems.append(f"{path.relative_to(app_dir)}:{lineno}: malformed "
+                                f"SUBCORE-ASSET marker: {line.strip()[:120]}")
+                continue
+            sha = re.search(r"\bsha256=([0-9a-f]{64})\b", line)
+            lic = re.search(r"\blicense=(\S+)", line)
+            markers.append({"class": m.group(1), "name": m.group(2),
+                            "bytes": int(m.group(3)),
+                            "sha256": sha.group(1) if sha else None,
+                            "license": lic.group(1) if lic else None,
+                            "file": f"{path.relative_to(app_dir)}:{lineno}"})
+    return markers, problems
+
+
+def gate_asset_budget(app_id, meta, quiet=False):
+    """Post-build asset-budget gate. Fails (exit 6) loud on any per-class or
+    total over-ceiling, and on any malformed marker. Prints a per-class
+    breakdown either way (compact on pass)."""
+    app_dir = ROOT / "apps" / app_id
+    markers, problems = scan_asset_markers(app_dir)
+    if problems:
+        fail("asset-budget gate: malformed SUBCORE-ASSET marker(s) in "
+             f"apps/{app_id}/ -- the measurement contract is exact-or-error, "
+             "never silent:\n  " + "\n  ".join(problems), 6)
+    # Licence-ledger check (amendment, Learn-from-13 systemic-debt finding): a
+    # DECLARED licence value outside the accepted classes fails closed with its
+    # OWN exit code (7) -- deliberately distinct from size violations (6) and
+    # from the converter's refusal (3). Undeclared markers (pre-amendment /
+    # hand-authored tables) are surfaced, not blocked, with an advisory.
+    lic_bad = [m for m in markers
+               if m["license"] is not None and m["license"] not in ASSET_LICENSE_CLASSES]
+    if lic_bad:
+        fail(f"asset LICENCE gate FAILED for apps/{app_id}: declared licence class "
+             "outside the attribution ledger\n"
+             "  accepted classes (exactly): " + ", ".join(ASSET_LICENSE_CLASSES) + "\n"
+             + "\n".join(f"  {m['file']}: name={m['name']} licence={m['license']!r}"
+                         for m in lic_bad) + "\n"
+             "Fix: re-source the art under an accepted class or re-declare it. The "
+             "Felucca-lineage 'all rights reserved, licence terms will be published "
+             "later' asset carve-out is systemic debt carried unresolved by nearly "
+             "every fork (Learn-from-13 study); SubFM-1 assets never join it. "
+             "Class table + rationale: docs/PREVIEW-LOOP.md.", 7)
+    measured = {cls: 0 for cls in ASSET_CLASSES}
+    seen = set()
+    counted = []
+    for m in markers:
+        key = (m["class"], m["name"], m["bytes"], m["sha256"], m["license"])
+        if key in seen:
+            continue  # identical provenance (same paste in two files) counts once
+        seen.add(key)
+        counted.append(m)
+        measured[m["class"]] += m["bytes"]
+    eff = effective_asset_budget(meta)
+    rows, violations = [], []
+    for key in ASSET_BUDGET_DEFAULTS_KB:
+        cls = ASSET_CLASS_FOR_BUDGET_KEY[key]
+        ceil_b = eff[key] * 1024
+        used = measured[cls]
+        rows.append((cls, used, ceil_b))
+        if used > ceil_b:
+            violations.append(f"{cls}: {used:,} B measured vs {eff[key]} KiB "
+                              f"({ceil_b:,} B) ceiling -- OVER by {used - ceil_b:,} B")
+    total_ceil_kb = effective_total_kb(meta)
+    total_ceil_b = total_ceil_kb * 1024
+    total_used = sum(measured.values())
+    if total_used > total_ceil_b:
+        violations.append(f"TOTAL: {total_used:,} B vs {total_ceil_kb} KiB "
+                          f"({total_ceil_b:,} B) ceiling -- OVER by "
+                          f"{total_used - total_ceil_b:,} B")
+    if not quiet:
+        detail = ", ".join(f"{cls} {used / 1024:.1f}/{ceil_b // 1024} KiB"
+                           for cls, used, ceil_b in rows)
+        print(f"build_app: asset budget ({len(counted)} marker(s), apps/{app_id}/): "
+              f"{detail} | total {total_used / 1024:.1f}/{total_ceil_kb} KiB")
+        # per-asset surfacing: the licence class travels with every counted asset
+        for m in counted:
+            lic = m["license"] if m["license"] else "(undeclared)"
+            print(f"build_app:   {m['class']:<8} {m['name']:<20} "
+                  f"{m['bytes']:>9,} B  licence={lic:<26} [{m['file']}]")
+        undecl = [m for m in counted if not m["license"]]
+        if undecl:
+            print(f"build_app: ADVISORY: {len(undecl)} marker(s) carry no licence= "
+                  "declaration (pre-amendment or hand-authored) -- re-run them "
+                  "through tools/img2subcore.py to stamp an accepted class "
+                  "(" + ", ".join(ASSET_LICENSE_CLASSES) + ")")
+    if violations:
+        fail(f"asset-budget gate FAILED for apps/{app_id} "
+             f"(ceilings: {' / '.join(f'{k} {v}' for k, v in eff.items())} KiB):\n"
+             f"  " + "\n  ".join(violations) + "\n"
+             "Fix: shrink the assets (img2subcore.py --rle helps run-heavy art), "
+             "or declare a higher ceiling per class in app.json "
+             '"asset_budget" (owner-ratified q5 defaults: fonts 24 / icons 8 / '
+             "splash 16 / backdrop 32, total 64 KiB).", 6)
+    return measured
 
 
 def expected_identity(meta, release):
@@ -502,7 +728,7 @@ def sdk_pins():
     return dict(re.findall(r'"([^"]+)"\s*:\s*"([0-9a-f]{64})"', m.group(1)))
 
 
-def check_mode(meta):
+def check_mode(app_id, meta):
     ok = True
 
     def row(name, good, detail=""):
@@ -552,6 +778,18 @@ def check_mode(meta):
         else "git submodule update --init --recursive")
     row("app.json complete + identities consistent", True,
         f"product {meta['product']}, stem {meta['package_stem']}, family {meta['data_family']}")
+    # asset-budget + licence-ledger pre-check: the marker scan is
+    # build-independent, so --check surfaces over-ceiling art, malformed
+    # markers, and unacceptable declared licence classes before compile time
+    try:
+        gate_asset_budget(app_id, meta, quiet=True)
+        row("asset budget within ceilings", True,
+            f"{effective_total_kb(meta)} KiB total ceiling binding")
+    except SystemExit as e:
+        if e.code in (6, 7):
+            row("asset budget within ceilings", False, "see build_app output above")
+        else:
+            raise
     if not ok:
         sys.exit(5)
     print("build_app: all prerequisites OK")
@@ -574,7 +812,7 @@ def main():
 
     app_dir, meta = load_app(a.app_id)
     if a.check:
-        check_mode(meta)
+        check_mode(a.app_id, meta)
         return
     ident_want = expected_identity(meta, a.release)
     ws = make_workspace(a.app_id, meta)
@@ -583,6 +821,9 @@ def main():
     ident = verify_package(out, sha, raw, meta, a.release)
     if logged is not None and logged != ident:
         fail(f"build log claims identity {logged!r} but the package bytes carry {ident!r}")
+    # post-build asset-budget gate (WP-B q5): measures the app's own emitted
+    # asset tables from SUBCORE-ASSET provenance markers; exit 6 over ceiling
+    gate_asset_budget(a.app_id, meta)
     host_dir = host_tests(a.app_id, meta, a.release) if a.host_tests else None
     if not a.no_firmware_json:
         emit_firmware_json(a.app_id, meta, ident, out, sha, host_dir, a.release)

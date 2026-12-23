@@ -54,6 +54,20 @@ You own releases, identities, and branding outright. Nothing here depends on you
 4. **Fill `apps/myapp/app.json`** — the ONLY place your metadata lives (identity
    fields, author, license, description, tags, min_subcore, channel). Missing or
    placeholder fields are a hard error; there are no silent defaults.
+
+   Optional (additive, design-language WP-B): **`asset_budget`** declares your
+   UI-asset ceilings in KiB —
+
+       "asset_budget": {"fonts_kb": 24, "icons_kb": 8, "splash_kb": 16, "backdrop_kb": 32}
+
+   Any subset may be declared; undeclared keys fall back to the owner-ratified
+   q5 defaults (2026-12-23): fonts 24 / icons 8 / splash 16 / backdrop 32 KiB.
+   Note the ratified literals verbatim: the per-class defaults sum to 80 while
+   the ratified TOTAL is 64 — with NO declaration the 64 KiB total binds (the
+   stricter, conservative reading); once you declare ANY key you own your
+   budget and the total becomes the sum of your effective ceilings. Malformed
+   declarations (non-object, unknown keys, negative/non-integer values) fail
+   `load_app` with exit 2 before any build work. See "Asset budget" below.
 5. **Build & render** (no hardware needed):
 
        python3 tools/build_app.py myapp --host-tests
@@ -76,6 +90,63 @@ You own releases, identities, and branding outright. Nothing here depends on you
    exists. Until you have bench-verified on real hardware, keep
    `"channel": "beta"` (owner decision 2026-12-23) — the catalog and flasher
    label it honestly.
+
+## Asset budget (declared ceilings, enforced at build)
+
+UI assets are counted in four classes — `font`, `icon`, `splash`, `backdrop` —
+against the ceilings above. The enforcement lives in `tools/build_app.py`:
+
+- **Measurement method (the contract).** `tools/img2subcore.py` stamps every C
+  snippet it emits with a provenance marker line:
+
+      /* SUBCORE-ASSET class=backdrop name=KIT_BG bytes=9174 license=ORIGINAL src=art.png sha256=<64 hex> dither=none rle=on gen=img2subcore.py/1.1 */
+
+  After a successful build (and inside `--check`), the gate scans the app's OWN
+  tree (`apps/<id>/**/*.c|h`) for those markers and sums the declared `bytes=`
+  payload per class. SubCore base assets (the house font header etc.) are
+  base-owned and ship identically to every app — they are EXCLUDED by
+  construction; this gate measures what *your app* contributes. Identical
+  provenance (same class/name/bytes/sha256, e.g. one paste copied into two
+  files) counts once. A line that contains `SUBCORE-ASSET` but does not satisfy
+  the exact marker pattern is a hard error (exit 6): the measurement is
+  exact-or-loud, never silently under-counting. Hand-authored tables may carry
+  the same marker by hand — the format is documented in the scanner
+  (`ASSET_MARKER_RE` in tools/build_app.py).
+- **Failure mode.** Over any per-class ceiling, or over the total: exit 6 with
+  a per-class breakdown naming the offender and the bytes over. A declared
+  licence class outside the accepted ledger (`CC0` / `ORIGINAL` / `OFL` /
+  `MIT-BSD-Apache-with-text`): exit 7, its own message, never the size one —
+  see [`docs/PREVIEW-LOOP.md`](PREVIEW-LOOP.md) § "Asset licence classes".
+  `--check` surfaces both verdicts before compile time. Exit codes: 2 = bad
+  input/declaration, 3 = anchor generation mismatch, 4 = package verification,
+  5 = prerequisite check, 6 = asset budget, 7 = asset licence ledger.
+- **Converter.** Produce the tables with:
+
+      python3 tools/img2subcore.py art.png --license-class CC0 --rle \
+          --class backdrop --name KIT_BG
+
+  (`--license-class` is REQUIRED — accepted exactly `CC0`, `ORIGINAL`, `OFL`,
+  `MIT-BSD-Apache-with-text`; missing/unacceptable => `LICENSE REFUSAL`, exit
+  3, before any conversion work. Class table + rationale:
+  [`docs/PREVIEW-LOOP.md`](PREVIEW-LOOP.md) § "Asset licence classes" — the
+  attribution-ledger rule that keeps SubFM-1 assets out of the Felucca-lineage
+  all-rights-reserved debt.) Other flags: `--dither none|floyd|noise`; stdout
+  = paste-ready C, stderr = size report with bytes, % of the class ceiling and
+  of the 64 KiB total, licence class, RLE/palette stats, max-channel-error
+  stat, and a gradient-banding advisory when `--dither none` would band on
+  smooth ramps — RGB565 keeps only 5/6/5 bits. Round-trip property: converting
+  and parsing the emitted table back reproduces the pixel codes exactly where
+  lossless (`tests/test_img2subcore.py` proves it on a rendered kit-screen
+  mock); dithered variants are lossy BY DESIGN and the report quantifies the
+  distance.
+- **Why ceilings at all.** Ecosystem precedent, measured: JIANT rejected 20
+  pre-baked screens (~262 KB) that overflowed the app region by 113,768 B and
+  went all-code; OberVave's ~31 KB RLE splash is the largest single UI asset
+  that survived in the wild. Declaring your budget in app.json makes the
+  trade-off explicit and CI-enforced instead of discovered in the field.
+
+Preview renders of your screens (for PRs and the future site gallery) follow
+[`docs/PREVIEW-LOOP.md`](PREVIEW-LOOP.md).
 
 ## Hardware bench (owner window, HANDOFF Q1)
 

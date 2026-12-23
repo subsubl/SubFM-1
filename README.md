@@ -13,8 +13,8 @@ One monorepo where every app firmware builds on the same [SubCore](https://githu
 | [`apps/`](apps/) | One directory per app: `app.json` identity, `src/app.c` engine, own logo. The only place an app lives. |
 | `firmware/subcore` | Git submodule → `subsubl/fm-1-subcore`, pinned to a tagged release. Every app overlays onto it at build time. |
 | [`site/`](site/) | The GitHub Pages hub: landing page with catalog-driven app cards, the vendored WebMIDI flasher (`site/flasher/`), rescue guidance (`site/rescue/`), and `catalog.json`. Static files only — zero build step. |
-| [`tools/`](tools/) | Overlay builder, scaffolder, catalog maker/validator, desktop fallback installer. |
-| [`docs/`](docs/) | Building, adding an app, the catalog contract, rescue guidance, the catalog JSON Schema. |
+| [`tools/`](tools/) | Overlay builder, image→RGB565 asset converter (`img2subcore.py`), scaffolder, catalog maker/validator, desktop fallback installer. |
+| [`docs/`](docs/) | Building, adding an app (incl. the optional `asset_budget` ceilings), the catalog contract, rescue guidance, the preview loop, the catalog JSON Schema. |
 | [`tests/fixtures/`](tests/fixtures/) | Hand-made fixture catalogs for the validator. Fixture data is obviously fake and never presented as real. |
 
 ## Quick start (developer)
