@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TWOOP — SubFM-1</title>
+<meta name="description" content="TWOOP: two-operator FM, eight voices — the smallest thing that makes FM on an M-VAVE FM-1. Controls, install via the SHA-256-verified web flasher, source.">
+<meta name="theme-color" content="#0f1115">
+<link rel="icon" href="../../img/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../css/site.css">
+<style>
+  /* page-local bits; everything shared lives in ../../css/site.css */
+  .detail-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+  @media (max-width: 48rem) { .detail-grid { grid-template-columns: 1fr; } }
+  table.controls { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+  table.controls th, table.controls td { border: 1px solid var(--line); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+  table.controls th { background: var(--panel); color: var(--dim); font-weight: 600; white-space: nowrap; }
+  .release-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.25rem; }
+  .release-box dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 0.8rem; margin: 0.5rem 0 0; font-size: 0.88rem; }
+  .release-box dt { color: var(--dim); }
+  .release-box dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .changelog { font-size: 0.92rem; }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <p class="brand"><a href="../../" style="color:inherit;text-decoration:none"><img src="../../img/logo.svg" width="28" height="28" alt=""> SubFM-1</a></p>
+  <nav aria-label="Main">
+    <a href="../../#apps">Apps</a>
+    <a href="../../flasher/">Flasher</a>
+    <a href="../../rescue/">Rescue</a>
+    <a href="../../catalog.json">catalog.json</a>
+    <a href="https://github.com/subsubl/SubFM-1">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="app-title">
+    <h1 id="app-title">TWOOP <span class="version" style="font-size:1rem;color:var(--dim)">— two-operator FM, eight voices</span></h1>
+    <p><strong>The smallest thing that makes FM on an FM-1.</strong> Eight voices of classic two-operator FM —
+      a modulator sine bending a carrier sine — four knobs, no menus, nothing saved between power-offs.</p>
+    <p class="honesty">Built on <a href="https://github.com/subsubl/fm-1-subcore">SubCore</a> (the Felucca → SLOOP →
+      OberVave → Dinghy lineage), GPL-3.0-only like everything it derives from. Identity family <code>FM-1_94x</code>.
+      Runs on the FM-1; the SMK-37 board layer is inherited from SubCore but not a goal of this app’s first release.</p>
+  </section>
+
+  <div class="detail-grid">
+    <section aria-labelledby="about-title">
+      <h2 id="about-title">About</h2>
+      <p>Under the synth sits everything SubCore carries: the update path, the USB rescue, MIDI over USB and the
+        TRS jack, USB audio, the keys, knobs and LEDs, the screen, flash storage — and the same again for the
+        M-VAVE SMK-37. The whole instrument is one C file (<code>apps/twoop/src/app.c</code> in the monorepo),
+        host-testable without hardware: the same engine runs on your desktop producing WAV + screen PNGs.</p>
+      <p>The envelope per voice: ~10 ms attack, exponential decay to the sustain level, the sustain held while the
+        key is down, a 300 ms release on key-up (a voice also frees itself at 4 s, hard cap). No velocity, no
+        portamento, no chorus — on purpose.</p>
+
+      <h2 id="controls-title" style="margin-top:1.5rem">Controls</h2>
+      <table class="controls" aria-labelledby="controls-title">
+        <thead><tr><th scope="col">Control</th><th scope="col">What it does</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">White keys</th><td>the notes: the twelve lower white keys play do re mi fa sol la si do … , MIDI 36 up from there; a key takes the next of eight voice slots, last note over poly</td></tr>
+          <tr><th scope="row">KNOB 1</th><td>operator ratio: the modulator runs at 0.25× .. 1.5× of the carrier (steps of the frozen ratio table)</td></tr>
+          <tr><th scope="row">KNOB 2</th><td>FM depth: 0.03 .. 0.25 of a cycle, the modulator’s peak swing — from barely there to pronounced</td></tr>
+          <tr><th scope="row">KNOB 3</th><td>decay / brightness: 3 s down to 0.3 s to the sustain level, and the sustain level (0.25 .. 1.0) follows it</td></tr>
+          <tr><th scope="row">KNOB 4</th><td>volume</td></tr>
+          <tr><th scope="row">HOME</th><td>every voice fades out over 4 s, then silence. A key starts the sound again</td></tr>
+          <tr><th scope="row">MASTER</th><td>the platform’s master volume, as always</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="changelog-title" style="margin-top:1.5rem">Changelog</h2>
+      <div class="changelog" id="changelog">
+        <p class="note">Release notes appear here once a tagged release exists (they come from the GitHub
+          release + catalog entry, never hand-written). Until then, the engine’s history lives in
+          <a href="https://github.com/subsubl/fm-1-subcore">fm-1-subcore</a>.</p>
+      </div>
+    </section>
+
+    <aside>
+      <div class="release-box" aria-labelledby="release-title">
+        <h2 id="release-title">Latest release</h2>
+        <p id="release-status" class="note" role="status">Checking catalog.json…</p>
+        <dl id="release-facts"></dl>
+        <p style="margin-top:0.8rem">
+          <a class="button" id="install-link" href="../../flasher/?fw=twoop">Install with the web flasher</a>
+        </p>
+        <p class="note" style="font-size:0.82rem">
+          The flasher downloads the package, verifies its SHA-256 against
+          <a href="../../catalog.json">catalog.json</a> before anything is written, saves a backup first,
+          and asks before every write. <a href="../../rescue/">Read the rescue guide first.</a>
+        </p>
+        <p class="note" style="font-size:0.82rem">
+          Browser needed: Chromium-based desktop (Chrome/Edge/Brave/Opera class) over HTTPS.
+          No Firefox/Safari/mobile — fallbacks are named on the flasher page.
+        </p>
+      </div>
+      <div class="release-box" style="margin-top:1rem" aria-labelledby="emu-title">
+        <h2 id="emu-title">Run full firmware image in browser (fm1-emu)</h2>
+        <p id="emu-status" class="note" role="status">No release data yet — the emulator link appears once TWOOP’s
+          package is published and mirrored under <code>site/fw/</code>.</p>
+        <p style="margin:0.4rem 0">
+          <a class="button" id="emu-link" hidden target="_blank" rel="noopener"
+             href="https://joakimeriksson.github.io/fm1-emu/">▷ Run in fm1-emu</a>
+        </p>
+        <p class="note" style="font-size:0.82rem">
+          Runs the <em>actual</em> <code>.fwsc</code> image — CPU, screen, keys, audio — fully in Chrome, no hardware.
+          Deep link uses fm1-emu’s documented cross-site hook
+          (<code>?package=&lt;https URL&gt;&amp;name=&lt;id&gt;&amp;embed=1</code>; verified against
+          <a href="https://github.com/joakimeriksson/fm1-emu/blob/e8efd2af90113f96818f20a825807b8f816643ed/web/main.js">fm1-emu web/main.js</a>,
+          2026-12-23). fm1-emu is <strong>MIT © 2026 Joakim Eriksson</strong> — <em>linked, not vendored</em>
+          (license hygiene; see <a href="https://github.com/subsubl/SubFM-1/blob/main/LICENSING.md">LICENSING.md</a>).
+          Complementary to the flasher above: the flasher <strong>writes to a real device</strong> (SHA-256-checked,
+          backup first); fm1-emu <strong>runs the image in the browser</strong>. An app can opt out via the catalog’s
+          <code>emulator_fallback: false</code>.
+        </p>
+      </div>
+      <div class="release-box" style="margin-top:1rem" aria-labelledby="links-title">
+        <h2 id="links-title">Links</h2>
+        <ul style="margin:0.4rem 0 0;padding-left:1.2rem;font-size:0.92rem">
+          <li><a href="https://github.com/subsubl/SubFM-1/tree/main/apps/twoop">Source (<code>apps/twoop/</code>)</a></li>
+          <li><a href="https://github.com/subsubl/fm-1-subcore">SubCore base firmware</a></li>
+          <li><a href="https://github.com/subsubl/SubFM-1/blob/main/LICENSE">Licence: GPL-3.0-only</a> — releases ship or point to complete corresponding source (app dir + pinned SubCore commit)</li>
+        </ul>
+      </div>
+    </aside>
+  </div>
+
+  <section class="panel" aria-labelledby="shot-title" hidden id="screenshot-panel">
+    <h2 id="shot-title">On the hardware</h2>
+    <p><img id="screenshot" alt="Host-rendered screen of TWOOP running on an FM-1" class="shot" style="max-width:22rem;width:100%;border-radius:8px;border:1px solid var(--line)" hidden>
+    <span id="screenshot-note" class="note"></span></p>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <p>
+    <strong>Lineage:</strong> Felucca (Leo Kuroshita / Hügelton Instruments) → SLOOP (isod89) →
+    OberVave &amp; Dinghy (zvenson / wav0902) → TWOOP (Prometheus lab). Platform beneath: SubCore.
+    Full credits: <a href="https://github.com/subsubl/SubFM-1/blob/main/LICENSING.md">LICENSING.md</a>.
+  </p>
+  <p class="disclaimer">
+    Community project, <strong>not made or endorsed by M-VAVE</strong>. “M-VAVE”, “FM-1”, “SMK-37” and
+    “MKE-P37” belong to their owners. Installing firmware is at your own risk —
+    <a href="../../rescue/">back up first</a>.
+  </p>
+</footer>
+
+<script type="module">
+// Release facts come from ../../catalog.json at view time — this page never
+// hard-codes a version, hash or URL (SPEC §13 AC-18: no fabricated data).
+// fm1EmuUrl() is imported from the hub module (single implementation; its
+// header comment cites the verified fm1-emu ?package/&name/&embed=1 contract).
+import { fm1EmuUrl } from "../../js/site.js";
+
+const status = document.getElementById("release-status");
+const facts = document.getElementById("release-facts");
+const shotPanel = document.getElementById("screenshot-panel");
+const shot = document.getElementById("screenshot");
+const shotNote = document.getElementById("screenshot-note");
+const emuStatus = document.getElementById("emu-status");
+const emuLink = document.getElementById("emu-link");
+
+function fact(name, value) {
+  const dt = document.createElement("dt");
+  dt.textContent = name;
+  const dd = document.createElement("dd");
+  dd.textContent = value;
+  facts.append(dt, dd);
+}
+
+try {
+  const response = await fetch(new URL("../../catalog.json", import.meta.url), { cache: "no-cache" });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const catalog = await response.json();
+  const entry = (catalog.firmwares || []).find((e) => e.id === "twoop");
+  if (!entry) {
+    status.textContent = "No published release yet: TWOOP’s first tagged release (and its catalog entry, "
+      + "with the real SHA-256 from CI build output) has not landed. The Install button deep-links into the "
+      + "flasher, which will say the same when you get there. Nothing on this page is placeholder data.";
+    status.className = "note warn";
+  } else {
+    status.textContent = `${entry.name} v${entry.version}${entry.channel && entry.channel !== "stable" ? ` (${entry.channel})` : ""} — `
+      + `${entry.artifact?.size_bytes ? Math.round(entry.artifact.size_bytes / 1024) + " KiB" : "size n/a"}, verified before install.`;
+    status.className = "note ok";
+    fact("Version", entry.version);
+    fact("Author", entry.author);
+    fact("Licence", entry.license);
+    fact("Identity", entry.identity);
+    fact("Min SubCore", entry.min_subcore);
+    fact("SHA-256", entry.artifact?.sha256 ?? "?");
+    fact("Updated", catalog.updated ?? "?");
+    if (entry.screenshot) {
+      shot.src = entry.screenshot;
+      shot.hidden = false;
+      shotPanel.hidden = false;
+      shot.addEventListener("error", () => {
+        shot.hidden = true;
+        shotNote.textContent = "The listed screenshot could not be loaded yet.";
+      }, { once: true });
+    }
+    // Tier-2 emulator affordance: enabled when the catalog offers an https package
+    // URL and the app has not opted out via emulator_fallback: false.
+    if (entry.emulator_fallback === false) {
+      emuStatus.textContent = "This app has opted out of the browser-emulator fallback (emulator_fallback: false "
+        + "in its catalog entry); install to real hardware instead.";
+      emuStatus.className = "note warn";
+    } else {
+      const url = fm1EmuUrl(entry);
+      if (url) {
+        emuLink.href = url;
+        emuLink.hidden = false;
+        emuStatus.textContent = `Runs ${entry.name} v${entry.version}'s published .fwsc image — no hardware needed.`;
+        emuStatus.className = "note ok";
+      } else {
+        emuStatus.textContent = "The catalog entry carries no https package URL yet, so the emulator deep link "
+          + "cannot be built; it appears once the release is mirrored under site/fw/.";
+        emuStatus.className = "note warn";
+      }
+    }
+  }
+} catch (cause) {
+  status.textContent = `Could not load catalog.json (${cause.message}). Release facts are unavailable right now; `
+    + "the catalog itself is at ../../catalog.json.";
+  status.className = "note error";
+}
+</script>
+</body>
+</html>

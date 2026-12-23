@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img">
+  <!-- SubFM-1 hub mark — original work, MIT (see LICENSING.md). Not the designburg signet,
+       not TWOOP's carrier/modulator circles: a stylised "S1" monogram in a rounded square. -->
+  <rect width="64" height="64" rx="14" fill="#171a21"/>
+  <path d="M20 22c0-3.3 2.7-6 6-6h16v7H28v3h14c3.3 0 6 2.7 6 6v10c0 3.3-2.7 6-6 6H18v-7h22v-3H26c-3.3 0-6-2.7-6-6z" fill="#e0a458"/>
+  <circle cx="46" cy="18" r="4" fill="#6ec9a5"/>
+</svg>

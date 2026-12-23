@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://subsubl.github.io/SubFM-1/catalog.schema.json",
+  "title": "SubFM-1 firmware catalog",
+  "type": "object",
+  "required": ["schema_version", "updated", "firmwares"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "updated": { "type": "string", "format": "date-time" },
+    "generator": { "type": "string" },
+    "firmwares": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "version", "author", "license", "description",
+                     "tags", "artifact", "identity", "min_subcore", "source"],
+        "properties": {
+          "id":          { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,30}$" },
+          "name":        { "type": "string", "maxLength": 60 },
+          "version":     { "type": "string", "pattern": "^\\d+\\.\\d+(\\.\\d+)?(-[0-9A-Za-z.-]+)?$" },
+          "author":      { "type": "string", "maxLength": 80 },
+          "license":     { "type": "string", "description": "SPDX identifier, e.g. GPL-3.0-only" },
+          "description": { "type": "string", "maxLength": 280 },
+          "tags": {
+            "type": "array", "minItems": 1, "items": { "type": "string" },
+            "description": "engine/type vocabulary (open): synth, groovebox, sampler, game, tool, port, demo, fm, wav …"
+          },
+          "artifact": {
+            "type": "object",
+            "required": ["url", "sha256", "size_bytes", "format"],
+            "properties": {
+              "url":        { "type": "string", "format": "uri" },
+              "sha256":     { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "size_bytes": { "type": "integer", "minimum": 1 },
+              "format":     { "const": "fwsc" }
+            }
+          },
+          "identity":    { "type": "string", "pattern": "^(FM-1_[0-9]{3}|SMK-37 [A-Za-z]+_[0-9]{3}|MKE-P37_[0-9]{3})$" },
+          "min_subcore": { "type": "string", "description": "fm-1-subcore tag or 40-hex commit the app was built against" },
+          "boards":      { "type": "array", "items": { "enum": ["fm1", "smk37-pro", "smk37-elite", "mke-p37"] }, "default": ["fm1"] },
+          "source":      { "type": "string", "format": "uri", "description": "repository URL for this app's source" },
+          "homepage":    { "type": "string", "format": "uri" },
+          "screenshot":  { "type": "string", "format": "uri" },
+          "channel":     { "enum": ["stable", "beta", "dev"], "default": "stable" },
+          "notes":       { "type": "string", "maxLength": 500 },
+          "play_url":    { "type": "string", "format": "uri", "description": "Optional: direct browser-playable link for this app (Tier 1 — a per-project WASM sim page or any playable URL). Absent = no play affordance rendered." },
+          "sim_url":     { "type": "string", "format": "uri", "description": "Optional: our own per-project WASM sim bundle page, produced later by CI (OberVave web/sim pattern). Absent until the sim workstream lands; kept schema-legal now." },
+          "emulator_fallback": { "type": "boolean", "default": true, "description": "Optional: whether app pages offer the Tier-2 'run the full .fwsc image in browser' deep link into fm1-emu (MIT, linked-not-vendored). Defaults to true; set false only with a reason in notes." }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

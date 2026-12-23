@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-23T00:00:00Z",
+  "generator": "tests/fixtures — hand-made TEST DATA, never a real catalog",
+  "data_license": "CC-BY-4.0",
+  "firmwares": [
+    {
+      "id": "fixture-one",
+      "name": "Fixture One — TEST DATA, NOT A REAL APP",
+      "version": "0.0.1-fixture.1",
+      "author": "SubFM-1 test suite",
+      "license": "GPL-3.0-only",
+      "description": "Hand-made fixture entry for validator and site-rendering tests. Not a real firmware; do not install.",
+      "tags": ["fixture", "test"],
+      "artifact": {
+        "urls": ["https://example.invalid/fw/fixture-one-0.0.1.fwsc"],
+        "url": "https://example.invalid/releases/fixture-one-v0.0.1/fixture-one-0.0.1.fwsc",
+        "sha256": "4207ce92d5be6148d9db38465895a25dfe80faa4c6c49f7021ac5d4d40d203a9",
+        "size_bytes": 614400,
+        "format": "fwsc"
+      },
+      "identity": "FM-1_000",
+      "min_subcore": "subcore-v0.1",
+      "boards": ["fm1"],
+      "source": "https://example.invalid/fixture-one",
+      "homepage": "https://example.invalid/app/fixture-one/",
+      "channel": "dev",
+      "notes": "TEST FIXTURE. The sha256 is the real SHA-256 of the fixture marker string, not of any firmware package."
+    },
+    {
+      "id": "fixture-two",
+      "name": "Fixture Two — TEST DATA, NOT A REAL APP",
+      "version": "1.2.3",
+      "author": "SubFM-1 test suite",
+      "license": "MIT",
+      "description": "Second fixture entry: beta channel, two boards, no mirror urls key.",
+      "tags": ["fixture", "tool"],
+      "artifact": {
+        "url": "https://example.invalid/releases/fixture-two-v1.2.3/fixture-two-1.2.3.fwsc",
+        "sha256": "447b0f6d859c9b47695ced001f2f8b26d7d323f3b0b426427087d09b957ec464",
+        "size_bytes": 1,
+        "format": "fwsc"
+      },
+      "identity": "FM-1_001",
+      "min_subcore": "0000000000000000000000000000000000000000",
+      "boards": ["fm1", "smk37-pro"],
+      "source": "https://example.invalid/fixture-two",
+      "channel": "beta",
+      "play_url": "https://example.invalid/fixture-two/play/",
+      "sim_url": "https://example.invalid/fixture-two/sim/",
+      "emulator_fallback": true
+    }
+  ]
+}

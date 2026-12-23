@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "updated": "not-a-date",
+  "generator": "tests/fixtures — hand-made TEST DATA, every field here is deliberately wrong",
+  "firmwares": [
+    {
+      "id": "Bad ID!",
+      "name": "Broken Fixture — must fail schema + semantic checks",
+      "version": "1.0.0.0",
+      "author": "SubFM-1 test suite",
+      "license": "GPL-3.0-only",
+      "description": "Negative-test fixture: bad id/version/identity patterns, empty tags, zero size, all-caps hash, non-http artifact URL, missing min_subcore; the next two entries reuse one id.",
+      "tags": [],
+      "artifact": {
+        "url": "ftp://example.invalid/broken.fwsc",
+        "sha256": "4207CE92D5BE6148D9DB38465895A25DFE80FAA4C6C49F7021AC5D4D40D203A9",
+        "size_bytes": 0,
+        "format": "zip"
+      },
+      "identity": "NOT-A-DEVICE",
+      "boards": ["amiga"],
+      "source": "example.invalid/no-scheme"
+    },
+    {
+      "id": "fixture-two",
+      "name": "Duplicate-id sibling (valid on its own; the pair must fail)",
+      "version": "9.9",
+      "author": "SubFM-1 test suite",
+      "license": "MIT",
+      "description": "Negative-test fixture: its id is reused by the next entry, and duplicate ids within one catalog are refused.",
+      "tags": ["fixture"],
+      "artifact": {
+        "url": "https://example.invalid/dup.fwsc",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+        "size_bytes": 10,
+        "format": "fwsc"
+      },
+      "identity": "FM-1_002",
+      "min_subcore": "subcore-v0.1",
+      "source": "https://example.invalid/dup"
+    },
+    {
+      "id": "fixture-two",
+      "name": "Second entry reusing the same id — duplicate-id rejection",
+      "version": "9.9",
+      "author": "SubFM-1 test suite",
+      "license": "MIT",
+      "description": "Duplicate of the entry above: the validator must report a duplicate firmware id.",
+      "tags": ["fixture"],
+      "artifact": {
+        "url": "https://example.invalid/dup2.fwsc",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+        "size_bytes": 10,
+        "format": "fwsc"
+      },
+      "identity": "FM-1_003",
+      "min_subcore": "subcore-v0.1",
+      "source": "https://example.invalid/dup2"
+    }
+  ]
+}
