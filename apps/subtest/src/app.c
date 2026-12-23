@@ -2659,8 +2659,44 @@ static void app_main(void)
             force_repaint = 1;
         }
 
-        for (k = 0; k < NP; k++) {                     /* the four knobs: play layer or menu nav */
-            if ((e_ = fm1_enc_take(ENC_KNOB1 + k)) != 0) {
+        /* ---- FIELD-BUG FIX 2026-12-23: defensive all-seven encoder drain ----
+         * Root cause: v0.3 drained only ENC_KNOB1..4 (ids 2..5). Owner field report
+         * confirmed "Only Master volume works" because FM-1 panel wires SELECT/ALGORITHM/
+         * PRESETS to ids 0/1/6, whose detents accumulated unread in fm1_in.enc_steps[].
+         * Fix: drain ALL SEVEN ids every pass, route via static alias matrix below.
+         * Works whether panel populates KNOB slots, SELECT/ALG/PRESET slots, or any mix.
+         * Routing preserves v0.3 UX intent (freq/level/pattern/context) under unknown
+         * wiring; additive redundancy safe when multiple ids map to same logical knob.
+         * Device-probe script shipped separately for owner verification on real hardware. */
+        {
+            int32_t deltas[NP] = {0};
+            uint32_t eid;
+            /* Drain all seven encoders (FM1_NENC=7 per hal/fm1_input.h). Literal used
+             * because host-test builds include tests/host.c (HOST_NENC) not the HAL header. */
+            for (eid = 0; eid < 7u; eid++) {
+                int32_t s = fm1_enc_take(eid);
+                uint32_t logical;
+                if (s == 0) continue;
+                /* Explicit routing matrix: physical encoder id -> logical knob index.
+                 * LEGACY PRESERVED EXACTLY: id2->freq(KN0), id3->level(KN1), id4->pattern(KN2),
+                 * id5->context(KN3) — host scripts (hello/menu_tour/reactivity) and the frozen
+                 * WAV-sha contract depend on this; aliases ADD coverage for panels that wire
+                 * SELECT/ALGORITHM/PRESETS instead (owner field-report hypothesis). Additive
+                 * accumulation makes redundant mappings safe. Each entry documented. */
+                switch (eid) {
+                    case ENC_SELECT:    logical = 0; break;  /* freq     (alias for alt-wired panels) */
+                    case ENC_ALGORITHM: logical = 1; break;  /* level    (alias)                       */
+                    case ENC_KNOB1:     logical = 0; break;  /* freq     (LEGACY v0.3 semantics)       */
+                    case ENC_KNOB2:     logical = 1; break;  /* level    (LEGACY)                      */
+                    case ENC_KNOB3:     logical = 2; break;  /* pattern  (LEGACY)                      */
+                    case ENC_KNOB4:     logical = 3; break;  /* context  (LEGACY)                      */
+                    case ENC_PRESETS:   logical = 2; break;  /* pattern  (alias)                       */
+                    default:            logical = NP; break; /* out-of-range guard: skip safely        */
+                }
+                if (logical < NP) deltas[logical] += s;
+            }
+            for (k = 0; k < NP; k++) {
+                if ((e_ = deltas[k]) == 0) continue;
                 if (!menu_on) {
                     int32_t x = (int32_t)KN[k] + e_;   /* fixed 1-detent = 1 unit: deterministic
                                                            for measurement (README deviation note);
