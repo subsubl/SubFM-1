@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SubFM-1 — community firmware hub for the M-VAVE FM-1</title>
 <meta name="description" content="Community firmware hub + open web flasher for the M-VAVE FM-1: catalog-driven app cards, SHA-256-verified installs over USB MIDI, backup & rescue guidance.">
-<meta name="theme-color" content="#0f1115">
+<meta name="theme-color" content="#0a0918">
 <link rel="icon" href="img/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/site.css">
 <script src="js/site.js" type="module"></script>
@@ -25,7 +25,21 @@
 </header>
 
 <main>
-  <section class="hero" aria-labelledby="hero-title">
+  <section class="hero hub-hero" aria-labelledby="hero-title">
+    <!-- carrier+modulator motif: two overlapping circles, original geometry per
+         LICENSING.md signet rules (site's own marks, MIT). Decorative only. -->
+    <svg class="hero-motif" viewBox="0 0 120 68" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="motif-ramp" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#ff6ec7"/>
+          <stop offset="0.55" stop-color="#fb923c"/>
+          <stop offset="1" stop-color="#67e8f9"/>
+        </linearGradient>
+      </defs>
+      <circle cx="46" cy="34" r="26" fill="none" stroke="url(#motif-ramp)" stroke-width="3.5"/>
+      <circle cx="74" cy="34" r="26" fill="none" stroke="url(#motif-ramp)" stroke-width="3.5" opacity="0.65"/>
+    </svg>
+    <p class="eyebrow"><span class="spark" aria-hidden="true">✦</span> two operators · one horizon <span class="spark" aria-hidden="true">✦</span></p>
     <h1 id="hero-title">Community firmware hub + open web flasher for the M-VAVE&nbsp;FM-1</h1>
     <p>
       Every app here builds on the same <a href="https://github.com/subsubl/fm-1-subcore">SubCore</a>
@@ -40,7 +54,7 @@
   </section>
 
   <section class="panel flash-panel" aria-labelledby="flash-title">
-    <h2 id="flash-title">Flash &amp; Backup</h2>
+    <h2 id="flash-title"><span aria-hidden="true">⚡</span> Flash &amp; Backup</h2>
     <p>
       <a class="button" href="flasher/">Open the web flasher</a>
       &nbsp;— back up your unit first, always. <a href="rescue/">Read the rescue guide</a> before your first flash.
@@ -58,8 +72,12 @@
   </section>
 
   <section id="apps" aria-labelledby="apps-title">
-    <h2 id="apps-title">Apps</h2>
+    <h2 id="apps-title"><span aria-hidden="true">🎛️</span> Apps</h2>
     <div id="tag-filters" class="filters" role="group" aria-label="Filter apps by tag" hidden></div>
+    <!-- Chip language (codified in css/site.css, uniform on every page):
+         LIT neon indicator = SEMANTIC state (version cyan · channel beta magenta /
+         dev peach · licence teal · active filter); UNLIT chrome hardware (raised
+         metal face, no halo) = STRUCTURAL (tags, links, downloads, tool buttons). -->
     <p id="catalog-status" class="note" role="status">Loading the catalog…</p>
     <div id="app-grid" class="grid"></div>
     <noscript>
@@ -73,7 +91,7 @@
   </section>
 
   <section class="panel" aria-labelledby="machines-title">
-    <h2 id="machines-title">For tool &amp; hub builders</h2>
+    <h2 id="machines-title"><span aria-hidden="true">🔧</span> For tool &amp; hub builders</h2>
     <p>
       <code><a href="catalog.json">catalog.json</a></code> is the manifest: one entry per released
       app with artifact URL, SHA-256, size, device identity and minimum SubCore pin. Schema:
@@ -107,6 +125,7 @@
     “M-VAVE”, “FM-1”, “SMK-37” and “MKE-P37” belong to their owners.
     Installing firmware is at your own risk — <a href="rescue/">back up first</a>.
   </p>
+  <p class="wink">© 2026 SubFM-1 · synthwave never died <span class="spark" aria-hidden="true">✨</span></p>
 </footer>
 </body>
 </html>
