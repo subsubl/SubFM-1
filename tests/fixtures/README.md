@@ -27,3 +27,30 @@ python3 -m unittest discover -s tests -v        # from the repo root
 
 Never point the site, the flasher or a hub at these fixtures; never present them
 as real data (SPEC §13 AC-18: no fabricated data anywhere).
+
+## `asset_budget/` — asset-gate fixtures (WP-B B2)
+
+Same TEST-DATA rule, different consumer: `tests/test_asset_budget.py` builds
+throwaway repos around these headers. Each file is an obviously synthetic
+stand-in for an `img2subcore.py`-emitted asset header — truncated stub bodies,
+marker strings ("SubFM-1 TEST FIXTURE …") hashed for real SHA-256 provenance
+fields, fake identity (`ZZ-1_99x`, never claimed). They prove the gate's three
+legs: under-ceiling passes with a breakdown; over-ceiling (one class, or the
+total only) fails exit 6 naming the offender; malformed markers fail closed
+(exact-or-error, never silently under-counting). Duplicate-provenance fixtures
+(`dup_a.h`/`dup_b.h`) prove identical pastes count once.
+
+| File | Purpose | Expected gate outcome |
+| --- | --- | --- |
+| `under_ceiling.h` | 4 markers, every class + total within q5 defaults | pass, breakdown printed |
+| `over_class.h` | backdrop 40,000 B > 32 KiB; rest fine | exit 6 — class violation only |
+| `over_total.h` | 20+7+15+30 KiB: each class under, sum 72 KiB > 64 | exit 6 — TOTAL violation only |
+| `malformed.h` | 3 lines that look like markers but violate the contract (+1 valid) | exit 6 — exact-or-error |
+| `dup_a.h` / `dup_b.h` | identical provenance pasted twice | counts once |
+
+## `anchor_generations/` — overlay-anchor fixtures (lockstep contract)
+
+Hand-made test trees proving `build_app.py`'s ANCHOR_GENERATIONS detection
+(legacy/modern detect+patch clean; garbage/half-repointed/duplicated fail
+closed, exit 3). See that directory's own README.md. Runner:
+`tests/test_build_app_anchors.py`.
