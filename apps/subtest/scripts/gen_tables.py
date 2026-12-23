@@ -208,6 +208,16 @@ def band_lp_snap_table():
     return [min(range(128), key=lambda i: abs(fchz[i] - top)) for _, _, top in BAND_PRESETS]
 
 
+def spectrum_lobe_table():
+    """F1 display lobe: Q8 weight per bin-distance d=0..9 around a pure tone's spectral line.
+
+    A display CONVENTION, not a measurement: a pure tone is one line; bars show it with an
+    illustrative resolution skirt so a peak reads as a peak. Stepped, monotone non-increasing,
+    zero from d=9. The panel discloses the model as 'what we send - not your room' (voice-split
+    law; mission F1 honesty label). Gated by invariants below."""
+    return [256, 160, 160, 80, 80, 32, 32, 8, 8, 0]
+
+
 NOISE_SEED_SIM = 0x9E3779B9          # mirrors the engine's NOISE_SEED (reproducible renders)
 
 
@@ -362,6 +372,7 @@ def build():
         "BAND_HP_A": band_hp_alpha_table(),
         "BAND_SNAP": band_lp_snap_table(),
         "BAND_ADJ": band_comp_adj_table(),
+        "SPEC_LOBE": spectrum_lobe_table(),
         "SCALARS": scalars(inc_q7),
     }
 
@@ -476,6 +487,11 @@ def invariants(t):
     rms = band_sim_rms_check()
     inv["bandrms_min"] = round(min(rms), 1)
     inv["bandrms_max"] = round(max(rms), 1)
+    lb = t["SPEC_LOBE"]
+    inv["speclobe_shape"] = (len(lb) == 10 and lb[0] == 256 and
+                             all(lb[i] >= lb[i + 1] for i in range(len(lb) - 1)) and
+                             all(v == 0 for v in lb[9:]) and
+                             all(0 <= v <= 256 for v in lb))
     sc = t["SCALARS"]
     imin, imax = sc["inc_min"], sc["inc_max"]
 
@@ -588,6 +604,12 @@ def emit_c(t):
         " * correction DERIVED by integer-chain simulation of the exact engine chain (the HP",
         " * stage breaks COMPN's closed form; nc_tgt = (COMPN[k4]*BAND_ADJ[b]+2048)>>12 holds",
         " * the same NOISE_RMS_Q15 level target at every band — simulated RMS gated 7700..8600). */",
+        "",
+        fmt_array("SPEC_LOBE", "uint8_t", t["SPEC_LOBE"], per_line=10),
+        "/* F1 display lobe: Q8 weight per bin-distance d=0..9 around a pure tone's spectral line",
+        " * — an ILLUSTRATIVE resolution skirt (display convention, not a measurement): monotone",
+        " * non-increasing, zero from d=9, invariant-gated. Disclosed on-panel as 'what we send -",
+        " * not your room' (voice-split law; mission F1 honesty label). */",
         "",
         f"#define FX_LO {sc['fx_lo']}u            /* band floor: 20.0 Hz in 0.1 Hz units */",
         f"#define FX_HI {sc['fx_hi']}u            /* band ceiling: 200.0 Hz */",

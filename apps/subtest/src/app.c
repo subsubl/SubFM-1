@@ -483,6 +483,14 @@ static const uint16_t BAND_ADJ[3] = {
  * stage breaks COMPN's closed form; nc_tgt = (COMPN[k4]*BAND_ADJ[b]+2048)>>12 holds
  * the same NOISE_RMS_Q15 level target at every band — simulated RMS gated 7700..8600). */
 
+static const uint8_t SPEC_LOBE[10] = {
+    256, 160, 160, 80, 80, 32, 32, 8, 8, 0
+};
+/* F1 display lobe: Q8 weight per bin-distance d=0..9 around a pure tone's spectral line
+ * — an ILLUSTRATIVE resolution skirt (display convention, not a measurement): monotone
+ * non-increasing, zero from d=9, invariant-gated. Disclosed on-panel as 'what we send -
+ * not your room' (voice-split law; mission F1 honesty label). */
+
 #define FX_LO 200u            /* band floor: 20.0 Hz in 0.1 Hz units */
 #define FX_HI 2000u            /* band ceiling: 200.0 Hz */
 #define INC_X10_Q7 1246612u    /* f_x10 * 2^32/(10*FS); rel. err 1.42e-07 */
@@ -2098,6 +2106,56 @@ static uint8_t ui_dirty, force_repaint, readout_dirty;
 static uint8_t KN[NP];                          /* the panel positions: one canonical array — */
                                                  /* play layer and menu rows write the SAME kn/cells */
 
+/* ---- P1b walkers (owner-approved joy-features; matrix rows ARP/SEQ parked -> LIVE) ----
+ * BTN_ARP arpeggiates the octave/fifth figure across the sweep rungs; BTN_SEQ steps the drop
+ * ladder 120->80->60->40->30->20 Hz with a dwell per rung (R4). Both are MAIN-LOOP automation
+ * writing KN[0]/P[0] through the SAME glide-mediated channel the band anchors use: every
+ * transition rides INC_SLEW portamento -- nothing is ever stepped into the audio path (C5;
+ * detector-proved by the z-p1_walkers host script). Hand beats machine: any panel takeover
+ * (key held, freq knob, TONE AT edit, HOME, zone drift, engine stop) disarms the walk --
+ * deterministic priority, documented in TECHNICAL.md §walkers. LED chase rides the existing
+ * sweep-chase lane verbatim (one resource, one master -- the arbitration doctrine). Timing:
+ * fixed sane defaults; this instrument has no tempo surface and adding one would be new
+ * engine/UI territory (the BURST-row rationale applies). SEQ is ONE-SHOT (the descent ends
+ * holding the bottom rung until the owner acts -- nothing is ever cut, P4 taste); ARP cycles
+ * until cancelled. Persistence interplay: KN[0] churn during a walk keeps resetting the
+ * settle window, so coalescing writes NOTHING mid-walk and exactly once after it lands. */
+#define WK_SEQ_MS 800u      /* per-rung dwell on the drop ladder (6 rungs ~ 4.8 s descent) */
+#define WK_ARP_MS 150u      /* arpeggio step (~2.1 s per 14-step figure cycle) */
+static uint8_t wk_mode;             /* 0 idle | 1 seq (drop ladder) | 2 arp (figure) */
+static uint8_t wk_step;             /* index into the active pattern */
+static uint32_t wk_t_next;          /* fm1_ms deadline of the next step */
+static uint32_t wk_arm_ms;          /* arm timestamp: grace window for dip + trigger latency */
+static volatile uint32_t pub_wk;    /* (mode << 8) | detent -- published for the LED chase lane */
+
+static void wk_disarm(void)
+{
+    wk_mode = 0;
+    pub_wk = 0;                       /* release the chase lane */
+}
+static void wk_arm(uint32_t mode)
+{
+    const uint8_t *pat;
+    uint32_t dwell;
+    if (wk_mode == mode) { wk_disarm(); return; }        /* re-press toggles off */
+    pat = mode == 1 ? LAD_RUNG : ARP_PAT;
+    dwell = mode == 1 ? WK_SEQ_MS : WK_ARP_MS;
+    wk_mode = (uint8_t)mode;
+    wk_step = 0;
+    wk_arm_ms = fm1_ms;
+    /* Land on SINE first when elsewhere: the pattern-knob write goes through the SAME
+     * machinery a KNOB3 turn uses -- the engine dips through the swap click-free (P2). */
+    if (pub_zone != Z_SINE) { KN[2] = 10; P[2] = 10; }
+    if (!(pub_state & 1u)) ev_post(EV_PLAY);   /* stopped: start the tone so the walk is audible
+                                                  at once. EV_PLAY from STOP only begins run --
+                                                  never posted while running, so it cannot stop. */
+    ev_post(EV_CLRF);                          /* MIDI pitch override yields to the panel */
+    KN[0] = pat[0]; P[0] = pat[0];             /* first rung sounds immediately... */
+    pub_wk = (mode << 8) | pat[0];
+    wk_t_next = fm1_ms + dwell;                /* ...and its dwell starts now */
+    force_repaint = 1;                         /* header chip / readout follow zone+freq */
+}
+
 /* ---- STATE RECORDING (Workstream C, 2026-12-23): minimal honest persistence ----
  * Remembers the operator's setup across power cycles. Platform facts VERIFIED from
  * firmware/subcore platform.c + store.h (read, not assumed): settings_save/load wrap
@@ -2259,6 +2317,7 @@ static void ui_adjust(int32_t delta)
         KN[row->aux] = (uint8_t)x;
         P[row->aux] = (uint32_t)x;
         if (row->aux == 0) ev_post(EV_CLRF);        /* the panel wins on touch: MIDI pitch off */
+        if (row->aux == 0 && wk_mode) wk_disarm();  /* TONE AT / F1 TONE edits are freq takeovers */
         if (row->aux == 1) ev_post(EV_CLRL);        /* MIDI level off */
         ui_dirty = 1;
     } else if (row->kind == MRK_UI) {
@@ -2553,10 +2612,72 @@ static void st_gauge_bar(int32_t x, int32_t y, int32_t w, uint32_t pos_milli)
         mx = x + w - 3;
     cv_rect(mx, y - 2, 3, 10, st_tok(ST_MAGENTA));           /* the marker: active thing = magenta */
 }
+/* ---- F1 spectrum-during-sweep: the ANALYTIC model of what the engine outputs ----
+ * Mission honesty law, on-panel and here: bars are driven by taps OFF THE ENGINE'S OWN
+ * GENERATED SIGNAL (published increment + smoothed envelope), never by a room measurement --
+ * the panel says 'WHAT WE SEND'. A pure tone is ONE spectral line; SPEC_LOBE (generator-
+ * gated display convention) draws an illustrative resolution skirt so the peak reads as a
+ * peak. PURE function of published state: no animation clock, no hidden easing -- ANIM-OFF
+ * equivalence holds by construction (anim-off snaps st_env; identical state => identical
+ * bars), and the suites mirror it. Cost census [E]: two call surfaces (status rail while a
+ * sweep runs; SWEEP-page glyph under the 100 ms poll); <= 25 fps ceiling inherited from the
+ * existing throttles; SPI blit geometry UNCHANGED (same canvas sizes as before) -- added
+ * work is ~27 canvas rects per redraw, CPU-side only, negligible against the blit budget. */
+static uint32_t st_spec_centre(uint32_t fx_x10)
+{
+    /* nearest of the 24 log-spaced bins to the sounding frequency (UI-rate linear scan:
+     * 24 light iterations, negligible against the blit-bound budget) */
+    uint32_t best = 0, bd = 0xFFFFFFFFu, j, e;
+    for (j = 0; j < 24u; j++) {
+        uint32_t f = LADDER[SPEC_POS[j]];
+        e = f > fx_x10 ? f - fx_x10 : fx_x10 - f;
+        if (e < bd) { bd = e; best = j; }
+    }
+    return best;
+}
+static uint32_t st_spec_bar_px(uint32_t bin, uint32_t hmax, uint32_t centre, uint32_t env_milli)
+{
+    uint32_t d = bin > centre ? bin - centre : centre - bin;   /* bin-index distance */
+    uint32_t w = d < 10u ? SPEC_LOBE[d] : 0u;                  /* Q8 lobe weight */
+    /* overflow proof: env <= 1000, hmax <= 56, w <= 256 => product <= 14.3M << 2^32;
+     * result <= hmax because env*w <= 1000*256 divides by the same 1000*256. */
+    return env_milli * hmax * w / (1000u * 256u);
+}
+static void st_spec_bars(uint32_t x0, uint32_t base_y, uint32_t hmax, uint32_t centre,
+                         uint32_t env_milli)
+{
+    uint32_t i;
+    for (i = 0; i < 24u; i++) {
+        uint32_t h = st_spec_bar_px(i, hmax, centre, env_milli);
+        int32_t x = (int32_t)(x0 + i * 8u);                    /* pitch 8, width 6: 2 px gaps */
+        if (h) cv_rect(x, (int32_t)base_y - (int32_t)h, 6, (int32_t)h,
+                       i == centre ? st_tok(ST_SUN)                          /* the peak: position */
+                                   : st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 30, 100));
+        else    cv_rect(x, (int32_t)base_y - 1, 6, 1, st_tok(ST_RULE));      /* presence stub */
+    }
+}
 static void st_draw_status(uint32_t zone, uint32_t k4)
 {
     cv_begin(240, 36, st_tok(ST_BG));
-    if (zone == Z_BURST) {
+    if (zone == Z_SWEEP && (pub_state & 1u)) {
+        /* F1 spectrum-during-sweep: while the sweep RUNS, the progress gauge gives way to
+         * the analytic bar spectrum -- the tallest bar IS the position (what the gauge said
+         * numerically, the picture says energetically). Stopped sweeps fall back to the
+         * ratified gauge below: evolution confined to the live moment. Honesty micro-label
+         * rides the label row ('WHAT WE SEND' -- full disclosure lives on the SWEEP-page
+         * caption + README); edge numbers stay (review r3: every tick carries its number).
+         * Heights are a pure function of published state: anim-off equivalence by
+         * construction. Redraw cadence inherited: the 50 ms drawn_stq throttle below. */
+        uint32_t fx = st_fx_now(), centre = st_spec_centre(fx);
+        st_edge_label("20", 8, 0);
+        st_edge_label("200", 240 - (int32_t)text_w(&FONT_S, "200") - 8, 0);
+        {
+            const char *lbl = "WHAT WE SEND";
+            uint32_t lw = (uint32_t)text_w(&FONT_S, lbl);
+            cv_text((int32_t)((240 - (int32_t)lw) / 2), 0, &FONT_S, lbl, st_tok(ST_MID));
+        }
+        st_spec_bars(12, 34, 18, centre, st_env);
+    } else if (zone == Z_BURST) {
         char line[12], tmp[6];
         uint32_t tgt = burst_cycles(k4), n = pub_bu > tgt ? tgt : pub_bu, i;
         uint32_t lw, seg_w;
@@ -2666,8 +2787,21 @@ static void st_glyph_sweep(void)                 /* SWEEP: the log-trajectory cu
     idx = (int32_t)(pub_sw * 127u / 1000u);       /* the dot rides the curve exactly */
     cv_rect(30 + (int32_t)idx * 180 / 127 - 1,
             78 - (int32_t)((LADDER[idx] - 200u) * 64u / 1800u) - 1, 3, 3, st_tok(ST_SUN));
-    st_edge_label("20", 12, 70);
-    st_edge_label("200", 208, 8);
+    /* F1: the analytic spectrum rises from the baseline IN FRONT OF the trajectory ghost --
+     * the curve stays as the map (ratified furniture), the bars are the energy now; the peak
+     * bar (SUN) marks the sounding frequency, unlit bins carry a 1 px presence stub (burst-
+     * segment precedent). Caption discloses the model on-panel: WHAT WE SEND -- never a room
+     * claim (mission honesty law; voice-split). Edge labels re-seated clear of the bar field.
+     * Pure-state inputs => anim-off equivalence by construction (see st_spec_bar_px). */
+    {
+        uint32_t fx = st_fx_now(), centre = st_spec_centre(fx);
+        const char *cap = "WHAT WE SEND";
+        uint32_t cw = (uint32_t)text_w(&FONT_S, cap);
+        cv_text((int32_t)((240 - (int32_t)cw) / 2), 0, &FONT_S, cap, st_tok(ST_MID));
+        st_spec_bars(24, 78, 56, centre, st_env);
+    }
+    st_edge_label("20", 2, 66);
+    st_edge_label("200", 216, 6);
     cv_blit(0, 96);
 }
 static void st_glyph_burst(void)                 /* BURST: live counter + chunky segmented bars */
@@ -3042,7 +3176,8 @@ static void app_main(void)
 
         b = fm1_input_edges(&rel);
         if (b & (1u << BTN_PLAY)) ev_post(EV_PLAY);    /* trigger / stop — everywhere, menu or not */
-        if (b & (1u << BTN_HOME)) ev_post(EV_HOME);    /* silence-with-fade — global, unchanged */
+        if (b & (1u << BTN_HOME)) { ev_post(EV_HOME); wk_disarm(); } /* silence-with-fade — global;
+                                            the walk dies with it (global law, no exceptions) */
         if (b & (1u << BTN_SEL)) {                     /* the ONE menu key: sound keeps running */
             menu_on = (uint8_t)(menu_on ? 0u : 1u);
             st_roll_snap();                            /* page change snaps the readout (c.3 rule) */
@@ -3097,13 +3232,18 @@ static void app_main(void)
              * continuously WHILE playing is not written until the instrument goes silent. */
             st_persist_force = 1;
         }
+        if ((b & (1u << BTN_ARP)) && !(b & (1u << BTN_HOME))) wk_arm(2); /* P1b LIVE: arpeggiated
+                                            figure over the rungs (HOME in the same pass wins --
+                                            global law, no resurrection via a queued EV_PLAY) */
+        if ((b & (1u << BTN_SEQ)) && !(b & (1u << BTN_HOME))) wk_arm(1); /* P1b LIVE: the drop
+                                            ladder 120 -> 20 Hz, dwell per rung, chase-marked */
         /* Intentionally-unused buttons (documented rationale in TECHNICAL.md §buttons):
          * BTN_ENV(4):   envelope editing parked per owner masterplan ratification pending
          * BTN_LFO(5):   modulation source research-driven; not in measurement-instrument scope
-         * BTN_ARP(10):  arpeggiator implies sequencer engine absent this wave
-         * BTN_SEQ(11):  sequencer same rationale as ARP
          * BTN_REC(13):  USB audio class is output-only; no capture path exists on FM-1
          * BTN_FX(2):    effects processing contaminates calibrated stimulus; reserved for future wave
+         * P1b update: ARP(10)/SEQ(11) LEFT the parked list -- owner-approved joy-features now
+         * carry real walking jobs above (matrix rows rewritten; doctrine in §walkers).
          * No silent omission: every physical control accounted for above or here. */
 
         /* ---- FIELD-BUG FIX 2026-12-23: defensive all-seven encoder drain ----
@@ -3145,6 +3285,9 @@ static void app_main(void)
             for (k = 0; k < NP; k++) {
                 if ((e_ = deltas[k]) == 0) continue;
                 if (!menu_on) {
+                    if (k == 0 && wk_mode) wk_disarm();   /* hand beats machine: a freq-knob turn
+                                                             cancels the walk (the owner's own edit
+                                                             then applies on top, glide-mediated) */
                     int32_t x = (int32_t)KN[k] + e_;   /* fixed 1-detent = 1 unit: deterministic
                                                            for measurement (README deviation note);
                                                            TWOOP's velocity scaling deliberately absent */
@@ -3154,6 +3297,33 @@ static void app_main(void)
                     if (k == 1) ev_post(EV_CLRL);     /* MIDI level off */
                 } else {
                     ui_nav(k, e_);
+                }
+            }
+        }
+
+        /* ---- P1b walker step machine (doctrine at wk_arm above) ----
+         * Wall-clock gated; every takeover condition disarms BEFORE the next write can happen
+         * (deterministic priority: keys held > engine/zone state > dwell expiry). The grace
+         * window covers zone-dip + trigger latency (< 200 ms measured budget: dip 16 ms +
+         * attack ramp + block-rate publishes), so arming from another zone never self-cancels
+         * before the swap completes. Hand beats machine, always. */
+        if (wk_mode) {
+            if (keys || (fm1_ms - wk_arm_ms > 200u &&
+                         (!(pub_state & 1u) || pub_zone != Z_SINE))) {
+                wk_disarm();
+            } else if (fm1_ms >= wk_t_next) {
+                const uint8_t *pat = wk_mode == 1 ? LAD_RUNG : ARP_PAT;
+                uint32_t n = wk_mode == 1 ? 6u : 14u;
+                if (wk_mode == 1 && wk_step + 1u >= n) {
+                    /* one-shot descent complete: the tone HOLDS at the bottom rung until the
+                     * owner acts -- nothing is ever cut (P4 taste), the chase lane releases */
+                    wk_disarm();
+                } else {
+                    wk_step = (uint8_t)((wk_step + 1u) % n);
+                    KN[0] = pat[wk_step]; P[0] = pat[wk_step];
+                    ev_post(EV_CLRF);                  /* panel wins on touch (anchor precedent) */
+                    pub_wk = ((uint32_t)wk_mode << 8) | pat[wk_step];
+                    wk_t_next = fm1_ms + (wk_mode == 1 ? WK_SEQ_MS : WK_ARP_MS);
                 }
             }
         }
@@ -3208,10 +3378,15 @@ static void app_main(void)
             /* Sweep chase: while a SWEEP sounds, one lit key walks the 27-note matrix in step with
              * the published sweep progress -- the panel mirrors what the ear hears. It claims the key
              * LEDs for its duration; the held-key display yields (arbitration: chase is time-critical
-             * motion, held-keys are static affordance -- documented in TECHNICAL.md §led-effects). */
-            chasing = (uint8_t)(pub_zone == Z_SWEEP && (pub_state & 1u));
+             * motion, held-keys are static affordance -- documented in TECHNICAL.md §led-effects).
+             * P1b: the walkers ride THIS lane verbatim while they sound (one resource, one master --
+             * same arbitration). Walker detent -> key span uses the instrument's own mapping grammar
+             * (keys mirror knob detents, upper-register precedent): idx = detent*27/127, clamped.
+             * Budget unchanged: 27 array writes per frame either way; zero ISR-path writes. */
+            chasing = (uint8_t)(((pub_zone == Z_SWEEP) || wk_mode) && (pub_state & 1u));
             if (chasing) {
-                uint32_t idx = pub_sw * 27u / 1000u;
+                uint32_t idx = wk_mode ? (pub_wk & 0xFFu) * 27u / 127u
+                                       : pub_sw * 27u / 1000u;
                 if (idx > 26u) idx = 26u;
                 for (i = 0; i < 27u; i++) fm1_led_key(KEY_LED(14u + i), (int)(i == idx));
             } else {
@@ -3313,7 +3488,13 @@ static void app_main(void)
                    progress and burst cycles (quantised; both change at event rate anyway).
                    One tuple, one throttle: no strip ever redraws for nothing. */
                 uint32_t stq = (pub_zone << 28) | ((uint32_t)KN[3] << 20) | ((fx >> 3) << 8)
-                             | ((pub_sw >> 6) & 0xFu) | ((pub_bu & 0xFu) << 4);
+                             | ((pub_sw >> 6) & 0xFu) | ((pub_bu & 0xFu) << 4)
+                             | ((st_env >> 7) << 16);   /* P1/F1: level quantum rides the tuple so
+                                                             spectrum-bar height changes reach the
+                                                             rail even when fx stands still. Bits:
+                                                             0-3 sweep progress, 4-7 burst cycles,
+                                                             8-15 freq, 16-18 env (FREE slots only --
+                                                             19 reserved, 20-27 knob, 28-31 zone) */
                 if (stq != drawn_stq && fm1_ms - t_status >= 50u) {
                     drawn_stq = stq; t_status = fm1_ms;
                     st_draw_status(pub_zone, KN[3]);
@@ -3326,7 +3507,7 @@ static void app_main(void)
          * WHILE A TONE RUNS — its R6 advice line keys to the sounding frequency, and trim /
          * MIDI / anchor changes do not dirty the UI themselves, so the poll keeps the guidance
          * honest against what the owner actually hears. */
-        if (menu_on && (ui_page == PG_SWEEP || ui_page == PG_BURST ||
+        if (menu_on && (ui_page == PG_SWEEP || ui_page == PG_BURST || wk_mode ||
                         (ui_page == PG_TONE && (pub_state & 1u))) &&
             fm1_ms - t_menu_poll >= 100u) {
             t_menu_poll = fm1_ms;
