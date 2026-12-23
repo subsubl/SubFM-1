@@ -152,13 +152,24 @@ jobs:
           pk=$(curl -sL -o /dev/null -w '%{http_code} %{url_effective}' --retry 3 --max-time 90 \
                https://pkgman.jieliapp.com/s/linux-toolchain || echo "000 CURL-FAIL")
           echo "pkgman.jieliapp.com/s/linux-toolchain -> $pk"
-          gt=FAIL
+          # NOTE: query the TAG ref directly -- `ls-remote --heads` lists branches only
+          # and would never match an annotated tag (first dry-run caught exactly that).
+          gt=FAIL; gsha=""
           for i in 1 2 3; do
-            if git ls-remote --heads https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git \
-                 AC79NN_SDK_V1.2.1_2023-12-13 2>/dev/null | grep -q .; then gt=OK; break; fi
-            sleep 10
+            out=$(GIT_TERMINAL_PROMPT=0 git ls-remote https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git \
+                  refs/tags/AC79NN_SDK_V1.2.1_2023-12-13 2>/dev/null) && [ -n "$out" ] && {
+              gt=OK; gsha=$(awk '{print $1}' <<< "$out"); break; }
+            sleep 20
           done
-          echo "gitee SDK tag AC79NN_SDK_V1.2.1_2023-12-13 -> $gt"
+          echo "gitee SDK tag AC79NN_SDK_V1.2.1_2023-12-13 -> $gt ${gsha:+($gsha)}"
+          {
+            echo "## T1b upstream reachability (from GitHub runner)"
+            echo ""
+            echo "| source | result |"
+            echo "| --- | --- |"
+            echo "| pkgman.jieliapp.com/s/linux-toolchain | HTTP ${pk%% *} -> ${pk#* } |"
+            echo "| gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK @ AC79NN_SDK_V1.2.1_2023-12-13 | $gt ${gsha:+(tip $gsha)} |"
+          } >> "$GITHUB_STEP_SUMMARY"
           if [ "${pk%% *}" = 000 ] || [ "$gt" != OK ]; then
             echo "::error::upstream source unreachable from this runner (pkgman=$pk, gitee=$gt)"
             exit 1
