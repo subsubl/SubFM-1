@@ -68,3 +68,16 @@ Hand-made test trees proving `build_app.py`'s ANCHOR_GENERATIONS detection
 (legacy/modern detect+patch clean; garbage/half-repointed/duplicated fail
 closed, exit 3). See that directory's own README.md. Runner:
 `tests/test_build_app_anchors.py`.
+
+## `app_manifest/` — declarative-manifest fixtures (M2 slice)
+
+Obviously-fake app.json manifests + synthetic marker headers proving
+`tools/app_manifest.py`: acceptance (`valid.json`), shape refusals (bad boards /
+feature casing / screenshot traversal|absolute|extension / malformed asset
+declaration / oversized description / missing required field -> exit 2), ledger
+cross-check refusals both directions (declared-but-absent, bytes mismatch,
+license mismatch vs marker, undeclared marker in tree -> exit 3), interop
+contract refusals on emit (exit 4). Identities are unclaimed ZZ-1_99x roots;
+marker sha256 values are real digests of fixture strings, never real art. Runners:
+`tests/test_app_manifest.py`; docs section: `docs/ADDING-AN-APP.md` § "Declarative
+manifest fields".
