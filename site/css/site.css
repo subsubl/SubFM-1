@@ -13,7 +13,8 @@
   --panel: #161331;       /* raised indigo panels/cards */
   --line: #322c55;        /* hairlines, borders */
   --text: #edeafc;        /* lavender white — 16.7:1 on --bg */
-  --dim: #a9a3c9;         /* secondary — 8.2:1 on --bg, 7.5:1 on --panel */
+  --dim: #b6b0d4;         /* round-2 lift (was #a9a3c9 @8.2): 9.5:1 on --bg,
+                             8.7:1 on --panel — clears the 7:1 house standard everywhere */
   /* ---- sunset accents (sparingly: interactive + hero type only) ---- */
   --accent: #ff6ec7;      /* magenta: links, primary actions — 7.8:1 on --bg */
   --accent-ink: #1c0616;  /* deep-plum ink on bright accents — 7.6:1 worst stop */
@@ -27,10 +28,12 @@
   --glow-cyan: rgba(103, 232, 249, 0.30);
   --ramp: linear-gradient(90deg, var(--accent), var(--sun) 50%, var(--cyan));
   --radius: 10px;
-  /* chrome-bevel edge: silver→sunset gradient hairline via double background */
+  /* chrome-bevel edge: silver->sunset gradient hairline via double background.
+     Round-2: alphas strengthened so the card edge survives low-brightness
+     displays (review flag) without turning gaudy. */
   --bevel: linear-gradient(155deg,
-    rgba(207, 203, 230, 0.50), rgba(255, 110, 199, 0.38) 32%,
-    rgba(251, 146, 60, 0.28) 58%, rgba(103, 232, 249, 0.45));
+    rgba(207, 203, 230, 0.62), rgba(255, 110, 199, 0.50) 32%,
+    rgba(251, 146, 60, 0.40) 58%, rgba(103, 232, 249, 0.58));
 }
 
 * { box-sizing: border-box; }
@@ -143,6 +146,14 @@ code {
 }
 .site-header nav a:hover { color: var(--cyan); text-decoration: underline; text-underline-offset: 4px; }
 .site-header nav a[aria-current="page"] { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+/* Round-2 nav normalisation: the catalog link is a FILENAME, not a shouted word —
+   render it as a mono code-token (same rule on every page sharing the nav markup).
+   Word links stay display-caps; data/file links read as data. */
+.site-header nav a[href$="catalog.json"] {
+  text-transform: none; letter-spacing: 0.01em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+}
 
 /* ---- hero — grid horizon, CRT scanlines, gradient display type ---- */
 .hero { position: relative; isolation: isolate; overflow: hidden; padding: 1.75rem 0 6rem; }
@@ -199,13 +210,17 @@ code {
 .eyebrow .spark { color: var(--accent); text-shadow: 0 0 10px var(--glow-mag); }
 
 /* carrier+modulator motif (two overlapping circles) — original geometry echoing
-   LICENSING.md signet rules (own marks, MIT); decorative, hidden from AT. */
+   LICENSING.md signet rules (own marks, MIT); decorative, hidden from AT.
+   Round-2: restyled as a deliberate corner emblem — fully inside the hero box,
+   dissolving toward the page via a mask-gradient fade (no clipped-edge look). */
 .hero-motif {
   position: absolute; z-index: -1; pointer-events: none;
-  right: 0; top: 0.55rem; width: clamp(84px, 14vw, 140px); height: auto;
-  opacity: 0.45;
+  right: 0.75rem; top: 1rem; width: clamp(84px, 13vw, 132px); height: auto;
+  opacity: 0.42;
+  mask-image: linear-gradient(215deg, #000 42%, transparent 88%);
+  -webkit-mask-image: linear-gradient(215deg, #000 42%, transparent 88%);
 }
-@media (max-width: 40rem) { .hero-motif { width: 72px; opacity: 0.25; } }
+@media (max-width: 40rem) { .hero-motif { width: 64px; opacity: 0.22; } }
 
 /* display type: system stack styled hard — uppercase, tight, 800+.
    Gradient-text clip on the H1 ONLY, inside @supports so unsupported browsers
@@ -240,7 +255,9 @@ code {
   border-radius: var(--radius);
   padding: 1rem 1.25rem;
   margin: 1.25rem 0;
-  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.06), 0 12px 32px -22px rgba(0, 0, 0, 0.9);
+  /* faint inner chrome ring keeps the edge readable when the gradient hairline
+     renders dim on low-brightness panels (review flag 4e) */
+  box-shadow: inset 0 0 0 1px rgba(207, 203, 230, 0.10), inset 0 1px 0 rgba(237, 234, 252, 0.08), 0 12px 32px -22px rgba(0, 0, 0, 0.9);
 }
 .flash-panel { border-left: 4px solid var(--accent); }
 .note { color: var(--dim); font-size: 0.92rem; }
@@ -313,7 +330,7 @@ code {
   border-radius: var(--radius);
   padding: 1rem;
   display: flex; flex-direction: column; gap: 0.5rem;
-  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.06), 0 12px 32px -24px rgba(0, 0, 0, 0.9);
+  box-shadow: inset 0 0 0 1px rgba(207, 203, 230, 0.10), inset 0 1px 0 rgba(237, 234, 252, 0.08), 0 12px 32px -24px rgba(0, 0, 0, 0.9);
   transition: transform 0.2s ease;
 }
 /* pre-rendered glow layer faded in on hover/focus — opacity-only transitions;
@@ -332,9 +349,15 @@ code {
   .card:hover { transform: translateY(-2px); }
 }
 .card h3 { margin: 0; font-size: 1.1rem; }
+/* version = SEMANTIC per taxonomy: same cyan pill treatment as the app-page
+   .version-badge chip, so cards and detail pages read identically */
 .card .version {
-  color: var(--cyan); font-weight: 400; font-size: 0.85rem;
+  display: inline-block; vertical-align: baseline;
+  color: var(--cyan); font-weight: 400; font-size: 0.78rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border: 1px solid rgba(103, 232, 249, 0.40); border-radius: 999px;
+  background: var(--bg-deep); padding: 0.05rem 0.5rem;
+  box-shadow: 0 0 8px -3px rgba(103, 232, 249, 0.45);
 }
 .card .shot {
   width: 100%; height: auto; border-radius: 6px;
@@ -351,11 +374,18 @@ code {
 .card .meta { color: var(--dim); font-size: 0.82rem; margin: 0; }
 .card .badges { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 
-/* badge chips — synthwave treatments; text colours AA on the tinted fills */
+/* badge chips — synthwave treatments; text colours AA on the tinted fills.
+   ROUND-2 CHIP TAXONOMY (codified, applied consistently on every page):
+     COLOURED outline + tinted fill + glow = SEMANTIC STATE
+       version  -> cyan        (.version-badge code / .card .version)
+       channel  -> beta magenta / dev peach   (.badge.channel-*)
+       licence  -> teal        (.badge.license)
+     NEUTRAL chrome outline, no glow = STRUCTURAL (tags, links, downloads)
+       (.badge default / .chip-link / .quiet-action / .copy-button / nav pills) */
 .badge {
   font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
   border-radius: 999px; padding: 0.12rem 0.6rem;
-  border: 1px solid var(--line); color: var(--dim); background: var(--bg-deep);
+  border: 1px solid rgba(207, 203, 230, 0.32); color: var(--dim); background: var(--bg-deep);
 }
 .badge.license {
   color: var(--ok); border-color: rgba(94, 234, 212, 0.55); background: rgba(94, 234, 212, 0.08);
