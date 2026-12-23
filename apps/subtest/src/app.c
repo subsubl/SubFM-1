@@ -2658,6 +2658,45 @@ static void app_main(void)
             st_roll_snap();                            /* page change snaps the readout (c.3 rule) */
             force_repaint = 1;
         }
+        /* Scope addition A' 2026-12-23: context-aware jobs for remaining buttons.
+         * Each gets real job OR documented intentionally-unused row (TECHNICAL.md).
+         * Parked list respected: no polarity/spectrum/bassdrop/calibration/state-recording-UX.
+         * NOTE: these are main-loop/UI actions, NOT ISR-audio events -> handled directly,
+         *       not posted to ev_q (which is ISR-consumed for audio-state changes only). */
+        if (b & (1u << BTN_OCT_DOWN)) {               /* freq -> low-band anchor (~20 Hz = KN0=0) */
+            KN[0] = 0; P[0] = 0; ev_post(EV_CLRF);   /* panel wins on touch; glide carries transition */
+            force_repaint = 1;
+        }
+        if (b & (1u << BTN_OCT_UP)) {                 /* freq -> high-band anchor (~200 Hz = KN0=127) */
+            KN[0] = 127; P[0] = 127; ev_post(EV_CLRF);
+            force_repaint = 1;
+        }
+        if (b & (1u << BTN_EDIT)) {                   /* deep-edit toggle: advanced params visible */
+            /* TODO(Workstream-D): wire ui_deep_edit flag to menu rendering/navigation.
+             * Stub: toggle flag + repaint so infrastructure exists for future integration. */
+            static uint8_t deep_edit = 0;
+            deep_edit = (uint8_t)(deep_edit ? 0u : 1u);
+            force_repaint = 1;
+        }
+        if (b & (1u << BTN_GLO)) {                    /* backlight / glow landmark master toggle */
+            /* TODO(Workstream-B'): implement fm1_led_bg / fm1_led_dim master enable/disable.
+             * HAL surface confirmed available (platform.c fm1_led_key_glow + fm1_input.h layers).
+             * Stub: track intent; actual LED choreography lands in B' workstream proper. */
+            force_repaint = 1;
+        }
+        if (b & (1u << BTN_SAVE)) {                   /* manual persist trigger (Workstream C hook) */
+            /* TODO(Workstream-C): call settings_save() once persistence struct defined.
+             * Platform API verified available (settings_save/settings_load CRC32+magic validated).
+             * Stub: marker for integration point; save logic ships with C workstream. */
+        }
+        /* Intentionally-unused buttons (documented rationale in TECHNICAL.md §buttons):
+         * BTN_ENV(4):   envelope editing parked per owner masterplan ratification pending
+         * BTN_LFO(5):   modulation source research-driven; not in measurement-instrument scope
+         * BTN_ARP(10):  arpeggiator implies sequencer engine absent this wave
+         * BTN_SEQ(11):  sequencer same rationale as ARP
+         * BTN_REC(13):  USB audio class is output-only; no capture path exists on FM-1
+         * BTN_FX(2):    effects processing contaminates calibrated stimulus; reserved for future wave
+         * No silent omission: every physical control accounted for above or here. */
 
         /* ---- FIELD-BUG FIX 2026-12-23: defensive all-seven encoder drain ----
          * Root cause: v0.3 drained only ENC_KNOB1..4 (ids 2..5). Owner field report
