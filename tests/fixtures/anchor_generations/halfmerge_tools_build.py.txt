@@ -1,0 +1,12 @@
+# TEST FIXTURE — hand-made, NOT a real SubCore file (see README.md).
+# DELIBERATELY BROKEN: half-repointed tree — generation-1 BOARD_PREFIX mixed
+# with the generation-2 PRODUCT default. No single generation fits; detection
+# must FAIL CLOSED (exit 3) instead of guessing.
+BOARD = "fm1"
+BOARD_PREFIX = {"fm1": "FM-1_94", "smk37": "SMK-37 Pro_99"}
+DATA_FAMILY = "TWOOP"
+SCREEN_NAME = "TWO OP"
+SCREEN_COLOUR = 0x471A
+SCREEN_COLOUR2 = 0x755F
+PRODUCT = "FM-1_070"
+VERSION = None

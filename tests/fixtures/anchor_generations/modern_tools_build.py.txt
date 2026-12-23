@@ -1,0 +1,14 @@
+# TEST FIXTURE — hand-made, NOT a real SubCore file (see README.md).
+# Structurally mirrors fm-1-subcore tools/build.py, generation 2
+# (subcore-v0.3+ owner-chosen family FM-1_07x, decision 2026-12-23).
+# Filler is synthetic.
+BOARD = "fm1"
+FAKE_TOOLCHAIN_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
+BOARD_PREFIX = {"fm1": "FM-1_07", "smk37": "SMK-37 Pro_99"}
+BOARD_DEFS = {"fm1": [], "smk37": ["-DBOARD_SMK37=1"]}
+DATA_FAMILY = "TWOOP"
+SCREEN_NAME = "TWO OP"
+SCREEN_COLOUR = 0x471A
+SCREEN_COLOUR2 = 0x755F
+PRODUCT = "FM-1_070"
+VERSION = None

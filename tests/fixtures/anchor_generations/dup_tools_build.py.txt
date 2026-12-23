@@ -1,0 +1,13 @@
+# TEST FIXTURE — hand-made, NOT a real SubCore file (see README.md).
+# DELIBERATELY BROKEN: the PRODUCT anchor appears TWICE (a SubCore refactor
+# that duplicated the constant). Generation detection must FAIL CLOSED
+# (exit 3) instead of guessing which copy is real.
+BOARD = "fm1"
+BOARD_PREFIX = {"fm1": "FM-1_07", "smk37": "SMK-37 Pro_99"}
+DATA_FAMILY = "TWOOP"
+SCREEN_NAME = "TWO OP"
+SCREEN_COLOUR = 0x471A
+SCREEN_COLOUR2 = 0x755F
+PRODUCT = "FM-1_070"
+PRODUCT = "FM-1_070"
+VERSION = None

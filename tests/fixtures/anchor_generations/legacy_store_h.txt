@@ -1,0 +1,8 @@
+# TEST FIXTURE — hand-made, NOT a real SubCore file (see README.md).
+# Mirrors fm-1-subcore firmware/src/store.h (the store-magic anchor line is
+# identical in every known generation; filler is synthetic).
+#ifndef STORE_H
+#define STORE_H
+#define STORE_MAGIC 0x54574F50u                 /* "TWOP": fixture magic */
+#define FAKE_SLOT_COUNT 4
+#endif /* STORE_H */

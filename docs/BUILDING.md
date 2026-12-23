@@ -87,6 +87,54 @@ RAM `.data`+`.bss` <= 96 KB, `.pool` <= 336 KB, stack 24 KB. `-Os` is mandatory
 (with `-O2` the FM-1's USB-MIDI IN babbled — OberVave history). Integer-only math,
 no 64-bit division, register access hal/-only (SubCore `docs/RULES.md`).
 
+## Anchor generations (the SubFM-1 ↔ fm-1-subcore lockstep contract)
+
+The builder rewrites seven identity literals in the copied SubCore tree
+(`tools/build.py` ×6 + `firmware/src/store.h` ×1; see SubCore
+`docs/APPS-INTERFACE.md`, "The seven patched literals"). Two properties make
+this a **cross-repo interface**, not a local detail:
+
+1. the anchors are matched **byte-exact, values included** — the anchor string
+   embeds the SubCore default it replaces (`PRODUCT = "FM-1_940"`), so changing
+   a default in fm-1-subcore alone zeroes the match count and fails every
+   overlay build (exit 3, fail-closed by design);
+2. apps pin SubCore **by tag** (`subcore-v0.1`, `subcore-v0.2`, …), and tags
+   are permanent — a pinned old tree can never be edited to carry new values.
+
+So one builder must serve trees from several eras. `tools/build_app.py` keeps a
+table, `ANCHOR_GENERATIONS`: every known **generation** of the seven literals,
+oldest first, each generation a complete set (file → anchor → byte-exact
+literal). Before patching, `detect_anchor_generation()` requires the checked-out
+tree to fit **exactly one** generation — every literal of that generation occurs
+exactly once. Anything else fails loudly (exit 3), never silently:
+
+- an unknown literal (SubCore renamed/moved a constant outside the window);
+- a **half-repointed** tree (generation-1 prefix mixed with generation-2
+  product — evidence of a botched partial edit);
+- a **duplicated** anchor (a refactor left two copies of a constant);
+- an ambiguous table (two generations sharing every literal).
+
+Current generations:
+
+| # | Label | Trees | fm1 defaults |
+|---|-------|-------|--------------|
+| 0 | `subcore-v0.1..v0.2 placeholder family FM-1_94x` | `subcore-v0.1` (b55d31c), `subcore-v0.2` (d4fa121) | `"fm1": "FM-1_94"`, `PRODUCT = "FM-1_940"` |
+| 1 | `subcore-v0.3+ owner-chosen family FM-1_07x` | `subcore-v0.3`+ (owner decision 2026-12-23; minors 070–079 verified free on the live catalog) | `"fm1": "FM-1_07"`, `PRODUCT = "FM-1_070"` |
+
+The substituted VALUES always come from the app's `app.json` — the generation
+only decides *which literals to find*. That is the backward-compatibility
+invariant: the same app builds identically against an old pin and a new one
+(unit-proven by `tests/test_build_app_anchors.py`: legacy fixture passes,
+modern fixture passes, garbage / half-repointed / duplicated fixtures fail
+closed; fixtures are hand-made TEST DATA under `tests/fixtures/anchor_generations/`).
+
+**Repointing a default is a coordinated two-repo edit** (worked example: the
+2026-12-23 FM-1_94x → FM-1_07x repoint, fm-1-subcore branch
+`chore/identity-live-07x` + this table): change the defaults in SubCore *and*
+append the new generation here, **in the same window**; push neither side alone.
+Generations are never removed while any published app pin can still resolve to
+them. SMK-37 prefixes are outside the repoint (verified free, unchanged).
+
 ## Install
 
 Web flasher (Chrome/Edge desktop, HTTPS): the SubFM-1 site's `/flasher/` page, or
