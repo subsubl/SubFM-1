@@ -389,7 +389,8 @@ jobs:
             echo "dry run: checksums verified; attestation publication gate applies to tags only"
             exit 0
           fi
-          for f in *.fwsc firmware.json; do
+          for f in *; do
+            [ "$f" = SHA256SUMS ] && continue
             [ -e "$f" ] || continue
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow zvenson/fm1-build/.github/workflows/build.yml \
