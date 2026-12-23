@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // Unit tests for site/js/play.js — the /play/ chassis glue that resolves a
 // catalog entry into a vendored-fm1-emu embed src. Run with:
 //   node --test tests/test_play.mjs

@@ -222,7 +222,8 @@ units carry a UC25HQ80 flash chip with community-reported compatibility caveats
   shipped/linked on every release (app dir + pinned submodule satisfy this).
 - Never link M-VAVE's binary SDK (`libfm1_engine.a`); SubFM-1 apps build purely
   on SubCore's own platform.
-- Site/tools glue: MIT (except vendored `tools/fm1_install.py`, GPL-3.0-only,
-  header kept). Catalog compilation data: CC-BY-4.0.
+- Site/tools glue: **GPL-3.0-only** (owner policy 2026-12-23 — all own code in every
+  SubFM tree is GPL; vendored exceptions keep their upstream licences: `tools/fm1_install.py`
+  stays GPL-3.0-only from SubCore with its header). Catalog compilation data: CC-BY-4.0.
 - "M-VAVE", "FM-1", "SMK-37", "MKE-P37" are their owners' marks; every README
   and page footer carries the not-affiliated disclaimer.

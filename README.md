@@ -76,9 +76,9 @@ The validator rejects placeholder data: all-zeroes SHA-256, zero sizes, malforme
 ## Licensing
 
 - **Apps & firmware:** GPL-3.0-only (every app derives from SubCore; releases must ship or point to complete corresponding source — app dir + pinned SubCore commit).
-- **Site & tools glue:** MIT, so other hubs can reuse our patterns freely. Exceptions kept separate: the vendored flasher stays upstream-MIT (© Julius Vitkauskas), and `tools/fm1_install.py` stays GPL-3.0-only vendored from SubCore.
+- **Site & tools glue:** GPL-3.0-only as well — owner policy (2026-12-23) puts all own code in every SubFM tree under the GPL, open for all. Exceptions kept separate: the vendored flasher stays upstream-MIT (© Julius Vitkauskas), the vendored player runtime stays upstream-MIT (© Joakim Eriksson), and `tools/fm1_install.py` stays GPL-3.0-only vendored from SubCore. No closed-source code is accepted into any SubFM tree.
 - **Catalog compilation (`site/catalog.json`):** data, CC BY 4.0. Individual listings keep their own licences.
-- Full attribution, the vendored-component register and trademark notices: [`LICENSING.md`](LICENSING.md). Root [`LICENSE`](LICENSE) is the full GPL-3.0-only text.
+- Full attribution, the vendored-component register and trademark notices: [`LICENSING.md`](LICENSING.md). Every open-source project we took parts from — code, patterns or conventions — is credited, warmly and at project level, in [`docs/CREDITS.md`](docs/CREDITS.md). Root [`LICENSE`](LICENSE) is the full GPL-3.0-only text.
 
 No M-VAVE binary SDK component is linked anywhere in this repo.
 

@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // SubFM-1 minimal markdown renderer — hand-written for this project (no third-party
-// code copied; released under the site's MIT licence, see root LICENSING.md).
+// code copied; released under GPL-3.0-only, see root LICENSING.md).
 //
 // Scope: the subset of Markdown used by apps/<id>/README.md files in this repo —
 // ATX headings, paragraphs, unordered/ordered lists (one nesting level), pipe

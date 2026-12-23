@@ -1,21 +1,37 @@
 # Licensing
 
 SubFM-1 is a monorepo of community firmware for the M-VAVE FM-1 (and the inherited
-SMK-37 board layer), a GitHub Pages hub, and tooling. Its parts carry different licences:
+SMK-37 board layer), a GitHub Pages hub, and tooling. Own code everywhere is GPL-3.0-only; the parts that are not ours keep their own licences:
 
 | Part | Licence | Why |
 | --- | --- | --- |
 | `apps/` (every app firmware) and `firmware/subcore` | **GPL-3.0-only** (full text in [`LICENSE`](LICENSE)) | Everything here derives from the SubCore/Felucca/Dinghy family, which is GPL-3.0-only end to end (see below). Every `.fwsc` release must ship or point to complete corresponding source: the app directory plus the pinned SubCore commit. |
-| `site/` (except the vendored flasher and the vendored player runtime) and `tools/` glue not derived from SubCore GPL code | **MIT** | So external hub projects can reuse our catalog/site patterns freely (SPEC §10). Text: see “Site and tools licence” below. |
+| `site/` (except the vendored flasher and the vendored player runtime) and `tools/` glue not derived from SubCore GPL code | **GPL-3.0-only** | Owner policy (2026-12-23): all own code in every SubFM tree is GPL-3.0-only, open for all. Full text: root [`LICENSE`](LICENSE). (This row was MIT before the licensing wave; see also the governance clause below.) |
 | `site/flasher/` (vendored m-flasher web edition) | **MIT**, © 2026 Julius Vitkauskas — upstream licence retained at [`site/flasher/LICENSE`](site/flasher/LICENSE) | See the vendored-component register below. |
 | `site/emu/` (vendored fm1-emu player runtime) | **MIT**, © 2026 Joakim Eriksson — upstream licence retained at [`site/emu/LICENSE`](site/emu/LICENSE); bundled Archivo font SIL OFL (`site/emu/fonts/OFL.txt`) | Byte-for-byte upstream’s CI build of a pinned commit, zero modifications; all SubFM-1 wrapper code lives outside it. See the vendored-component register below. |
-| `tools/fm1_install.py` (when vendored from SubCore, with the build spine) | **GPL-3.0-only** — its header stays; it is never merged into MIT files | SPEC §10 rule 3. |
+| `tools/fm1_install.py` (when vendored from SubCore, with the build spine) | **GPL-3.0-only** — its header stays; it is never merged into other files | SPEC §10 rule 3. |
 | `site/catalog.json` (the selection/compilation) | Data published **CC BY 4.0** (`"data_license": "CC-BY-4.0"` in the catalog header) | Firmware Hub precedent; individual firmware listings keep their own licences. |
 
 No M-VAVE binary SDK artefact (`libfm1_engine.a`, `THIRD_PARTY.md` terms) is linked or
 distributed anywhere in this repository: SubFM-1 apps build entirely on SubCore’s own
 platform, so M-VAVE’s GPLv3 §7 linking exception is irrelevant to us
 (SPEC §10 rules 1–2).
+
+## Third-party components retain their own licences
+
+Own code is GPL-3.0-only throughout; the components below are **not ours** and keep their
+upstream licences, texts and attribution blocks byte-for-byte. Pins, hashes and modification
+registers live in the vendored-component register below and each component’s `VENDORED.md`;
+the human-readable project credit is [`docs/CREDITS.md`](docs/CREDITS.md).
+
+| Component | Where | Upstream licence (retained) |
+| --- | --- | --- |
+| m-flasher web edition (browser flasher) | `site/flasher/` | MIT, © 2026 Julius Vitkauskas — [jvitkauskas/m-flasher](https://github.com/jvitkauskas/m-flasher), pinned `018e3de`; text at `site/flasher/LICENSE`. Our additions are SubFM-1 code: the standalone `lib/catalog.js` is GPL-3.0-only; the additive block inside `app.js` stays within the upstream MIT-licensed file (attribution and guards untouched). |
+| fm1-emu player runtime | `site/emu/` | MIT, © 2026 Joakim Eriksson — [joakimeriksson/fm1-emu](https://github.com/joakimeriksson/fm1-emu), pinned `e8efd2af`, byte-for-byte, zero modifications; text at `site/emu/LICENSE`; bundled Archivo font SIL OFL (`site/emu/fonts/OFL.txt`). |
+| m-bootloader test fixtures | `site/data/` | MIT, © 2026 Julius Vitkauskas — [jvitkauskas/m-bootloader](https://github.com/jvitkauskas/m-bootloader) v3.1 release assets; upstream `NOTICE.md` kept verbatim; fixtures only, nothing loads them at runtime. |
+| Device & house fonts | via `firmware/subcore` | Terminus 8×16 (SIL OFL 1.1, `assets/fonts/Terminus-LICENSE.txt` in SubCore); house faces Fira Sans + Share Tech Mono (SIL OFL 1.1, design-language decision q1) rendered into SubCore’s `firmware/gen/felucca_font.h`; Share Tech Mono’s OFL text at SubCore `firmware/gen/OFL-ShareTechMono.txt`. |
+| FM-1 Mirror screen module | via `firmware/subcore` | MIT, © 2026 Patrick F. Kellogg — `firmware/src/screen_mirror/` in SubCore; its licence travels with the module. |
+| JieLi AC79 SDK | build-time input only | Apache-2.0 — [gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK](https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK); read from the builder’s checkout at build time, never stored in this tree. |
 
 ## Who made what
 
@@ -68,11 +84,11 @@ Everything vendored into this repo, with pin and licence, per SPEC §10 rule 6:
 | **m-flasher web edition** — the browser flasher at `site/flasher/` | [jvitkauskas/m-flasher](https://github.com/jvitkauskas/m-flasher), `web/` directory | MIT, Copyright (c) 2026 Julius Vitkauskas (text kept at `site/flasher/LICENSE`) | commit [`018e3de02f7395f576a5b49f183102e045d09535`](https://github.com/jvitkauskas/m-flasher/tree/018e3de02f7395f576a5b49f183102e045d09535) (2026-12-20) | 2026-12-23 | Catalog picker (reads our `catalog.json`), SHA-256 pre-install verification of catalog entries, `?fw=<id>` deep links, WebMIDI feature-detection fallback text. Full list: [`site/flasher/VENDORED.md`](site/flasher/VENDORED.md). All upstream safety guards untouched. Upstream’s `web/README.md` was left out of the vendored tree; its known-limits text is quoted in [`docs/RESCUE.md`](docs/RESCUE.md) instead. |
 | **fm1-emu web player** — the self-hosted browser player runtime at `site/emu/` | [joakimeriksson/fm1-emu](https://github.com/joakimeriksson/fm1-emu) — upstream’s CI-built Pages deployment (run 51151240368, success) of the pinned commit | MIT, Copyright (c) 2026 Joakim Eriksson (text kept at `site/emu/LICENSE`; bundled Archivo font is SIL OFL, `site/emu/fonts/OFL.txt` kept beside it) | commit [`e8efd2af90113f96818f20a825807b8f816643ed`](https://github.com/joakimeriksson/fm1-emu/tree/e8efd2af90113f96818f20a825807b8f816643ed) (2026-12-22; web sources identical to tag `v0.6.1`) — deployed bytes proven byte-identical to a source reproduction through upstream’s own `release.mjs`+`stamp.mjs`, and the wasm byte-identical to upstream’s CI artifact | 2026-12-23 | **NONE — zero modifications.** The complete artifact set is byte-for-byte upstream’s; every SubFM-1 adaptation (the `/play/` chassis route, glue, CSS) lives *outside* `site/emu/`. Inventory, equivalence proofs, exclusions, external-runtime-dependency notes and refresh procedure: [`site/emu/VENDORED.md`](site/emu/VENDORED.md). Supersedes the previous “linked, not vendored” deep-link integration (owner directive, 2026-12-23); opt-out per app still honoured via the catalog’s `emulator_fallback: false`. |
 | **SubCore platform** — `firmware/subcore` git submodule | [subsubl/fm-1-subcore](https://github.com/subsubl/fm-1-subcore) (fork carrying `upstream` = wav0902/wav-fm1) | GPL-3.0-only | Pinned to a tagged SubCore release by the systems side (task T1); see `git submodule status` | — | Never edited inside SubFM-1; bumps are dedicated `subcore: bump to <tag>` PRs (SPEC §11). |
-| **`tools/fm1_install.py`** (desktop fallback installer) | SubCore `tools/` | GPL-3.0-only — header kept | Lands with the build spine (task T2/T6) | — | Kept as a separate file, never merged into MIT files. |
+| **`tools/fm1_install.py`** (desktop fallback installer) | SubCore `tools/` | GPL-3.0-only — header kept | Lands with the build spine (task T2/T6) | — | Kept as a separate file, never merged into other files. |
 
 Fonts for site iconography: none borrowed — the site uses its own simple SVG/CSS marks
 (Fukiai/MIT fonts deliberately avoided, SPEC §10 rule 6). The hub mark (`site/img/logo.svg`)
-is original work of this repo, MIT.
+is original work of this repo, GPL-3.0-only.
 
 ## Linked components (referenced at runtime, never copied into this repo)
 
@@ -88,7 +104,7 @@ outside code enters the tree — a deliberate license-hygiene line (SPEC §9/§1
 The designburg signet (Copyright (C) designburg, all rights reserved, not under the GPL)
 marks upstream Dinghy/SubCore itself; it is **not** reused here. Each app carries its own
 logo (`apps/<id>/logo.svg`), per the SubCore rule that a fork uses its own mark. The site’s
-own graphic marks are original work of this repo, released under the site’s MIT licence.
+own graphic marks are original work of this repo, released under GPL-3.0-only.
 
 ## Trademarks
 
@@ -97,31 +113,24 @@ Instruments" are names of Hügelton Instruments. SubFM-1 and its apps are **not 
 endorsed by M-VAVE or any other hardware owner**; every page and README carries this
 disclaimer. Product names appear only to identify the hardware they run on.
 
-## Site and tools licence (MIT)
+## Site and tools licence (GPL-3.0-only)
 
-Except where noted above (vendored flasher = upstream MIT; `tools/fm1_install.py` =
-GPL-3.0-only), everything under `site/` and `tools/` in this repository is:
+Except where noted above (vendored flasher = upstream MIT © Julius Vitkauskas; vendored
+player runtime = upstream MIT © Joakim Eriksson, both retained byte-for-byte at their
+`VENDORED.md` registers; `tools/fm1_install.py` = GPL-3.0-only from SubCore), everything
+under `site/` and `tools/` in this repository is:
 
 ```
-MIT License
-
-Copyright (c) 2026 SubFM-1 contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+SPDX-License-Identifier: GPL-3.0-only
+Copyright (C) 2026 SubFM-1 contributors
 ```
+
+The full GNU General Public License version 3 text is the root [`LICENSE`](LICENSE) —
+byte-identical to the canonical copy in [`fm-1-subcore`](https://github.com/subsubl/fm-1-subcore/blob/main/LICENSE).
+This replaces the former MIT grant for own code (owner policy, 2026-12-23); third-party
+components keep their own licences untouched.
+
+**Governance clause.** No closed-source code is accepted into any SubFM tree;
+closed-source behaviors are rewritten originally from observation, credited to open
+precedents. Every such precedent is named in [`docs/CREDITS.md`](docs/CREDITS.md) —
+the human gratitude ledger for this repository.

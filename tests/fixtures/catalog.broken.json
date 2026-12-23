@@ -26,7 +26,7 @@
       "name": "Duplicate-id sibling (valid on its own; the pair must fail)",
       "version": "9.9",
       "author": "SubFM-1 test suite",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "description": "Negative-test fixture: its id is reused by the next entry, and duplicate ids within one catalog are refused.",
       "tags": ["fixture"],
       "artifact": {
@@ -44,7 +44,7 @@
       "name": "Second entry reusing the same id — duplicate-id rejection",
       "version": "9.9",
       "author": "SubFM-1 test suite",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "description": "Duplicate of the entry above: the validator must report a duplicate firmware id.",
       "tags": ["fixture"],
       "artifact": {

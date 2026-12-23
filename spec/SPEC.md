@@ -528,11 +528,12 @@ Verified facts (2026-12-23):
    platform; the §7 linking exception is therefore irrelevant to us and we avoid propagating
    `THIRD_PARTY.md` conditions. If a future app ever needs `libfm1_engine.a`, that app leaves
    this catalog's "open" guarantee and requires explicit owner sign-off (out of scope v1).
-3. **Site + tools code**: choose **MIT** for everything under `site/` (except vendored flasher,
-   which stays MIT-compatible by definition) and `tools/` glue that is not derived from
-   SubCore GPL code, so external hub projects can reuse our catalog/site patterns freely.
-   Exception: `tools/fm1_install.py` is vendored GPL-3.0-only from SubCore — keep its header
-   and license; it stays a separate file, never merged into MIT files.
+3. **Site + tools code**: **GPL-3.0-only** for everything under `site/` (except vendored
+   components, which keep their upstream licences byte-for-byte) and `tools/` glue. Owner
+   policy wave 2026-12-23 supersedes the former MIT choice — "open for all"; the governance
+   clause lives in root LICENSING.md (no closed-source code is accepted into any SubFM
+   tree). Exception: `tools/fm1_install.py` is vendored GPL-3.0-only from SubCore — keep its
+   header and license; it stays a separate file.
 4. **Data, not code**: `catalog.json` (selection/compilation) may be published **CC BY 4.0**
    (precedent: the Firmware Hub licenses its catalog compilation CC BY 4.0); individual
    firmware listings keep their own licenses. State this in the catalog header comment key

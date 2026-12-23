@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // SubFM-1 app-detail page renderer — hub-feature parity, specialised for the
 // SubCore ecosystem. Hand-written vanilla ES module; no frameworks, no build
-// step, no external JS dependencies. Released under the site's MIT licence.
+// step, no external JS dependencies. Released under GPL-3.0-only (see root LICENSING.md).
 //
 // DESIGN CONTRACT (why things look the way they do):
 //

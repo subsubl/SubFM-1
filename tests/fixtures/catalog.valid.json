@@ -32,7 +32,7 @@
       "name": "Fixture Two — TEST DATA, NOT A REAL APP",
       "version": "1.2.3",
       "author": "SubFM-1 test suite",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "description": "Second fixture entry: beta channel, two boards, no mirror urls key.",
       "tags": ["fixture", "tool"],
       "artifact": {

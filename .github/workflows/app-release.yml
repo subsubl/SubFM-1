@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # SubFM-1 app release: tag <appid>-vX.Y[.Z][-suf] -> build through the shared
 # attested builder (zvenson/fm1-build@v1, pin recorded below + drift-alerted), publish
 # a DRAFT release (.fwsc + SHA256SUMS + firmware.json + host screens), verify

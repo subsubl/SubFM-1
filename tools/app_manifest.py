@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 SubFM-1 contributors (Prometheus lab)
 """app_manifest.py -- normalizer/validator/emitter for apps/<id>/app.json (M2 slice).
 

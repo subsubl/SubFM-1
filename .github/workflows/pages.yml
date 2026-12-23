@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # pages.yml (SPEC §7.1/§8): deploy site/ to GitHub Pages (canonical URL
 # https://subsubl.github.io/SubFM-1/, owner decision 2026-12-23 -- no custom domain
 # yet). Before upload, mirror every catalog-listed package into site/fw/ with
