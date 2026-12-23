@@ -48,6 +48,20 @@ total only) fails exit 6 naming the offender; malformed markers fail closed
 | `malformed.h` | 3 lines that look like markers but violate the contract (+1 valid) | exit 6 — exact-or-error |
 | `dup_a.h` / `dup_b.h` | identical provenance pasted twice | counts once |
 
+## `asset_license/` — licence-class fixtures (amendment: attribution ledger)
+
+Same TEST-DATA rule; consumer is `tests/test_asset_budget.py::LicenceLedgerGateTest`
+plus the refusal/acceptance suite in `tests/test_img2subcore.py`. Synthetic
+stand-ins for post-amendment `img2subcore.py` headers whose `SUBCORE-ASSET`
+markers carry a `license=` declaration (or pointedly do not):
+
+| File | Purpose | Expected gate outcome |
+| --- | --- | --- |
+| `accepted_all.h` | one marker per accepted class (OFL/CC0/MIT-BSD-Apache-with-text/ORIGINAL) | pass; each class surfaced per asset |
+| `refused_debt.h` | declared `ALL-RIGHTS-RESERVED` + `TERMS-LATER` (the simulated Felucca carve-out debt) | exit 7 — LICENCE failure, never the size message |
+| `valid_licence_over_size.h` | valid `CC0` but 40,000 B > 32 KiB backdrop ceiling | exit 6 — size violation only (distinctness proof) |
+| `legacy_undeclared.h` | pre-amendment marker with no `license=` field | pass + advisory (additive rule: no retro-failures) |
+
 ## `anchor_generations/` — overlay-anchor fixtures (lockstep contract)
 
 Hand-made test trees proving `build_app.py`'s ANCHOR_GENERATIONS detection

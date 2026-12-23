@@ -35,14 +35,18 @@ Modes:  build_app.py <id> [--release X.Y[.Z][-suf]] [--host-tests]
 The builder never touches the submodule in place and never edits the repo
 outside build/. It performs no network access.
 
-After a successful build (and inside --check), an asset-budget gate measures
+After a successful build (and inside `--check`), an asset-budget gate measures
 the app's OWN emitted UI asset tables -- summed from the SUBCORE-ASSET
 provenance markers that tools/img2subcore.py embeds in every C snippet it
 emits -- against the ratified q5 ceilings declared (optionally) in app.json
 as "asset_budget" (defaults: fonts 24 / icons 8 / splash 16 / backdrop 32 KiB,
-total 64). Over ceiling => loud failure, exit 6, per-class breakdown.
-Measurement contract + fixtures: docs/ADDING-AN-APP.md "Asset budget" and
-tests/test_asset_budget.py.
+total 64). Over ceiling => loud failure, exit 6, per-class breakdown. A marker
+declaring a licence class outside the accepted ledger (CC0 / ORIGINAL / OFL /
+MIT-BSD-Apache-with-text) => loud failure, exit 7; each asset's licence class
+is surfaced in the budget report (amendment: Learn-from-13 systemic-debt
+finding -- SubFM-1 assets never join the all-rights-reserved debt).
+Measurement contract + fixtures: docs/ADDING-AN-APP.md "Asset budget",
+docs/PREVIEW-LOOP.md "Asset licence classes", tests/test_asset_budget.py.
 """
 from __future__ import annotations
 
@@ -262,10 +266,21 @@ def effective_total_kb(meta):
 # Strict marker contract emitted by tools/img2subcore.py (and honourable by
 # hand-authored tables -- see docs/ADDING-AN-APP.md "Asset budget"). Anything
 # that merely LOOKS like a marker but fails this pattern is a hard error: the
-# gate must never silently under-count an app's assets.
+# gate must never silently under-count an app's assets. The `license=` field
+# is OPTIONAL in the pattern (pre-1.1 markers and hand-written tables predate
+# it) but is surfaced per asset in the budget report; a DECLARED licence value
+# outside ASSET_LICENSE_CLASSES fails closed (exit 7, distinct failure mode).
+# Amendment source: Learn-from-13 systemic-debt finding -- the Felucca-lineage
+# "all rights reserved, terms later" asset carve-out must never cross into
+# SubFM-1; class table + rationale live in docs/PREVIEW-LOOP.md.
 ASSET_MARKER_RE = re.compile(
     r"SUBCORE-ASSET\s+class=(font|icon|splash|backdrop)\s+"
-    r"name=([A-Za-z_][A-Za-z0-9_]*)\s+bytes=(\d+)")
+    r"name=([A-Za-z_][A-Za-z0-9_]*)\s+bytes=(\d+)"
+    r"(?:\s+license=(\S+))?")
+
+# Accepted licence classes -- kept verbatim in sync with img2subcore.py
+# LICENSE_CLASSES by tests/test_asset_budget.py::LicenceClassSyncTest.
+ASSET_LICENSE_CLASSES = ("CC0", "ORIGINAL", "OFL", "MIT-BSD-Apache-with-text")
 
 
 def scan_asset_markers(app_dir):
@@ -296,9 +311,11 @@ def scan_asset_markers(app_dir):
                                 f"SUBCORE-ASSET marker: {line.strip()[:120]}")
                 continue
             sha = re.search(r"\bsha256=([0-9a-f]{64})\b", line)
+            lic = re.search(r"\blicense=(\S+)", line)
             markers.append({"class": m.group(1), "name": m.group(2),
                             "bytes": int(m.group(3)),
                             "sha256": sha.group(1) if sha else None,
+                            "license": lic.group(1) if lic else None,
                             "file": f"{path.relative_to(app_dir)}:{lineno}"})
     return markers, problems
 
@@ -313,16 +330,34 @@ def gate_asset_budget(app_id, meta, quiet=False):
         fail("asset-budget gate: malformed SUBCORE-ASSET marker(s) in "
              f"apps/{app_id}/ -- the measurement contract is exact-or-error, "
              "never silent:\n  " + "\n  ".join(problems), 6)
+    # Licence-ledger check (amendment, Learn-from-13 systemic-debt finding): a
+    # DECLARED licence value outside the accepted classes fails closed with its
+    # OWN exit code (7) -- deliberately distinct from size violations (6) and
+    # from the converter's refusal (3). Undeclared markers (pre-amendment /
+    # hand-authored tables) are surfaced, not blocked, with an advisory.
+    lic_bad = [m for m in markers
+               if m["license"] is not None and m["license"] not in ASSET_LICENSE_CLASSES]
+    if lic_bad:
+        fail(f"asset LICENCE gate FAILED for apps/{app_id}: declared licence class "
+             "outside the attribution ledger\n"
+             "  accepted classes (exactly): " + ", ".join(ASSET_LICENSE_CLASSES) + "\n"
+             + "\n".join(f"  {m['file']}: name={m['name']} licence={m['license']!r}"
+                         for m in lic_bad) + "\n"
+             "Fix: re-source the art under an accepted class or re-declare it. The "
+             "Felucca-lineage 'all rights reserved, licence terms will be published "
+             "later' asset carve-out is systemic debt carried unresolved by nearly "
+             "every fork (Learn-from-13 study); SubFM-1 assets never join it. "
+             "Class table + rationale: docs/PREVIEW-LOOP.md.", 7)
     measured = {cls: 0 for cls in ASSET_CLASSES}
     seen = set()
-    counted = 0
+    counted = []
     for m in markers:
-        key = (m["class"], m["name"], m["bytes"], m["sha256"])
+        key = (m["class"], m["name"], m["bytes"], m["sha256"], m["license"])
         if key in seen:
             continue  # identical provenance (same paste in two files) counts once
         seen.add(key)
+        counted.append(m)
         measured[m["class"]] += m["bytes"]
-        counted += 1
     eff = effective_asset_budget(meta)
     rows, violations = [], []
     for key in ASSET_BUDGET_DEFAULTS_KB:
@@ -343,8 +378,19 @@ def gate_asset_budget(app_id, meta, quiet=False):
     if not quiet:
         detail = ", ".join(f"{cls} {used / 1024:.1f}/{ceil_b // 1024} KiB"
                            for cls, used, ceil_b in rows)
-        print(f"build_app: asset budget ({counted} marker(s), apps/{app_id}/): "
+        print(f"build_app: asset budget ({len(counted)} marker(s), apps/{app_id}/): "
               f"{detail} | total {total_used / 1024:.1f}/{total_ceil_kb} KiB")
+        # per-asset surfacing: the licence class travels with every counted asset
+        for m in counted:
+            lic = m["license"] if m["license"] else "(undeclared)"
+            print(f"build_app:   {m['class']:<8} {m['name']:<20} "
+                  f"{m['bytes']:>9,} B  licence={lic:<26} [{m['file']}]")
+        undecl = [m for m in counted if not m["license"]]
+        if undecl:
+            print(f"build_app: ADVISORY: {len(undecl)} marker(s) carry no licence= "
+                  "declaration (pre-amendment or hand-authored) -- re-run them "
+                  "through tools/img2subcore.py to stamp an accepted class "
+                  "(" + ", ".join(ASSET_LICENSE_CLASSES) + ")")
     if violations:
         fail(f"asset-budget gate FAILED for apps/{app_id} "
              f"(ceilings: {' / '.join(f'{k} {v}' for k, v in eff.items())} KiB):\n"
@@ -732,14 +778,15 @@ def check_mode(app_id, meta):
         else "git submodule update --init --recursive")
     row("app.json complete + identities consistent", True,
         f"product {meta['product']}, stem {meta['package_stem']}, family {meta['data_family']}")
-    # asset-budget pre-check: the marker scan is build-independent, so --check
-    # surfaces over-ceiling art (and malformed markers) before any compile time
+    # asset-budget + licence-ledger pre-check: the marker scan is
+    # build-independent, so --check surfaces over-ceiling art, malformed
+    # markers, and unacceptable declared licence classes before compile time
     try:
         gate_asset_budget(app_id, meta, quiet=True)
         row("asset budget within ceilings", True,
             f"{effective_total_kb(meta)} KiB total ceiling binding")
     except SystemExit as e:
-        if e.code == 6:
+        if e.code in (6, 7):
             row("asset budget within ceilings", False, "see build_app output above")
         else:
             raise

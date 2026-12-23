@@ -30,18 +30,37 @@ when `--dither none` would band.
 
 Usage:
 
-    python3 tools/img2subcore.py art.png [--rle]
+    python3 tools/img2subcore.py art.png --license-class CLASS [--rle]
             [--dither none|floyd|noise] [--name IDENT]
             [--class font|icon|splash|backdrop] [--out FILE]
             [--background 0a0918]
 
+--license-class is REQUIRED and the accepted classes are exactly:
+
+    CC0                        public-domain dedication (SLOOP CC0-kit precedent)
+    ORIGINAL                   our own work (house-palette-derived art authored here)
+    OFL                        SIL Open Font License 1.1 (Terminus precedent)
+    MIT-BSD-Apache-with-text   permissive MIT/BSD/Apache-2.0 material whose
+                               copyright notice + full licence text travel with it
+
+A MISSING or UNACCEPTABLE class is refused with a distinct error exit (3,
+"LICENSE REFUSAL") -- a separate failure mode from size-ceiling warnings,
+which stay exit 0. Rationale: the Felucca-lineage repos all inherited an
+"all rights reserved, licence terms will be published later" asset carve-out
+that their forks have carried unresolved for 12+ weeks (Learn-from-13 study,
+systemic-debt finding). SubFM-1 bakes the CC0-or-original rule into the
+pipeline so our assets never join that debt; docs/PREVIEW-LOOP.md carries the
+class table and the attribution-ledger reasoning.
+
 stdout receives a paste-ready C snippet (include guard, tables, and a
-`SUBCORE-ASSET` provenance marker line consumed by the build_app.py
-asset-budget gate). The size report (payload bytes, KiB, % of the class
-ceiling and of the 64 KiB total default ceiling, per-class breakdown) and
-advisories go to STDERR, so stdout stays pipeable. Being over a ceiling is a
-LOUD WARNING here, not an error -- enforcement lives in the build gate
-(`tools/build_app.py`, exit 6), so exploratory conversions never dead-end.
+`SUBCORE-ASSET` provenance marker line -- now carrying `license=<CLASS>` --
+consumed by the build_app.py asset-budget gate). The size report (payload
+bytes, KiB, % of the class ceiling and of the 64 KiB total default ceiling,
+per-class breakdown, licence class) and advisories go to STDERR, so stdout
+stays pipeable. Being over a ceiling is a LOUD WARNING here, not an error --
+enforcement lives in the build gate (`tools/build_app.py`, exit 6), so
+exploratory conversions never dead-end. Licence refusal, by contrast, is
+never exploratory-passable: no snippet is emitted without a declared class.
 
 Stdlib + Pillow only. Tested against Pillow 13.0.0; API surface used:
 open / convert / paste / getdata / getpalette / quantize / save.
@@ -54,7 +73,24 @@ import re
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "1.0"
+TOOL_VERSION = "1.1"
+
+# --- asset licence classes (amendment: Learn-from-13 systemic-debt finding) ----
+# Every asset crossing into SubFM-1 must declare one of these at conversion
+# time; anything else is refused (exit 3, "LICENSE REFUSAL"). The forbidden
+# default in the ecosystem is the Felucca-lineage carve-out: "all rights
+# reserved, licence terms will be published later" -- inherited by nearly
+# every downstream fork and unresolved for 12+ weeks (research/
+# learn-from-13-study.md). SubFM-1 assets never join that debt. Kept in sync
+# with tools/build_app.py ASSET_LICENSE_CLASSES by a unit test.
+LICENSE_CLASSES = ("CC0", "ORIGINAL", "OFL", "MIT-BSD-Apache-with-text")
+LICENSE_GLOSSES = {
+    "CC0": "public-domain dedication",
+    "ORIGINAL": "our own work (SubFM-1 authored)",
+    "OFL": "SIL Open Font License 1.1",
+    "MIT-BSD-Apache-with-text": "permissive MIT/BSD/Apache-2.0 with text kept",
+}
+LICENSE_REFUSAL_EXIT = 3  # distinct from input errors (2) and size warnings (0)
 
 try:
     from PIL import Image
@@ -106,6 +142,35 @@ BAYER8 = (
 def die(msg: str, code: int = 2) -> None:
     print(f"img2subcore: ERROR: {msg}", file=sys.stderr)
     sys.exit(code)
+
+
+def validate_license_class(lc: str | None) -> str:
+    """Amendment gate (Learn-from-13 systemic-debt finding): every asset must
+    declare its licence class up front. MISSING or UNACCEPTABLE => distinct
+    refusal (exit 3, 'LICENSE REFUSAL'), never a silent pass and never the
+    size-violation failure mode. Returns the validated class."""
+    if lc is None or not str(lc).strip():
+        print(
+            "img2subcore: LICENSE REFUSAL: no --license-class declared.\n"
+            "  Every asset entering SubFM-1 must carry a licence class:\n"
+            + "".join(f"    {c:<26} {LICENSE_GLOSSES[c]}\n" for c in LICENSE_CLASSES)
+            + "  Why: the Felucca-lineage repos inherited an 'all rights reserved,\n"
+            "  licence terms will be published later' asset carve-out that their forks\n"
+            "  carried unresolved (Learn-from-13 study, systemic-debt finding).\n"
+            "  SubFM-1 assets never join that debt. See docs/PREVIEW-LOOP.md.",
+            file=sys.stderr)
+        sys.exit(LICENSE_REFUSAL_EXIT)
+    if lc not in LICENSE_CLASSES:
+        print(
+            f"img2subcore: LICENSE REFUSAL: --license-class {lc!r} is not accepted.\n"
+            "  Accepted classes (exactly):\n"
+            + "".join(f"    {c:<26} {LICENSE_GLOSSES[c]}\n" for c in LICENSE_CLASSES)
+            + "  An all-rights-reserved / 'terms later' provenance is refused BY\n"
+            "  DESIGN -- it is the systemic debt every Felucca-lineage fork carries\n"
+            "  (Learn-from-13 study). See docs/PREVIEW-LOOP.md.",
+            file=sys.stderr)
+        sys.exit(LICENSE_REFUSAL_EXIT)
+    return lc
 
 
 def rgb565(r: int, g: int, b: int) -> int:
@@ -380,8 +445,9 @@ def emit_c(name: str, w: int, h: int, codes565: list, pal565: list | None,
 
 
 def make_marker(klass: str, name: str, nbytes: int, src: Path, sha: str,
-                dither: str, rle: bool) -> str:
+                dither: str, rle: bool, license_class: str) -> str:
     return (f"SUBCORE-ASSET class={klass} name={name} bytes={nbytes} "
+            f"license={license_class} "
             f"src={src.name} sha256={sha} dither={dither} "
             f"rle={'on' if rle else 'off'} gen=img2subcore.py/{TOOL_VERSION}")
 
@@ -389,8 +455,13 @@ def make_marker(klass: str, name: str, nbytes: int, src: Path, sha: str,
 # --- pipeline ------------------------------------------------------------------
 
 def convert(path: Path, dither: str, klass: str, name: str | None,
-            use_rle: bool, background: str) -> tuple:
-    """Full pipeline; returns (c_text, report_dict). Raises SystemExit on bad input."""
+            use_rle: bool, background: str, license_class: str | None = None) -> tuple:
+    """Full pipeline; returns (c_text, report_dict). Raises SystemExit on bad input.
+
+    license_class is validated FIRST (amendment gate): a missing/unacceptable
+    class refuses with exit 3 before any pixel work happens -- the refusal is
+    a distinct failure mode from size-ceiling warnings (which stay exit 0)."""
+    license_class = validate_license_class(license_class)
     if not path.is_file():
         die(f"no such file: {path}")
     name = name or derive_name(path)
@@ -431,9 +502,11 @@ def convert(path: Path, dither: str, klass: str, name: str | None,
         "max_channel_error": max_channel_error(src_px, codes),
         "gradient_density": gradient_analysis(src_px, w, h),
         "sha256": src_sha, "src": str(path),
+        "license_class": license_class,
     })
 
-    marker = make_marker(klass, name, payload, path, src_sha, dither, use_rle)
+    marker = make_marker(klass, name, payload, path, src_sha, dither, use_rle,
+                         license_class)
     c_text = emit_c(name, w, h, codes, pal, runs, marker)
     return c_text, report
 
@@ -441,7 +514,11 @@ def convert(path: Path, dither: str, klass: str, name: str | None,
 def print_report(rep: dict, adv: str | None) -> None:
     p = lambda *a: print(*a, file=sys.stderr)  # noqa: E731
     p(f"img2subcore: {rep['src']} {rep['w']}x{rep['h']} -> {rep['name']} "
-      f"(class={rep['class']}, dither={rep['dither']}, rle={'on' if rep['rle'] else 'off'})")
+      f"(class={rep['class']}, licence={rep.get('license_class', '?')}, "
+      f"dither={rep['dither']}, rle={'on' if rep['rle'] else 'off'})")
+    p(f"  licence class: {rep.get('license_class', '?')} -- "
+      f"{LICENSE_GLOSSES.get(rep.get('license_class'), 'declared at conversion')} "
+      f"(attribution ledger: SubFM-1 assets never join the all-rights-reserved debt)")
     p(f"  payload: {rep['bytes']:,} B = {rep['kib']:.1f} KiB")
     verdict = "OVER" if rep["over_class"] else "within"
     p(f"  class ceiling ({rep['class']}): {rep['class_ceiling_kb']} KiB -> "
@@ -482,6 +559,11 @@ def main(argv=None) -> int:
                "/ backdrop 32, total 64 KiB); per-app overrides live in app.json "
                "asset_budget and are enforced by tools/build_app.py.")
     ap.add_argument("png", help="input PNG (any size; alpha composited over --background)")
+    ap.add_argument("--license-class", dest="license_class", metavar="CLASS",
+                    help="REQUIRED provenance declaration for this asset; accepted "
+                         "exactly: CC0 | ORIGINAL | OFL | MIT-BSD-Apache-with-text. "
+                         "Missing/unacceptable => LICENSE REFUSAL, exit 3 (distinct "
+                         "from size-ceiling warnings). See docs/PREVIEW-LOOP.md.")
     ap.add_argument("--rle", action="store_true",
                     help="emit palette + (run,index) RLE tables instead of a raw pixel array")
     ap.add_argument("--dither", choices=("none", "floyd", "noise"), default="none",
@@ -499,7 +581,8 @@ def main(argv=None) -> int:
     if not re.fullmatch(r"[0-9a-fA-F]{6}", a.background):
         die(f"--background {a.background!r} must be 6 hex digits (RRGGBB)")
 
-    c_text, rep = convert(Path(a.png), a.dither, a.klass, a.name, a.rle, a.background)
+    c_text, rep = convert(Path(a.png), a.dither, a.klass, a.name, a.rle, a.background,
+                          a.license_class)
     adv = banding_advice(rep["gradient_density"], a.dither)
 
     if a.out:

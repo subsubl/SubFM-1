@@ -279,18 +279,19 @@ class RoundTripProofTest(unittest.TestCase):
 
     def test_raw_roundtrip_reproduces_codes_exactly(self):
         w, h, src = i2s.load_pixels(self.png, "0a0918")
-        c_text, rep = i2s.convert(self.png, "none", "backdrop", None, False, "0a0918")
+        c_text, rep = i2s.convert(self.png, "none", "backdrop", None, False, "0a0918", "ORIGINAL")
         codes = i2s.to565(i2s.dither_none(src, w, h))
         self.assertEqual(parse_raw_codes(c_text), codes,
                          "RAW parse-back diverged from the conversion")
         self.assertEqual(rep["bytes"], 2 * w * h)
         self.assertIn("SUBCORE-ASSET class=backdrop", c_text)
+        self.assertIn("license=ORIGINAL", c_text)
         self.assertIn(f"sha256={rep['sha256']}", c_text)
 
     def test_rle_roundtrip_with_exact_palette(self):
         w, h, src = i2s.load_pixels(self.png, "0a0918")
         codes = i2s.to565(i2s.dither_none(src, w, h))
-        c_text, rep = i2s.convert(self.png, "none", "backdrop", None, True, "0a0918")
+        c_text, rep = i2s.convert(self.png, "none", "backdrop", None, True, "0a0918", "ORIGINAL")
         self.assertTrue(rep["exact_palette"], "mock art should fit an exact palette")
         pal, runs, decoded = parse_rle(c_text)
         self.assertEqual(decoded, codes, "RLE parse-back diverged (lossless contract broken)")
@@ -300,7 +301,7 @@ class RoundTripProofTest(unittest.TestCase):
         self.assertLessEqual(rep["bytes"], 2 * w * h)
 
     def test_rle_shrinks_kit_screen_or_advises(self):
-        _, rep = i2s.convert(self.png, "none", "backdrop", None, True, "0a0918")
+        _, rep = i2s.convert(self.png, "none", "backdrop", None, True, "0a0918", "ORIGINAL")
         raw = 2 * rep["w"] * rep["h"]
         if rep["bytes"] < raw:
             self.assertLess(rep["rle_inflation_pct"], 0.0)
@@ -311,7 +312,7 @@ class RoundTripProofTest(unittest.TestCase):
     def test_dithered_variants_lossless_pipeline_lossy_source(self):
         w, h, src = i2s.load_pixels(self.png, "0a0918")
         for mode in ("floyd", "noise"):
-            c_text, rep = i2s.convert(self.png, mode, "splash", None, False, "0a0918")
+            c_text, rep = i2s.convert(self.png, mode, "splash", None, False, "0a0918", "ORIGINAL")
             dithered = i2s.dither_none(i2s.DITHERS[mode](src, w, h), w, h)
             codes = i2s.to565(dithered)
             self.assertEqual(parse_raw_codes(c_text), codes,
@@ -324,35 +325,114 @@ class RoundTripProofTest(unittest.TestCase):
             self.assertNotEqual(codes, plain)
 
     def test_cli_smoke_and_error_paths(self):
-        r = run_tool([str(self.png), "--class", "splash", "--name", "KIT_SCREEN"])
+        r = run_tool([str(self.png), "--license-class", "ORIGINAL", "--class", "splash", "--name", "KIT_SCREEN"])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("#ifndef KIT_SCREEN_H", r.stdout)
         self.assertIn("static const uint16_t KIT_SCREEN_PX[120 * 120]", r.stdout)
         self.assertIn("SUBCORE-ASSET class=splash name=KIT_SCREEN", r.stdout)
+        self.assertIn("license=ORIGINAL", r.stdout)
         self.assertIn("payload:", r.stderr)
         self.assertIn("class ceiling (splash): 16 KiB", r.stderr)
         # --out writes the same snippet to a file
         out = Path(self.tmp.name) / "kit.h"
-        r2 = run_tool([str(self.png), "--class", "splash", "--name", "KIT_SCREEN",
-                       "--out", str(out)])
+        r2 = run_tool([str(self.png), "--license-class", "ORIGINAL", "--class", "splash",
+                       "--name", "KIT_SCREEN", "--out", str(out)])
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertEqual(out.read_text(encoding="utf-8"), r.stdout)
         # bad inputs fail loudly with exit 2
-        bad = run_tool([str(self.png), "--background", "xyz"])
+        bad = run_tool([str(self.png), "--license-class", "ORIGINAL", "--background", "xyz"])
         self.assertEqual(bad.returncode, 2)
         self.assertIn("ERROR", bad.stderr)
-        missing = run_tool([str(Path(self.tmp.name) / "nope.png")])
+        missing = run_tool([str(Path(self.tmp.name) / "nope.png"), "--license-class", "ORIGINAL"])
         self.assertEqual(missing.returncode, 2)
-        badname = run_tool([str(self.png), "--name", "9bad"])
+        badname = run_tool([str(self.png), "--license-class", "ORIGINAL", "--name", "9bad"])
         self.assertEqual(badname.returncode, 2)
         self.assertIn("not a valid C identifier", badname.stderr)
 
     def test_cli_rle_emission_shape(self):
-        r = run_tool([str(self.png), "--rle", "--class", "backdrop", "--name", "KIT_BG"])
+        r = run_tool([str(self.png), "--license-class", "CC0", "--rle", "--class", "backdrop", "--name", "KIT_BG"])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("#define KIT_BG_NPAL", r.stdout)
         self.assertIn("static const uint16_t KIT_BG_RLE[][2]", r.stdout)
         self.assertIn("exact palette", r.stderr)
+
+
+@unittest.skipUnless(HAS_PILLOW, "Pillow not installed")
+class LicenceClassEnforcementTest(unittest.TestCase):
+    """Amendment (Learn-from-13 systemic-debt finding): the converter refuses
+    assets without an acceptable licence-class declaration -- a DISTINCT
+    failure mode (exit 3, 'LICENSE REFUSAL') from size-ceiling warnings
+    (exit 0) and from plain input errors (exit 2)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.png = Path(self.tmp.name) / "art.png"
+        make_kit_screen(32).save(self.png)
+
+    # --- refusal path -------------------------------------------------------
+    def test_missing_flag_refuses_exit3(self):
+        r = run_tool([str(self.png)])
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("LICENSE REFUSAL", r.stderr)
+        self.assertNotIn("SUBCORE-ASSET", r.stdout, "no snippet may be emitted")
+        # teaches the fix: lists every accepted class
+        for cls in i2s.LICENSE_CLASSES:
+            self.assertIn(cls, r.stderr)
+
+    def test_unacceptable_classes_refused_exit3(self):
+        for bad in ("ALL-RIGHTS-RESERVED", "TERMS-LATER", "PROPRIETARY",
+                    "cc0", "CC-BY-NC", "", "   "):
+            r = run_tool([str(self.png), "--license-class", bad])
+            self.assertEqual(r.returncode, 3, f"{bad!r} must refuse, got {r.returncode}")
+            self.assertIn("LICENSE REFUSAL", r.stderr)
+            self.assertNotIn("SUBCORE-ASSET", r.stdout)
+
+    def test_refusal_precedes_input_validation(self):
+        # licence check runs FIRST: even a nonexistent input refuses on licence
+        r = run_tool([str(Path(self.tmp.name) / "ghost.png")])
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("LICENSE REFUSAL", r.stderr)
+
+    def test_unit_validate_raises_systemexit3(self):
+        for bad in (None, "", "ALL-RIGHTS-RESERVED"):
+            with self.assertRaises(SystemExit) as ctx:
+                i2s.validate_license_class(bad)
+            self.assertEqual(ctx.exception.code, 3)
+        self.assertEqual(i2s.validate_license_class("CC0"), "CC0")
+
+    # --- acceptance path: every accepted class converts ---------------------
+    def test_every_accepted_class_passes_and_stamps_marker(self):
+        for cls in i2s.LICENSE_CLASSES:
+            r = run_tool([str(self.png), "--license-class", cls,
+                          "--class", "icon", "--name", "LIC_TEST"])
+            self.assertEqual(r.returncode, 0, f"{cls}: {r.stderr}")
+            self.assertIn(f"license={cls}", r.stdout)
+            self.assertIn(f"licence={cls}", r.stderr)
+            self.assertIn("attribution ledger", r.stderr)
+
+    def test_convert_api_carries_license_into_report(self):
+        _, rep = i2s.convert(self.png, "none", "icon", None, False, "0a0918", "OFL")
+        self.assertEqual(rep["license_class"], "OFL")
+
+    # --- distinctness from size-ceiling failures ----------------------------
+    def test_size_overage_is_warning_not_refusal(self):
+        # a 240x240 raw table blows the 8 KiB icon ceiling -> still exit 0
+        big = Path(self.tmp.name) / "big.png"
+        make_kit_screen(240).save(big)
+        r = run_tool([str(big), "--license-class", "ORIGINAL", "--class", "icon"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("WARNING: over the icon ceiling", r.stderr)
+        self.assertNotIn("LICENSE REFUSAL", r.stderr)
+        self.assertIn("SUBCORE-ASSET class=icon", r.stdout)
+
+    def test_distinct_exit_codes_family(self):
+        # 2 = input error, 3 = licence refusal, 0 (+WARNING) = size overage
+        r_bg = run_tool([str(self.png), "--license-class", "ORIGINAL",
+                         "--background", "zzz"])
+        self.assertEqual(r_bg.returncode, 2)
+        self.assertIn("ERROR", r_bg.stderr)
+        self.assertNotIn("LICENSE REFUSAL", r_bg.stderr)
 
 
 if __name__ == "__main__":

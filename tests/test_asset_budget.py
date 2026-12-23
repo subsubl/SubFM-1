@@ -319,5 +319,83 @@ class DeclarationValidationTest(RepoScratch):
         self.assertIn("font: 8,192 B measured vs 0 KiB", err)
 
 
+LICENCE_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "asset_license"
+
+
+class LicenceLedgerGateTest(RepoScratch):
+    """Amendment (Learn-from-13 systemic-debt finding): the gate surfaces the
+    licence class per asset and fails CLOSED (exit 7 -- distinct from size
+    violations' exit 6) on any DECLARED class outside the attribution ledger."""
+
+    def scratch_with(self, header_name):
+        tmp = self.make_repo([])
+        shutil.copyfile(LICENCE_FIXTURES / header_name,
+                        tmp / "apps" / FAKE_APP_ID / header_name)
+        return tmp
+
+    def test_accepted_classes_pass_and_surface_per_asset(self):
+        tmp = self.scratch_with("accepted_all.h")
+        code, out, err = self.gate(tmp)
+        self.assertEqual(code, 0, err)
+        # every accepted class travels with its asset in the report
+        for lic in ("OFL", "CC0", "MIT-BSD-Apache-with-text", "ORIGINAL"):
+            self.assertIn(f"licence={lic}", out, f"{lic} not surfaced per asset")
+        self.assertNotIn("ADVISORY", out, "all declared -> no undeclared advisory")
+
+    def test_declared_unacceptable_fails_closed_exit7(self):
+        tmp = self.scratch_with("refused_debt.h")
+        code, out, err = self.gate(tmp)
+        self.assertEqual(code, 7)
+        blob = out + err
+        self.assertIn("LICENCE gate FAILED", blob)
+        self.assertIn("ALL-RIGHTS-RESERVED", blob)
+        self.assertIn("TERMS-LATER", blob)
+        # names the accepted ledger and points at the rationale doc
+        self.assertIn("CC0", blob)
+        self.assertIn("docs/PREVIEW-LOOP.md", blob)
+        # DISTINCT from the size-violation failure mode:
+        self.assertNotIn("OVER by", blob)
+        self.assertNotIn("asset-budget gate FAILED", blob)
+
+    def test_valid_licence_over_size_is_still_exit6_not_7(self):
+        # CC0-declared backdrop of 40,000 B: size violation ONLY -> exit 6.
+        # Proves the two failure modes never mask each other.
+        tmp = self.scratch_with("valid_licence_over_size.h")
+        code, out, err = self.gate(tmp)
+        self.assertEqual(code, 6)
+        blob = out + err
+        self.assertIn("backdrop: 40,000 B measured vs 32 KiB", blob)
+        self.assertNotIn("LICENCE gate FAILED", blob)
+
+    def test_undeclared_legacy_marker_advises_not_blocks(self):
+        # Pre-amendment hand-authored tables: surfaced with an advisory, but
+        # the build is not blocked (additive rule -- no retroactive failures).
+        tmp = self.scratch_with("legacy_undeclared.h")
+        code, out, err = self.gate(tmp)
+        self.assertEqual(code, 0, err)
+        self.assertIn("(undeclared)", out)
+        self.assertIn("ADVISORY", out)
+        self.assertIn("img2subcore.py", out)
+
+    def test_licence_class_vocabulary_synced_between_tools(self):
+        try:
+            import img2subcore
+        except ImportError:
+            self.skipTest("Pillow unavailable -- converter import skipped")
+        self.assertEqual(build_app.ASSET_LICENSE_CLASSES, img2subcore.LICENSE_CLASSES)
+        self.assertEqual(set(build_app.ASSET_LICENSE_CLASSES),
+                         set(img2subcore.LICENSE_GLOSSES))
+
+    def test_marker_regex_tolerates_missing_and_captures_license(self):
+        m = build_app.ASSET_MARKER_RE.search(
+            "SUBCORE-ASSET class=icon name=X bytes=64 license=CC0 src=a.png")
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(4), "CC0")
+        m2 = build_app.ASSET_MARKER_RE.search(
+            "SUBCORE-ASSET class=icon name=X bytes=64 src=a.png")
+        self.assertIsNotNone(m2, "pre-amendment markers must still parse")
+        self.assertIsNone(m2.group(4))
+
+
 if __name__ == "__main__":
     unittest.main()
