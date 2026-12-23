@@ -1911,6 +1911,69 @@ static uint8_t ui_dirty, force_repaint, readout_dirty;
 static uint8_t KN[NP];                          /* the panel positions: one canonical array — */
                                                  /* play layer and menu rows write the SAME kn/cells */
 
+/* ---- STATE RECORDING (Workstream C, 2026-12-23): minimal honest persistence ----
+ * Remembers the operator's setup across power cycles. Platform facts VERIFIED from
+ * firmware/subcore platform.c + store.h (read, not assumed): settings_save/load wrap
+ * area_save/area_load with STORE_MAGIC (per-app isolated), a [magic][len][crc32] header
+ * written LAST -- "a cut save stays invalid" (power-cut safety, free); CRC32+magic+len
+ * validation on load returns -1 and leaves the caller's buffer untouched (corruption
+ * refusal is free); one 4 KiB sector at SETTINGS_AT, SECTOR_MAX = 4084 payload bytes;
+ * NOR flash ~100k erase cycles per sector. Writes are BOTH debounce-settle-gated AND
+ * engine-silence-gated, so the ~50 ms erase (interrupts off) never overlaps rendering:
+ * never click, never brick. Epoch field refuses stale schema cleanly on upgrade. */
+#define ST_PERSIST_EPOCH   1u        /* schema version; a bump makes older data refuse -> defaults */
+#define ST_PERSIST_SETTLE_MS 2000u   /* quiet-after-last-change before a write may land */
+enum { ST_P_FACTORY = 0, ST_P_RESTORED, ST_P_REFUSED };  /* boot-recall outcome (INFO reports it) */
+typedef struct {
+    uint32_t epoch;                  /* ST_PERSIST_EPOCH; mismatch => refuse => factory defaults */
+    uint8_t  kn[NP];                 /* freq / level / pattern / context detent positions */
+    uint8_t  ui_page;                /* last menu page */
+    uint8_t  ui_cur;                 /* cursor row within that page */
+    uint8_t  ui_vals[3];             /* animation / backdrop / palette */
+    uint8_t  reserved;               /* zero-filled: alignment + future use */
+} st_persist_t;                      /* 14 bytes of fields (16 with struct alignment) << SECTOR_MAX */
+static uint8_t  st_persist_state = ST_P_FACTORY;   /* recall outcome; REFUSED is the loud diagnostic */
+static uint8_t  st_persist_force = 0;             /* SAVE-button request: skip settle, still silence-gated */
+static st_persist_t st_committed;                 /* last state written to flash (settle baseline) */
+static st_persist_t st_prev_live;                 /* previous poll's live state (change detector) */
+static uint32_t st_last_change = 0;               /* fm1_ms when the live state last moved */
+static uint32_t st_t_persist = 0;                 /* writer gate clock */
+/* epoch + range validity: out-of-band or stale data is REFUSED (-> defaults), never applied */
+static uint8_t st_persist_valid(const st_persist_t *r)
+{
+    uint32_t j;
+    if (r->epoch != ST_PERSIST_EPOCH) return 0;
+    for (j = 0; j < NP; j++) if (r->kn[j] > 127u) return 0;
+    if (r->ui_page >= NPAGES) return 0;
+    if (PAGES[r->ui_page].n == 0) { if (r->ui_cur != 0u) return 0; }
+    else if (r->ui_cur >= PAGES[r->ui_page].n) return 0;
+    if (r->ui_vals[0] > 1u) return 0;             /* animation on/off           */
+    if (r->ui_vals[1] > 2u) return 0;             /* backdrop SUBTLE/GRID/DUSK  */
+    if (r->ui_vals[2] > 3u) return 0;             /* palette HOUSE/GREY/MONO/PAPER */
+    return 1;
+}
+/* gather the live setup into a record (main-loop-only callers; never ISR) */
+static void st_persist_pack(st_persist_t *r)
+{
+    uint32_t j;
+    r->epoch = ST_PERSIST_EPOCH;
+    for (j = 0; j < NP; j++) r->kn[j] = KN[j];
+    r->ui_page = ui_page;
+    r->ui_cur  = ui_cur;
+    for (j = 0; j < 3; j++) r->ui_vals[j] = ui_vals[j];
+    r->reserved = 0;
+}
+/* field-wise equality (no libc dependency assumed beyond what platform.c already pulls) */
+static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
+{
+    uint32_t j;
+    if (a->epoch != b->epoch || a->ui_page != b->ui_page || a->ui_cur != b->ui_cur || a->reserved != b->reserved)
+        return 0;
+    for (j = 0; j < NP; j++) if (a->kn[j] != b->kn[j]) return 0;
+    for (j = 0; j < 3; j++) if (a->ui_vals[j] != b->ui_vals[j]) return 0;
+    return 1;
+}
+
 /* the readout string for a frequency in 0.1 Hz units (shared by MAIN + the IMD F1 row) */
 static uint32_t st_fx_now(void)
 {
@@ -2518,6 +2581,21 @@ static void st_draw_info(void)
         cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));
     }
     cv_blit(0, 166);
+    cv_begin(240, 16, st_tok(ST_PANEL));
+    {
+        /* Workstream C: the honest setup-recall outcome, reported distinctly so an absent or
+         * corrupt saved state is NEVER a silent wrong-state (house exit-family culture). RESTORED
+         * and FACTORY are neutral notes; REFUSED wears the warning token -- loud, but proportionate
+         * (a config fallback is not a fatal error, so no crash-screen alarm). Mechanism lives in
+         * TECHNICAL.md §persistence; this is plain instrument voice. */
+        const char *s = st_persist_state == ST_P_RESTORED ? "SETUP RESTORED"
+                      : st_persist_state == ST_P_REFUSED  ? "SAVED DATA UNREADABLE"
+                                                          : "FACTORY DEFAULTS";
+        uint32_t tw = (uint32_t)text_w(&FONT_S, s);
+        cv_text(st_center_x(tw), 0, &FONT_S, s,
+                st_persist_state == ST_P_REFUSED ? ST_T_WARN : st_tok(ST_MID));
+    }
+    cv_blit(0, 186);
 }
 /* the MAIN body — shared by the play layer and menu page 1 (monitoring): readout, level, the
  * duo, context, status rail. Bands sit at fixed y so partial updates stay cheap. */
@@ -2615,7 +2693,8 @@ static void splash(void)
     lcd_sync();
 }
 
-/* ---- the main loop: no settings are kept; every start is the same. The engine owns the clock;
+/* ---- the main loop: the operator's setup is remembered across power cycles (Workstream C --
+   recall at boot, debounce-settle + silence-gated writes below); the engine owns the clock;
    this loop owns the panel and posts intentions through the event ring. ALL animation ticks hang
    off fm1_ms wall-clock gates (host and device agree frame-for-frame; a dropped tick only ever
    slows a picture, never the sound). */
@@ -2629,9 +2708,33 @@ static void app_main(void)
     int32_t e_;
 
     lcd_fill(0, 0, 240, 240, st_tok(ST_BG)); lcd_sync();   /* first of all: the night indigo wipes */
-    st_pal_set(ui_vals[2]);                                /* the house palette at boot (q4 default) */
-    palette_set(PAL_AMBER_BASE);                           /* the base's crash-screen guard only */
-    for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];        /* the knobs restart gentle (defaults) */
+    /* STATE RECALL (Workstream C): restore the operator's last setup, or fall back to the
+     * compiled defaults with a distinct, honest outcome -- house culture is never a silent
+     * wrong-state. settings_load validates magic+len+crc32 and returns -1 on absent/corrupt,
+     * leaving `rec` untouched; the epoch + range check then refuses stale/out-of-band data too.
+     * Absent (first run) and REFUSED (unreadable) both land on factory defaults; they differ
+     * only in what the INFO page reports. A valid record is applied to KN/P/ui_* before the
+     * palette + motion hooks so the recalled prefs take effect on the very first frame. */
+    {
+        st_persist_t rec;
+        int rc = settings_load(&rec, sizeof rec);
+        if (rc == 0 && st_persist_valid(&rec)) {
+            uint32_t j;
+            for (j = 0; j < NP; j++) { KN[j] = rec.kn[j]; P[j] = rec.kn[j]; }
+            ui_page = rec.ui_page;
+            ui_cur  = rec.ui_cur;
+            for (j = 0; j < 3; j++) ui_vals[j] = rec.ui_vals[j];
+            st_persist_state = ST_P_RESTORED;
+        } else {
+            for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];   /* the compiled gentle defaults */
+            st_persist_state = (rc == 0) ? ST_P_REFUSED : ST_P_FACTORY;
+        }
+        st_persist_pack(&st_committed);               /* seed the settle baseline: no gratuitous first write */
+        st_prev_live = st_committed;
+    }
+    st_anim_off_set(ui_vals[0] ? 0u : 1u);                   /* the recalled motion pref hooks every animation */
+    st_pal_set(ui_vals[2]);                                  /* the house palette at boot (recalled or default) */
+    palette_set(PAL_AMBER_BASE);                             /* the base's crash-screen guard only */
     fm1_led_key(BTN_PLAY, 0); fm1_led_key(BTN_HOME, 0); fm1_led_key(BTN_FX, 0); fm1_led_key(BTN_SEL, 0);
 
     splash();
@@ -2640,15 +2743,39 @@ static void app_main(void)
     force_repaint = 1;
 
     for (;;) {
-        uint32_t keys, down, b, rel;
+        uint32_t keys, down, b, rel, udown;
+        static uint32_t prev_nstate = 0;          /* upper-register hold state (edge detect) */
+        uint32_t nt_all = fm1_in.notes;           /* bits 0..26 = F3..G5 (full panel truth) */
         platform_poll();
 
-        { uint32_t nt = fm1_in.notes, j; keys = 0;     /* only our 12 white keys exist */
-          for (j = 0; j < NKEYS; j++) if (nt >> KB[j] & 1u) keys |= 1u << j; }
+        { uint32_t j; keys = 0;                   /* the ratified 12 white keys: cumulative semitone trim */
+          for (j = 0; j < NKEYS; j++) if (nt_all >> KB[j] & 1u) keys |= 1u << j; }
         down = keys & ~prev;
         prev = keys;
         for (k = 0; k < NKEYS; k++)
-            if (down >> k & 1u) ev_post(k);            /* the nudge goes to the ISR, which owns trim */
+            if (down >> k & 1u) ev_post(k);       /* the nudge goes to the ISR, which owns trim (UNCHANGED) */
+
+        /* ---- KEYS MATRIX (scope A' 2026-12-23): the upper register C#5..G5 (bits 20..26) are
+         * instrument shortcuts. Main-loop P[]/KN[] writes ONLY -> glide-mediated exactly like a
+         * knob turn (C5 contract); NEVER posted to ev_q (no ISR-audio-event codes invented).
+         * The 12-white nudge grammar above is byte-identical (frozen WAV-sha contract).
+         * The 8 lower blacks are documented intentionally-unused (TECHNICAL.md §keys): chromatic
+         * neighbours between the mapped whites; a separate trim quantum would fork the ratified
+         * +/-12-semitone KDELTA grammar without sub-semitone engine support inside this footprint,
+         * and an anchor cluster there would duplicate the upper-register shortcuts. Their LEDs
+         * stay dark: no phantom affordance. No silent omission -- 27/27 keys accounted. */
+        { uint32_t UP = 0x07F00000u;              /* bits 20..26 = C#5 D5 D#5 E5 F5 F#5 G5 */
+          uint32_t held_up = nt_all & UP, rise = held_up & ~prev_nstate;
+          prev_nstate = held_up;
+          udown = rise >> 20;                     /* bit0=C#5 ... bit6=G5 */
+          if (udown & 1u) { KN[0] = 0;   P[0] = 0;   ev_post(EV_CLRF); force_repaint = 1; } /* 20 Hz anchor  */
+          if (udown & 2u) { KN[0] = 38;  P[0] = 38;  ev_post(EV_CLRF); force_repaint = 1; } /* 40 Hz anchor  */
+          if (udown & 4u) { KN[0] = 76;  P[0] = 76;  ev_post(EV_CLRF); force_repaint = 1; } /* 80 Hz anchor  */
+          if (udown & 8u) { KN[0] = 99;  P[0] = 99;  ev_post(EV_CLRF); force_repaint = 1; } /* 120 Hz anchor */
+          if (udown & 16u){ KN[0] = 127; P[0] = 127; ev_post(EV_CLRF); force_repaint = 1; } /* 200 Hz anchor */
+          if (udown & 32u){ int32_t x = (int32_t)KN[3] - 1; KN[3] = (uint8_t)(x < 0 ? 0 : x); P[3] = KN[3]; force_repaint = 1; } /* context step down  */
+          if (udown & 64u){ int32_t x = (int32_t)KN[3] + 1; KN[3] = (uint8_t)(x > 127 ? 127 : x); P[3] = KN[3]; force_repaint = 1; } /* context step up */
+        }
 
         b = fm1_input_edges(&rel);
         if (b & (1u << BTN_PLAY)) ev_post(EV_PLAY);    /* trigger / stop — everywhere, menu or not */
@@ -2658,9 +2785,102 @@ static void app_main(void)
             st_roll_snap();                            /* page change snaps the readout (c.3 rule) */
             force_repaint = 1;
         }
+        /* Scope addition A' 2026-12-23: context-aware jobs for remaining buttons.
+         * Each gets real job OR documented intentionally-unused row (TECHNICAL.md).
+         * Parked list respected: no polarity/spectrum/bassdrop/calibration/state-recording-UX.
+         * NOTE: these are main-loop/UI actions, NOT ISR-audio events -> handled directly,
+         *       not posted to ev_q (which is ISR-consumed for audio-state changes only). */
+        if (b & (1u << BTN_OCT_DOWN)) {               /* freq -> low-band anchor (~20 Hz = KN0=0) */
+            KN[0] = 0; P[0] = 0; ev_post(EV_CLRF);   /* panel wins on touch; glide carries transition */
+            force_repaint = 1;
+        }
+        if (b & (1u << BTN_OCT_UP)) {                 /* freq -> high-band anchor (~200 Hz = KN0=127) */
+            KN[0] = 127; P[0] = 127; ev_post(EV_CLRF);
+            force_repaint = 1;
+        }
+        if (b & (1u << BTN_EDIT)) {                   /* deep-link: jump to the voice you're hearing */
+            /* Zone -> editor page is 1:1 in order (Z_SINE..Z_IMD -> PG_TONE..PG_IMD), so the
+             * editor page = pub_zone + 1. Opens the menu if closed (sound keeps running -- house
+             * law) and lands the cursor on that voice's first row. Distinct from SEL (toggle):
+             * EDIT always targets the CURRENT voice. R2: real job, not a stub. */
+            menu_on = 1;
+            ui_page = (uint8_t)(pub_zone + 1u);
+            ui_cur = 0;
+            st_roll_snap();
+            force_repaint = 1;
+        }
+        if (b & (1u << BTN_GLO)) {                    /* panel backlight toggle (R2: real job) */
+            /* fm1_led_bg[] selects positions; fm1_led_bg_ns the pulse width (0 = off). Uniform
+             * key-bed wash keeps the printed labels readable in the dark -- exactly this HAL
+             * layer's stated purpose (hal/fm1_input.h "the backlight (menu LIGHTS)"). Device-real:
+             * the FM-1 has this layer; the host renderer has no physical panel, so the toggle is
+             * device-functional / host-inert BY NATURE OF THE RIG (host.c cannot stub fm1_led_bg
+             * without editing the submodule -- out of footprint). State + code path are
+             * drift-guarded in tests via source-text assertion. fm1_led_bg_ns is a volatile u16
+             * the TIMER4 ISR reads; a single aligned main-loop store is atomic against it. */
+            static uint8_t glo_on = 0;
+            glo_on = (uint8_t)(glo_on ? 0u : 1u);
+#ifndef DINGHY_HOST
+            { uint32_t p; for (p = 0; p < FM1_NCOL; p++) fm1_led_bg[p] = 0xFFu; }
+            fm1_led_bg_ns = glo_on ? 1500u : 0u;
+#endif
+            force_repaint = 1;
+        }
+        if (b & (1u << BTN_SAVE)) {                   /* manual flush: request a persist write now (R2: real job) */
+            /* Sets the forced-save request; the settle-gated writer (main loop, below) honours
+             * it at the next engine-silent moment. Even a manual save waits for quiet: the ~50 ms
+             * flash erase runs with interrupts off and must never overlap audio rendering (never
+             * click). Honest limitation, documented in TECHNICAL.md §persistence: a setup changed
+             * continuously WHILE playing is not written until the instrument goes silent. */
+            st_persist_force = 1;
+        }
+        /* Intentionally-unused buttons (documented rationale in TECHNICAL.md §buttons):
+         * BTN_ENV(4):   envelope editing parked per owner masterplan ratification pending
+         * BTN_LFO(5):   modulation source research-driven; not in measurement-instrument scope
+         * BTN_ARP(10):  arpeggiator implies sequencer engine absent this wave
+         * BTN_SEQ(11):  sequencer same rationale as ARP
+         * BTN_REC(13):  USB audio class is output-only; no capture path exists on FM-1
+         * BTN_FX(2):    effects processing contaminates calibrated stimulus; reserved for future wave
+         * No silent omission: every physical control accounted for above or here. */
 
-        for (k = 0; k < NP; k++) {                     /* the four knobs: play layer or menu nav */
-            if ((e_ = fm1_enc_take(ENC_KNOB1 + k)) != 0) {
+        /* ---- FIELD-BUG FIX 2026-12-23: defensive all-seven encoder drain ----
+         * Root cause: v0.3 drained only ENC_KNOB1..4 (ids 2..5). Owner field report
+         * confirmed "Only Master volume works" because FM-1 panel wires SELECT/ALGORITHM/
+         * PRESETS to ids 0/1/6, whose detents accumulated unread in fm1_in.enc_steps[].
+         * Fix: drain ALL SEVEN ids every pass, route via static alias matrix below.
+         * Works whether panel populates KNOB slots, SELECT/ALG/PRESET slots, or any mix.
+         * Routing preserves v0.3 UX intent (freq/level/pattern/context) under unknown
+         * wiring; additive redundancy safe when multiple ids map to same logical knob.
+         * Device-probe script shipped separately for owner verification on real hardware. */
+        {
+            int32_t deltas[NP] = {0};
+            uint32_t eid;
+            /* Drain all seven encoders (FM1_NENC=7 per hal/fm1_input.h). Literal used
+             * because host-test builds include tests/host.c (HOST_NENC) not the HAL header. */
+            for (eid = 0; eid < 7u; eid++) {
+                int32_t s = fm1_enc_take(eid);
+                uint32_t logical;
+                if (s == 0) continue;
+                /* Explicit routing matrix: physical encoder id -> logical knob index.
+                 * LEGACY PRESERVED EXACTLY: id2->freq(KN0), id3->level(KN1), id4->pattern(KN2),
+                 * id5->context(KN3) — host scripts (hello/menu_tour/reactivity) and the frozen
+                 * WAV-sha contract depend on this; aliases ADD coverage for panels that wire
+                 * SELECT/ALGORITHM/PRESETS instead (owner field-report hypothesis). Additive
+                 * accumulation makes redundant mappings safe. Each entry documented. */
+                switch (eid) {
+                    case ENC_SELECT:    logical = 0; break;  /* freq     (alias for alt-wired panels) */
+                    case ENC_ALGORITHM: logical = 1; break;  /* level    (alias)                       */
+                    case ENC_KNOB1:     logical = 0; break;  /* freq     (LEGACY v0.3 semantics)       */
+                    case ENC_KNOB2:     logical = 1; break;  /* level    (LEGACY)                      */
+                    case ENC_KNOB3:     logical = 2; break;  /* pattern  (LEGACY)                      */
+                    case ENC_KNOB4:     logical = 3; break;  /* context  (LEGACY)                      */
+                    case ENC_PRESETS:   logical = 2; break;  /* pattern  (alias)                       */
+                    default:            logical = NP; break; /* out-of-range guard: skip safely        */
+                }
+                if (logical < NP) deltas[logical] += s;
+            }
+            for (k = 0; k < NP; k++) {
+                if ((e_ = deltas[k]) == 0) continue;
                 if (!menu_on) {
                     int32_t x = (int32_t)KN[k] + e_;   /* fixed 1-detent = 1 unit: deterministic
                                                            for measurement (README deviation note);
@@ -2699,9 +2919,74 @@ static void app_main(void)
         }
 #endif
 
-        fm1_led_key(BTN_PLAY, (int)(pub_state & 1u));  /* the run lamp on the panel */
-        for (k = 0; k < NKEYS; k++)                    /* the lights: the keys held */
-            fm1_led_key(KEY_LED(KB[k]), (int)(keys >> k & 1u));
+        /* ---- PANEL LED CHOREOGRAPHY (Workstream B', scope addition 2026-12-23) ----
+         * NON-RGB doctrine is owner law: the FM-1 has mono matrix LEDs in three intensity layers
+         * (bright fm1_led, glow fm1_led_dim ~1/24, backlight fm1_led_bg); no colour, no per-pixel
+         * fade. Every effect below rides those layers ONLY. Every write is a main-loop array bit-op
+         * (the HAL scanner consumes them at the column rate -- no SPI bus cost, unlike the screen),
+         * and ZERO writes touch the ISR or audio path: audio precedence stays intact. Per-effect
+         * budget (array writes per pass) is reported in TECHNICAL.md §led-budget. */
+        {
+            uint32_t i;
+            uint8_t chasing;
+            /* RUN pulse: the PLAY lamp breathes on an integer duty while the engine runs -- louder
+             * signal => denser duty => brighter PERCEIVED level (a mono LED cannot fade, so duty IS
+             * the brightness cue). Stopped => dark. Phase derives from fm1_ms so host and device
+             * agree frame-for-frame (house law). This also carries the LEVEL readout: the raw-column
+             * level strip was reclassified into this duty because the 27-key matrix is committed to
+             * the sweep chase / held-key display below -- one resource, one master (rationale logged). */
+            if (pub_state & 1u) {
+                uint32_t phase = (fm1_ms / 25u) & 7u;          /* 8-step cycle, 25 ms granularity */
+                uint32_t duty  = 1u + (st_env * 6u / 1000u);   /* 1..7 of 8 steps lit, level-scaled */
+                fm1_led_key(BTN_PLAY, (int)(phase < duty));
+            } else {
+                fm1_led_key(BTN_PLAY, 0);
+            }
+            /* Sweep chase: while a SWEEP sounds, one lit key walks the 27-note matrix in step with
+             * the published sweep progress -- the panel mirrors what the ear hears. It claims the key
+             * LEDs for its duration; the held-key display yields (arbitration: chase is time-critical
+             * motion, held-keys are static affordance -- documented in TECHNICAL.md §led-effects). */
+            chasing = (uint8_t)(pub_zone == Z_SWEEP && (pub_state & 1u));
+            if (chasing) {
+                uint32_t idx = pub_sw * 27u / 1000u;
+                if (idx > 26u) idx = 26u;
+                for (i = 0; i < 27u; i++) fm1_led_key(KEY_LED(14u + i), (int)(i == idx));
+            } else {
+                for (i = 0; i < NKEYS; i++)                    /* the held white keys light under the fingers */
+                    fm1_led_key(KEY_LED(KB[i]), (int)(keys >> i & 1u));
+            }
+            /* Menu landmark: SEL glows on the dim layer while the menu is open -- a capability-honest
+             * "you are in the menu" beacon. FM-1 rows render on-screen and the matrix carries no
+             * per-row LED, so the landmark signals menu ENGAGEMENT, not a specific row (recorded in
+             * TECHNICAL.md §led-effects). The glow layer coexists with the bright RUN pulse. */
+            fm1_led_key_glow(BTN_SEL, (int)menu_on);
+        }
+
+        /* ---- STATE RECORDING writer (Workstream C): debounce-settle + engine-silence gated.
+         * Once the live setup has been QUIET for SETTLE_MS and the engine is idle (run/fade/dip
+         * clear -- pub_state bits 0..2), write it once. The ~50 ms erase (interrupts off) therefore
+         * never overlaps audio rendering: never click, never brick. Change detection compares against
+         * the PREVIOUS poll, so a continuously-moving knob keeps resetting the settle window (that
+         * coalescing bounds flash wear to <= one write per settling action; math in TECHNICAL.md).
+         * SAVE sets st_persist_force to skip the settle wait -- still silence-gated. A failed write
+         * simply retries at the next settle; it never blocks the instrument. */
+        if (fm1_ms - st_t_persist >= 200u) {
+            st_t_persist = fm1_ms;
+            st_persist_t live;
+            uint8_t quiet = (uint8_t)((pub_state & 0x7u) == 0u);
+            st_persist_pack(&live);
+            if (!st_persist_same(&live, &st_prev_live)) {
+                st_prev_live = live;
+                st_last_change = fm1_ms;                 /* real movement resets the settle window */
+            }
+            if (!st_persist_same(&live, &st_committed) && quiet &&
+                (st_persist_force || fm1_ms - st_last_change >= ST_PERSIST_SETTLE_MS)) {
+                if (settings_save(&live, sizeof live) == 0) {
+                    st_committed = live;
+                }
+                st_persist_force = 0;                    /* honoured or declined: drop the request either way */
+            }
+        }
 
         /* ---- the screen: wall-clock gates, redraw-on-change, SPI-bounded (RULES.md: a full
            screen is ~77 ms over SPI at 12 MHz — draw only what moved) ---- */

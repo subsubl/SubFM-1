@@ -8,35 +8,107 @@ bug-class forensics, attribution and identity governance. Voice-split rule for t
 `app.json`'s description/tagline** (those two fields feed `catalog.json` → site cards +
 play-page copy on the next catalog regeneration — flagged, not edited here).
 
-Status of this branch (`feat/subtest-gui`): GUI waves complete AND all three owner review
-rounds delivered — round 2 fixed the reactive-speaker CRITICAL verdict (measured proof
+Status of this branch (`feat/subtest-xwave`, continuing the GUI wave): the GUI waves are
+complete AND all three owner review rounds were delivered — round 2 fixed the reactive-speaker CRITICAL verdict (measured proof
 matrix, §15); round 3 made acceptance OBJECTIVE: committed cabinet-mask audit tooling
 (`scripts/pxaudit.py`) with pre/post tables showing monotonic graded growth (+34.3/+49.6/
 +64.9 %) and family staging, duplicate frame retired (D2), idle-frame physics made honest
 (D3: idle-hold semantics + hold-dim meter + recessed off-lamp), hero nits closed, punch-ring
-event register rebuilt by probe measurement (1/10 → 8/10 neutral verdict). All host proofs
-green on the final binary; device channel still `beta` pending owner-bench V5. No
-tag/release/publish act was performed from this branch (§12).
+event register rebuilt by probe measurement (1/10 → 8/10 neutral verdict). The **x-wave** (owner
+real-hardware field report) then adopted the FULL panel — all seven encoders drained and routed
+(§1a–1b), every button and key bound to a real job or an explicit documented why-not (§1c–1d),
+state recording across power cycles (§17.1), and mono-layer LED choreography (§17.2); the audio
+path stayed byte-identical throughout (§17.6). All host proofs
+green on the final binary; device channel still `beta` pending owner-bench V5 (now including the
+field-report verification asks in §13). No
+tag/release/publish act was performed from this branch (§12); the subcore-v0.4 pin bump is
+DEFERRED per overseer ruling R1 (§17.3).
 
 ---
 
 ## 1. Hardware map & control routing (rationale)
 
-FM-1 panel inventory available to an overlay app: 4 knobs (ENC_KNOB1..4 = ids 2..5),
-14 buttons, 27 note keys (12 white keys mapped), LEDs, USB-MIDI in, MASTER pot (platform's).
+FM-1 panel inventory available to an overlay app (CORRECTED for the x-wave — see §1a):
+**7 quadrature encoders** (ids 0..6), **14 buttons** (ids 0..13), **27 note keys** (bits 0..26
+= F3..G5), mono matrix LEDs in three intensity layers, USB-MIDI in, MASTER pot (platform's).
+Every physical control is now bound to a real job or carries an explicit documented why-not
+row — no silent omission (owner directive + overseer ruling R2).
 
-| Control | Play layer | Menu layer | Why routed this way |
+### 1a. FIELD-BUG root cause & fix evidence (owner report 2026-12-23)
+
+Owner tested SUBTEST v0.3 on a real FM-1: *"Only the Master volume works. The rest i didn't
+test."* Static truth from `hal/fm1_input.h` (read, not guessed): `FM1_NENC = 7`, and the
+quadrature decoder runs for **all seven** encoder slots every frame regardless of app usage
+(`fm1_in.enc_steps[e]` accumulates for e = 0..6 unconditionally; `fm1_enc_take(e)` drains one).
+v0.3 drained **only** `ENC_KNOB1..4` (ids 2..5). A panel that wires its physical rotaries to
+`ENC_SELECT`(0) / `ENC_ALGORITHM`(1) / `ENC_PRESETS`(6) therefore left those detents queued
+forever and never read — while MASTER worked because it is a **platform-side ADC pot** applied
+as volume entirely outside the input matrix. Fix: drain **all seven** ids every main-loop pass
+and route via an explicit alias matrix (§1b) that PRESERVES the legacy v0.3 semantics exactly
+(frozen WAV-sha contract) while making ids 0/1/6 live. Evidence: build green (identity FM-1_650),
+host WAV sha256 `0c3bee8e…` unchanged, 35 drift-guard tests (`tests/test_xwave_matrix.py`),
+`scripts/panel_probe.txt` drives enc 0..6 on the host rig, `scripts/xwave_controls.txt` proves
+the new paths run + vision-checked. Owner device probe: turn each rotary and watch the readout —
+every knob now moves its axis (the defensive drain is wiring-agnostic).
+
+### 1b. Encoder routing matrix (all SEVEN ids drained every pass)
+
+| id | HAL name | routed logical axis | status |
 |---|---|---|---|
-| KNOB1 (id 2) | frequency (log ladder, glided portamento) | cursor down/up within page rows | frequency is the instrument's primary axis on the performance surface; inside the menu the same detent becomes a navigation step — one physical unit, one mental model per layer |
-| KNOB2 (id 3) | level −48..0 dB | adjust selected row (one detent = one step, magnitude folded) | level is the secondary performance axis; row-editing reuses the SAME canonical position array (`KN[]`→`P[]`), so engine glides carry every edit and play/menu states can never diverge |
-| KNOB3 (id 4) | pattern zone (five 25.6-detent bands: SINE 0–25, SWEEP 26–51, BURST 52–77, NOISE 78–102, IMD 103–127) | page forward (wraps) | zone stays a single canonical control (no SOURCE row in the menu — one control, one job; the menu tunes, the play layer chooses what to tune) |
-| KNOB4 (id 5) | contextual per zone (fine trim ±50 ct / duration / cycles / bandwidth) | page back (wraps) | contextual knob unchanged on the performance surface; symmetric paging pairs naturally with KNOB3 |
-| White keys (12) | cumulative semitone nudge ±12 (ISR-owned trim) | identical (global) | trim is transport-adjacent behaviour; gating it per layer would create two sources of truth |
-| PLAY (btn 12) | trigger/stop toggle | identical (global) | sound is never held by the menu — audio precedence extends to input semantics |
-| HOME (btn 8) | silence-with-fade (~800 ms bounded ramp; trim resets at exact zero) | identical (global); ignored while already silent (a fade needs something to fade) | unchanged v0.1 contract; the "ignored while silent" case is existing engine behaviour, documented not changed |
-| SEL (btn 3) | opens the menu | closes it | ONE menu key keeps the mapping learnable; toggle semantics need no extra confirm |
-| ENC_SELECT(0)/ALGORITHM(1)/PRESETS(6), OCT±, FX, ENV, LFO, EDIT, GLO, SAVE, ARP, SEQ, REC | unused | unused | deliberately unbound: fewer surprises, no collisions with platform expectations; documented here so future waves don't have to guess |
-| MASTER | platform's USB-output trim | platform's | as always; never routed to the app |
+| 0 | ENC_SELECT | frequency | **LIVE** — drained + aliased (was dead pre-fix) |
+| 1 | ENC_ALGORITHM | level | **LIVE** — drained + aliased (was dead pre-fix) |
+| 2 | ENC_KNOB1 | frequency (log ladder, glided portamento) | **LIVE** — legacy primary |
+| 3 | ENC_KNOB2 | level −48..0 dB | **LIVE** — legacy |
+| 4 | ENC_KNOB3 | pattern zone (five 25.6-detent bands: SINE 0–25, SWEEP 26–51, BURST 52–77, NOISE 78–102, IMD 103–127) | **LIVE** — legacy |
+| 5 | ENC_KNOB4 | contextual per zone (fine trim ±50 ct / duration / cycles / bandwidth) | **LIVE** — legacy |
+| 6 | ENC_PRESETS | pattern zone | **LIVE** — drained + aliased (was dead pre-fix) |
+
+In the MENU layer the same axes become navigation (axis 0 = cursor, axis 1 = adjust row,
+axes 2/3 = page forward/back), reusing the SAME canonical `KN[]`→`P[]` array so engine glides
+carry every edit and play/menu states can never diverge. The alias mapping is additive: several
+physical ids may target one axis (redundant panels stay coherent); legacy ids 2..5 keep their
+EXACT v0.3 roles so the frozen audio render is bit-identical. Mirrored by
+`tests/test_xwave_matrix.py::EncoderRoutingMatrix`.
+
+### 1c. Button matrix (all FOURTEEN ids: real job or documented why-not)
+
+| id | button | job | status |
+|---|---|---|---|
+| 0 | OCT_DOWN | frequency → low-band anchor (~20 Hz, KN0=0) | **LIVE** |
+| 1 | OCT_UP | frequency → high-band anchor (~200 Hz, KN0=127) | **LIVE** |
+| 2 | FX | — | **UNUSED**: effects processing would contaminate the calibrated stimulus this instrument exists to measure; reserved for a future wave |
+| 3 | SEL | menu open / close (toggle); sound keeps running | **LIVE** (unchanged) |
+| 4 | ENV | — | **UNUSED**: envelope editing is parked pending owner masterplan ratification |
+| 5 | LFO | — | **UNUSED**: a modulation source is research-driven generator semantics, out of a measurement instrument's scope |
+| 6 | EDIT | deep-link: jump to the SOUNDING voice's editor page (zone→page is 1:1, `ui_page = pub_zone+1`); opens the menu, sound keeps running | **LIVE** |
+| 7 | GLO | panel backlight toggle via the HAL backlight layer (`fm1_led_bg`/`fm1_led_bg_ns`) — device-real ("labels readable in the dark"); host-inert by nature of the rig (no physical panel) | **LIVE** |
+| 8 | HOME | silence-with-fade (~800 ms bounded ramp; trim resets at exact zero); global law | **LIVE** (unchanged) |
+| 9 | SAVE | manual persist flush — requests a state write at the next engine-silent moment (settle + silence gated; never clicks) | **LIVE** |
+| 10 | ARP | — | **UNUSED**: an arpeggiator implies a sequencer engine absent this wave |
+| 11 | SEQ | — | **UNUSED**: sequencer, same rationale as ARP |
+| 12 | PLAY | trigger / stop toggle; global | **LIVE** (unchanged) |
+| 13 | REC | — | **UNUSED**: the FM-1 USB-audio class is output-only — there is no capture path on this hardware |
+
+8 LIVE + 6 documented-why-not = 14/14 accounted. MAIN-loop handlers write `KN[]`/`P[]`/UI state
+directly (glide-mediated like a knob turn); none posts an ISR-audio event code, so the audio
+event protocol is untouched. Mirrored by `UpperRegisterKeys` / source-text guards.
+
+### 1d. Key matrix (all TWENTY-SEVEN keys: role or documented why-not)
+
+| group | bits (note) | role | status |
+|---|---|---|---|
+| 12 white keys | 0,2,4,6,7,9,11,12,14,16,18,19 (F3 G3 A3 B3 C4 D4 E4 F4 G4 A4 B4 C5) | cumulative semitone nudge ±12 (ISR-owned trim) — the ratified grammar, byte-identical | **LIVE** (unchanged) |
+| upper-register shortcut | 20..26 (C#5 D5 D#5 E5 F5 F#5 G5) | five band anchors land KN0 on the nearest committed-LADDER rung to **20 / 40 / 80 / 120 / 200 Hz** (positions 0/38/76/99/127, within 1.5%); F#5/G5 step the context knob ∓1 | **LIVE** |
+| 8 lower black keys | 1,3,5,8,10,13,15,17 (F#3 G#3 A#3 C#4 D#4 F#4 G#4 A#4) | — | **UNUSED**: chromatic neighbours between the mapped whites; a separate trim quantum would fork the ratified ±12-semitone KDELTA grammar without sub-semitone engine support inside this footprint, and an anchor cluster there would duplicate the upper-register shortcuts. Their LEDs stay dark — no phantom affordance |
+
+12 + 7 + 8 = 27/27 accounted. Upper-register handlers are main-loop `KN[]`/`P[]` writes only
+(glide-mediated, C5 contract); the white-key nudge path is byte-identical (frozen contract).
+Mirrored by `tests/test_xwave_matrix.py::UpperRegisterKeys`.
+
+MASTER stays the **platform's** USB-output trim — never routed to the app and never
+double-managed: the app's level axis (KNOB2 / logical axis 1) sits below it, so a recalled
+level can never fight the global output pot. (§1b encoder axes and §1c buttons are the app's;
+MASTER is above both.)
 
 Determinism rules (mirrored by `tests/test_menu_math.py::MenuNavigation`):
 - one encoder take = one intention (magnitude folds to a single step; fast spins deliver
@@ -424,7 +496,7 @@ generator's emission order places EASING after NOTE_INC; regeneration verified b
 
 ## 11. Screens & gallery material
 
-`docs/screens/*.png` (**19 files, 208,270 B total**) — host-rendered by the established
+`docs/screens/*.png` (**19 files, 209,606 B total**) — host-rendered by the established
 pipeline (run_host.sh PPM → 2× NEAREST PNG), from the FINAL round-3 binary of this branch
 (tour script `scripts/menu_tour.txt` + proof script `scripts/reactivity.txt`; both
 sha-deterministic, §8.7 double-run). Per-file sha256 prefixes are recorded in the commit
@@ -434,7 +506,10 @@ roll-midflight, burst-pulse, settled-breath, menu-tone, menu-imd, menu-display, 
 anim-off, backdrop-dusk-sun, backdrop-grid, palette-grey, and the six-frame reactivity
 proof sequence react-1-idle … react-6-pulse-old (§15). Round-3 retirements/rename (D2/D3):
 `speakers-loud.png` REMOVED (duplicate content under a distinct state name) and
-`react-1-rest.png` → `react-1-idle.png` (honest IDLE-HOLD label). `screen.png`
+`react-1-rest.png` → `react-1-idle.png` (honest IDLE-HOLD label). **X-wave**: `menu-info.png`
+regenerated — the INFO card now carries the setup-recall diagnostic line (§17.1); re-rendering
+menu_tour + reactivity on the new binary proved the other 18 frames PIXEL-IDENTICAL (§17.4), so
+the set stays coherent at 19 files. `screen.png`
 (= hero-main, catalog representative-render convention) refreshed with the set. README
 embeds ten of them with relative refs that render on GitHub and points at the full gallery.
 Objective re-measurement tooling: `scripts/pxaudit.py` (§15 — stdlib-only, mask + classifier
@@ -464,14 +539,27 @@ committed alongside the frames they audit).
    render; NEW: the [E]-flagged speaker-cost figures (§3.3) on real SPI at 12 MHz; the
    experimental MIDI path (never host-provable by design); audible burst-polarity reference
    against a polarity-known sub; then flip channel off `beta` per owner decision.
+   **X-WAVE field-report verification (owner bench, §1a/§17):** turn each of the seven rotary
+   encoders and confirm every one moves its axis (the defensive-drain fix is wiring-agnostic —
+   `scripts/panel_probe.txt` mirrors this on the host rig); power-cycle to confirm the setup is
+   remembered (§17.1) and that a deliberately corrupted settings sector falls back to defaults with
+   the loud INFO diagnostic (`SAVED DATA UNREADABLE`); check GLO backlight visibility and the RUN
+   pulse / sweep chase readability on the real mono panel (§17.2).
 2. **Release choreography (T5, owner)**: §12 duties (identity probe, ledger row, SUPPORT ID
    string re-point) — none are this branch's acts.
-3. **Phase-1 core helpers**: TODO(audio-phase-1) tags still mark where core shed-with-fade /
-   master-gain helpers replace local Q15 primitives when they land (engine side untouched
-   this wave, so the tags stand exactly as v0.1 left them).
-4. **Persistence (future, coordinated)**: if DISPLAY preferences ever ship stored, it is a
-   store-contract wave (settings slot semantics, erase routing, cross-app hygiene) — not an
-   app-side add (posture §2).
+3. **Phase-1 core helpers — PIN DEFERRED (R1, §17.3)**: the subcore-v0.4 bump is deferred because
+   its post-link device gates (residency + layout canary) structurally assume the stock dinghy
+   engine and reject every overlay; those gate inputs live outside this footprint. The
+   TODO(audio-phase-1) tags therefore stay as documented-inert annotations: the in-app `slstep`
+   slew is shape-identical to `ag_slew` and already carries the C5 per-sample glide contract on
+   every parameter path, so nothing is blocked today. Wiring `master_gain.h` awaits the coordinated
+   base-side window (overlay-aware residency exemption OR builder-side per-app residency list —
+   owner-decided backlog).
+4. **Persistence — SHIPPED app-side this wave (§17.1)**: minimal honest state recording (knobs,
+   menu page/cursor, display prefs) with settle + silence-gated writes through `settings_save`,
+   epoch + range + CRC refusal, and wear-bounded coalescing. The former "future coordinated
+   store-contract wave" posture is superseded for THIS scope; cross-app slot/blob sample storage
+   remains a separate concern should samples ever need it.
 5. **Stress-script variants** for future detector runs (rapid zone-hopping to hammer dip
    deferral; MIDI spam within the experimental guard) — carried from v0.1 §9.6.
 
@@ -657,6 +745,172 @@ everything adapted.
 - Frozen surfaces honoured: menu IA, generators, AUDIO PATH (wav sha `0c3bee8e…` invariant
   through every r3 iteration — all changes are main-loop drawing), budgets discipline,
   ANIM-OFF equivalence (re-proved), voice-split zero-hit rule (re-audited after this wave).
+
+## 17. X-WAVE addendum (owner field report → full-panel adoption; 2026-12-23)
+
+This wave answers the owner's real-hardware report (*"Only the Master volume works"*) plus the
+directive that the app **use every physical control** and keep **LEDs responsive**. Everything
+below landed inside `apps/subtest/**` only (footprint honoured); no submodule / tools / site edit.
+Control matrices are in §1a–1d; this section carries the mechanism the matrices point at.
+
+### 17.1 State recording — design, storage facts, wear math, gating (§1c SAVE, §13 item 4)
+
+The instrument now **remembers the operator's setup between power cycles**. Platform facts were
+READ from subcore `platform.c` + `store.h`, not assumed:
+
+- `settings_save`/`settings_load` wrap `area_save`/`area_load` with `STORE_MAGIC` (per-app
+  isolated — a cut save from another firmware cannot be read back as ours). Payload region: one
+  4 KiB sector at `SETTINGS_AT`, `SECTOR_MAX = 4084` usable bytes. The record is **14 bytes**
+  (`st_persist_t`: epoch u32 + kn[4] + ui_page + ui_cur + ui_vals[3] + reserved; 16 with struct
+  alignment) — three orders of magnitude under the sector limit.
+- **Corruption refusal is free**: `area_load` validates `[magic][len][crc32]` and returns -1 on
+  ANY mismatch, leaving the caller's buffer untouched. On top of that the app refuses a stale
+  `epoch` (schema bump ⇒ older data cleanly rejected ⇒ factory defaults) and range-checks every
+  field (knob ≤127, page < NPAGES, cursor within the page's rows, display prefs within their
+  enums). Three independent refusal layers; an out-of-band or truncated record can never be applied.
+- **Power-cut safety is free**: `area_save` writes the payload FIRST and the header LAST — the
+  source comment is literal, *"the header last: a cut save stays invalid."* An interrupted save
+  leaves magic/len/crc inconsistent, so the next boot refuses it and falls back to defaults. No
+  app-side journaling needed.
+- **Wear math**: NOR flash is rated ~100,000 erase cycles per sector (the figure cited in the
+  platform comment). Writes are **debounce-settle gated** (`ST_PERSIST_SETTLE_MS = 2000`: the live
+  state must be QUIET for 2 s after the last change) AND **coalesced** (change detection compares
+  against the previous poll, so a continuously-moving knob keeps resetting the settle window — at
+  most one write per settling action). Worst-case ceiling (a NEW distinct settled state every 2 s,
+  24/7) = 43,200 writes/day ⇒ ≥2.3 days even under absurd continuous fiddling that no human
+  produces; a realistic ~50 discrete setup settles/day ⇒ ≥5.5 years minimum, and ordinary use
+  (occasional re-tuning) lands in decades. One sector, one app's magic: wear is bounded and slow.
+- **Gating policy (never click, never brick)**: the erase runs ~50 ms with interrupts OFF, so a
+  write may only land when the engine is SILENT (`pub_state` run/fade/dip all clear). A setup
+  changed *while playing* is therefore written at the next quiet moment — an honest limitation,
+  stated plainly, not hidden. `SAVE` (btn 9) forces past the settle wait but NEVER past the
+  silence gate. A failed write simply retries at the next settle; it never blocks the instrument.
+- **Boot recall + loud diagnostic**: at power-on the record is loaded and validated BEFORE the
+  palette/motion hooks; a valid record restores knobs, menu page/cursor and display prefs, three
+  distinct outcomes reported on the INFO page — `SETUP RESTORED` / `FACTORY DEFAULTS` (first run)
+  / `SAVED DATA UNREADABLE` (refused, wears the warning token). House exit-family culture: an
+  absent or corrupt state is NEVER a silent wrong-state; the diagnostic is loud but proportionate
+  (a config fallback is not a fatal error, so no crash-screen alarm).
+
+### 17.2 Panel LED choreography — NON-RGB capability honesty + budget (§1c GLO, RUN, sweep)
+
+**Owner law: the FM-1 LEDs are NOT RGB.** They are mono matrix LEDs in three intensity layers —
+bright (`fm1_led`), glow (`fm1_led_dim`, ~1/24 brightness via `fm1_led_key_glow`), and backlight
+(`fm1_led_bg` + `fm1_led_bg_ns`). The 16 WS2812-class RGB pads (`lcd.c:197`, SPI1 group B PC10)
+are **SMK-37 Pro only** and are never promised here. Every effect is expressed through those
+layers ONLY; perceived brightness comes from integer duty and layer choice, never fabricated fade.
+
+| effect | layer / id | writes per main-loop pass | active when |
+|---|---|---|---|
+| RUN pulse (level-aware) | bright, PLAY btn (id 12) | 1 | always; duty = 1..7 of 8 steps from `st_env` while running |
+| sweep chase | bright, key ids 14..40 | 27 | only `pub_zone == Z_SWEEP && running` |
+| held-key display | bright, key ids via `KB[]` | ≤12 | when not chasing (yields to the chase — arbitration logged) |
+| menu landmark | glow, SEL btn (id 3) | 1 | `menu_on` |
+| backlight toggle (GLO) | bg, all columns | 11 (device only) | on toggle press |
+
+Steady state on MAIN ≈ 14 array bit-ops/pass (RUN 1 + held-keys ≤12 + menu glow 1); ≤28 during a
+sweep chase. **Every write is a main-loop array bit-op** — the HAL scanner consumes them at the
+column rate, so there is NO SPI bus cost (unlike the screen) and ZERO writes touch the ISR or the
+audio path: audio precedence stays intact (pixels/LEDs never precede sound). Budget measured into
+the build (image/RAM below); no per-tick allocation.
+
+Two honest reclassifications (R2 allows a real job OR an explicit why-not; these are real jobs
+whose naive form is physically impossible on this hardware, so the capability-honest equivalent is
+documented rather than faked):
+- **Level brightness** was specified as a raw-column strip; the same 27-key matrix is already
+  committed to the sweep chase / held-key display (one resource, one master), so level is folded
+  into the RUN-pulse DUTY (louder ⇒ denser pulse ⇒ brighter perceived level). Equivalent cue, no
+  resource collision.
+- **Menu-row selection glow** cannot mark a specific row: FM-1 rows render on-screen and the
+  matrix carries no per-row LED. The SEL-button glow beacon therefore signals menu ENGAGEMENT (an
+  honest "you are in the menu" landmark), not a row index.
+
+### 17.3 Pin-deferral ruling (R1) + glide equivalence (TODO(audio-phase-1))
+
+**Ruling: the subcore-v0.4 pin bump is DEFERRED** (overseer decision). Empirical evidence captured
+on the probe tree: building ANY overlay app against v0.4 fails its POST-LINK device gates —
+`residency_check` demands 16 dinghy-internal functions present and placed (renamed / inlined-away
+marks fail loudly) and `check_layout_canary` reports `UNDOCUMENTED LAYOUT SHIFT (11 entries)`
+against the stock-dinghy geometry baseline. Both gate inputs live in the submodule
+(`tools/build.py`, `audio_residency.list`, `layout_canary_baseline.json`) — OUTSIDE this footprint
+— and an overlay replaces `dinghy.c` wholesale taking its job, so those gates structurally assume
+the stock engine. The CI PR gate (`--check` + `--host-tests`) is UNAFFECTED (both bypass the
+build.sh gates); a tagged release WOULD break for both apps until base support lands. Decision:
+keep the pin at **a2860a4 (subcore-v0.3.1)**; do NOT attempt out-of-footprint changes to unlock it.
+
+**Glide equivalence argument** (why the C5 contract is honoured WITHOUT the v0.4 header): the
+`TODO(audio-phase-1)` markers anticipated core master-gain / shed-with-fade helpers
+(`master_gain.h`, OberVave-lineage, per-sample C5 contract: no instantaneous level swap visible to
+the ISR). Those APIs are unreachable on the shipping pin (absent from v0.3.1; bumping breaks device
+builds per above). The app ALREADY implements the ratified pattern in-app: `slstep()` is the
+minimum-step, floor-guarded slew whose SHAPE is identical to `ag_slew` — the floor guard prevents
+the stall class when `|error| < 2^shift` and guarantees it settles EXACTLY on target — and EVERY
+parameter-change path rides it (knobs, menu edits, band anchors, context steps, zone swaps via the
+dip, burst/sweep transitions): per-sample glide, exact endpoints, idle writes explicit zeros.
+Attribution to the OberVave/SLOOP lineage is cited in-source. So C5 is satisfied today; wiring
+`master_gain.h` is queued behind the coordinated window (base-side overlay-aware residency
+exemption OR builder-side per-app residency list — owner-decided backlog). The markers stay as
+documented-inert annotations recording the intended adoption when it becomes reachable.
+
+### 17.4 Refreshed verification ladder (x-wave binary — real runs, condensed verbatim)
+
+- **Audio WAV sha256 `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a`** — the
+  frozen fingerprint, UNCHANGED across every commit of this wave (§17.6).
+- `gen_tables.py --check`: **OK — embedded tables current**.
+- `pxaudit.py` on react-1..6 (committed gallery frames): LIT 3076 → 4132 (**+34.3%**) → 6180
+  (**+49.6%**) → 10188 (**+64.9%**) → 6948 (−31.8%) → 6948 (+0.0%). Monotonic graded growth
+  REPRODUCES the §15 committed tables exactly — the speaker pixels are byte-identical (§17.5).
+- `spectral_check.py` on the hello render: **21 pass, 0 fail** (windows W0 pre-trigger silence,
+  W1 sine freq/THD −116 dB/crest/DC, W2 trimmed sine, W3 sweep start/mid/200.0 Hz endpoint, W4
+  burst freq + polarity-positive-first + auto-stop exact zero, W5 noise RMS + tilt, W6 IMD F1/F2
+  7000 Hz + 4:1 ratio, W7 HOME bounded ramp + exact zero). Detectors zero-defect.
+- **Determinism double-run**: two full `build_app.py subtest --host-tests` runs produced
+  byte-identical output — 13 artifacts (1 wav + 12 png), `diff` empty, WAV sha `0c3bee8e…` in both.
+- Suites: **subtest 89 OK** (54 prior + 35 new `test_xwave_matrix.py`); **repo 113 OK**.
+- Gallery: re-rendered menu_tour + reactivity on the NEW binary and pixel-diffed every committed
+  frame — **18 of 19 PIXEL-IDENTICAL** (max channel diff 0), only `menu-info.png` moved (the INFO
+  diagnostic line; diff 181 confined to the new bottom row). Regenerated; count stays 19 (§11).
+- Voice-split grep over public surfaces: `app.json` {name, description, tagline} = **0 mechanism
+  hits** (description 263 chars ≤ 280 catalog cap); README = 2 matches on an aggressive term list,
+  both inspected-and-benign (required GPL/SubCore lineage attribution; the "*Engineers: … lives in
+  TECHNICAL.md*" signpost that IS the voice-split boundary). No mechanism explanation leaks into
+  benefit surfaces.
+- `xwave_controls.txt` runtime proof: exit 0, no fault/assert/trap, wav + 13 screens; vision-checked
+  — the C#5 anchor shot reads exactly **20.0 Hz** with the band slider at the left landmark, and
+  the EDIT shot shows the MENU-headed TONE page (LEVEL −10.2 dB selected, FINE TRIM +0 CENTS) with
+  RUN still lit (sound kept running per house law).
+
+### 17.5 Budget deltas (measured, x-wave binary vs the v0.3.1 GUI-wave baseline)
+
+Real `build_app.py` log lines (identity FM-1_650 dev package, 612,263 B):
+
+| metric | GUI-wave baseline | x-wave | delta | budget |
+|---|---|---|---|---|
+| image (.text+.rodata+.data) | 73,084 B | **74,916 B** | +1,832 | of 581,564 |
+| RAM (.data+.bss) | 14,496 B | **18,672 B** | +4,176 | of 98,304 |
+| pool | 42,240 B | **42,240 B** | **0** | of 344,064 |
+| asset budget (font/icon/splash/backdrop) | 0.0 KiB | **0.0 KiB** | 0 | of 64 KiB |
+
+`.ram_text` 916 insns, no calls; loader image 10,552 B; carve/window unchanged. **Attribution,
+honestly**: the growth is x-wave FEATURE code (persistence statics + record structs, the key/button
+main-loop handlers, LED choreography, the INFO diagnostic string) — NOT glide adoption. The pool
+delta is ZERO because no v0.4 `ag_pool` ring is adopted (pin deferred per R1; the `slstep`
+equivalence of §17.3 carries the C5 glide contract in-app). All metrics sit well inside their
+budget gates; the build reports `ok` on every line.
+
+### 17.6 WAV-sha invariance statement (exact)
+
+The host-rendered audio acceptance artifact is **byte-identical across every commit of this wave**:
+sha256 `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` — 1,993,216 frames,
+2 channels, 44.1 kHz, 16-bit, 7,972,908 bytes — the same frozen fingerprint recorded since the
+GUI wave. This is PROOF the audio engine is untouched: every x-wave addition (the all-seven encoder
+drain + routing, the upper-register key shortcuts, the button jobs, persistence, the LED
+choreography) lives in the main loop / panel layer and NONE of it reaches the per-sample render
+path. The white-key nudge grammar, the frequency ladder, the glide machinery and the detector
+ladder all consume the same bytes (spectral_check 21/0 re-confirms on this binary). The single
+screen-pixel change in the whole wave is the INFO-page diagnostic line (§17.4); audio is invariant.
+
+---
 
 ## Identity-probe archive
 

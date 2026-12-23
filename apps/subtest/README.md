@@ -71,9 +71,14 @@ set should: no surprises, no menus in the way):
 | **KNOB 3** | The voice — SINE / SWEEP / BURST / NOISE / IMD |
 | **KNOB 4** | Whatever the current voice needs: fine tune (±50 cents) for SINE & IMD, sweep duration for SWEEP, cycle count for BURST, bandwidth for NOISE |
 | **White keys** | Nudge the frequency in semitones (each key pulls down or pushes up from the middle of the keyboard; the nudge sticks until you fade out with HOME) |
+| **Top-octave keys** | The highest octave drops you straight onto the points subs are usually checked at — 20, 40, 80, 120 and 200 Hz — so you can land on a test frequency without counting clicks; the last two tips its fine tune up or down |
 | **PLAY** | Start / stop. Stops are musical — everything fades to true silence, never cut off |
 | **HOME** | Fade to silence (about a second, gently) and reset the key nudge |
 | **SEL** | Open or close the menu — your music keeps playing underneath, always |
+| **OCT − / OCT +** | Jump straight to the bottom (20 Hz) or top (200 Hz) of the band in one press |
+| **EDIT** | Open the settings page for whichever voice is sounding right now — no hunting through menus |
+| **GLO** | Light the panel labels so you can read the controls in a dark room or behind the rack |
+| **SAVE** | Write your current setup to memory so it's exactly there next time you power on |
 | **MASTER** | Still the MASTER knob. Some habits are sacred |
 
 **Inside the menu** (SEL toggles it; sound never stops for it):
@@ -97,6 +102,12 @@ the noise corner sits between 30 Hz and 3 kHz (NOISE) — or the probe's fixed 4
 drawn as two bars, because a measurement you can't see is a measurement you can't trust
 (IMD). One gauge, always answering *what is happening right now*.
 
+The panel lights answer back, too: the run lamp pulses harder as you raise the level, a light
+walks across the keys while a sweep crosses the band, and the menu key glows softly while the
+menu is open. The FM-1's panel lamps are simple monochrome lights rather than colour ones, so
+every cue is brightness and motion — honest about what's sounding, never a rainbow it can't
+actually make.
+
 Backdrops and colours are taste settings, made on the DISPLAY page: subtle by default,
 with an opt-in dusk sky and the round sun with its widening bands behind the duo (or a
 grid horizon), plus three accessibility palettes (grey / mono / paper) for different eyes
@@ -110,9 +121,12 @@ fixed by design — the probe's ratio and partner tone](docs/screens/menu-imd.pn
 
 Two things worth knowing about the menu:
 
-- **Nothing is stored.** Power off, power on — same gentle defaults, every time. (If you
-  ever want your preferences kept, that's a conversation for the next version; the
-  instrument promises nothing it doesn't do.)
+- **It remembers your setup between sessions.** Your knobs, the page you were on, and your
+  display choices (animation, backdrop, colours) come back exactly as you left them the next
+  time you power on. Press **SAVE** any time to write your current setup to memory by hand.
+  And if a saved setup ever can't be read, the instrument tells you so plainly on the INFO page
+  and starts from its gentle defaults rather than guessing — it never pretends to remember
+  something it didn't.
 - **Some rows refuse to move, on purpose.** On the IMD page, RATIO and F2 wear a "(FIXED)"
   badge. The probe is only a probe if its balance never changes — a variable ratio would
   hide exactly the strain you came to hear.

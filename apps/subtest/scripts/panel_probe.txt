@@ -1,0 +1,86 @@
+# FIELD-BUG PROBE SCRIPT — verifies defensive all-seven encoder drain
+# Purpose: exercise every physical encoder id (0..6) through the routing matrix
+#          and confirm detents reach the correct logical knob (freq/level/pattern/context).
+# Host-runnable: proves code correctness; device verification requires owner turning knobs.
+# Grammar: SubCore tests/host.c read_script(); enc N steps = encoder id N, N detents.
+#
+# Routing matrix under test (apps/subtest/src/app.c lines ~2676-2690):
+#   ENC_SELECT(0)    -> freq(KN0)   [alias for alt-wired panels]
+#   ENC_ALGORITHM(1) -> level(KN1)  [alias]
+#   ENC_KNOB1(2)     -> freq(KN0)   [LEGACY v0.3 semantics]
+#   ENC_KNOB2(3)     -> level(KN1)  [LEGACY]
+#   ENC_KNOB3(4)     -> pattern(KN2)[LEGACY]
+#   ENC_KNOB4(5)     -> context(KN3)[LEGACY]
+#   ENC_PRESETS(6)   -> pattern(KN2)[alias]
+#
+# Each section drives one encoder id with known detent count, then shots screens
+# so pxaudit/diff can verify the expected parameter changed. Settle gaps ensure
+# glides complete before next event (house convention). Splash ~1.2 s; events >= 6000 ms.
+
+# --- Baseline: trigger SINE at defaults (60.5 Hz, -11.7 dB, mid context) ---
+6000 btn 12           # PLAY: trigger
+6800 shot             # baseline screen
+
+# --- Test ENC_SELECT (id 0) -> freq ---
+# Should move frequency up like KNOB1 would. +20 detents ≈ +~4 semitones on log ladder.
+7600 enc 0 20         # SELECT clockwise +20
+8800 shot             # freq numeral should have risen
+10000 enc 0 -20       # back down (restore)
+11200 shot            # verify restore
+
+# --- Test ENC_ALGORITHM (id 1) -> level ---
+# Level change visible in dB readout + bar position. +15 detents ≈ louder.
+12400 enc 1 15        # ALGORITHM clockwise +15
+13600 shot            # level bar/readout changed
+14800 enc 1 -15       # restore
+16000 shot
+
+# --- Test ENC_KNOB1 (id 2) -> freq [LEGACY PATH] ---
+# This is the primary path used by hello.txt; must still work identically.
+17200 enc 2 12        # KNOB1 +12 (same as old behavior)
+18400 shot
+19600 enc 2 -12       # restore
+20800 shot
+
+# --- Test ENC_KNOB2 (id 3) -> level [LEGACY] ---
+22000 enc 3 10
+23200 shot
+24400 enc 3 -10
+25600 shot
+
+# --- Test ENC_KNOB3 (id 4) -> pattern/zone [LEGACY] ---
+# Zone changes affect status rail gauge + context line. +30 crosses zone boundary.
+26800 enc 4 30        # advance zone(s)
+28000 shot            # status/context reflects new zone
+29200 enc 4 -30       # restore
+30400 shot
+
+# --- Test ENC_KNOB4 (id 5) -> context/fine-trim [LEGACY] ---
+# Fine trim shows cents offset in TONE page readout when on SINE/IMD.
+31600 enc 5 25
+32800 shot
+34000 enc 5 -25
+35200 shot
+
+# --- Test ENC_PRESETS (id 6) -> pattern [ALIAS] ---
+# Same logical target as KNOB3; proves alias coverage works.
+36400 enc 6 30
+37600 shot            # should match KNOB3+30 effect
+38800 enc 6 -30       # restore
+40000 shot
+
+# --- Combined redundancy check: multiple ids same pass ---
+# Drive SELECT and KNOB1 simultaneously (additive accumulation safe per design).
+41200 enc 0 10
+41200 enc 2 10        # both -> freq; expect +20 total
+42400 shot            # freq moved ~double single-id amount
+43600 enc 0 -10
+43600 enc 2 -10       # restore
+44800 end
+
+# Expected outcomes (for manual/host diff inspection):
+#   - Every enc N section produces visible parameter change in corresponding shot
+#   - Restore sections return to baseline values
+#   - Combined section shows additive behavior (not clobbering)
+#   - No crashes, hangs, or unexpected state transitions
+#   - Audio remains continuous (no clicks from encoder handling)

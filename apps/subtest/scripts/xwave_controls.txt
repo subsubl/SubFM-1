@@ -1,0 +1,66 @@
+# SUBTEST x-wave CONTROL PROOF — exercises the paths the owner-field-report wave ADDED.
+# Grammar: SubCore tests/host.c read_script(). "<ms> <verb> <args>"; "#" comments.
+# Panels only (the experimental MIDI path is deliberately NEVER exercised here). Every knob/
+# key move is followed by a settle gap so each glide completes before the next event. Splash is
+# ~1.2 s; interactive events start >= 6000 ms so the render is audible whatever the splash length.
+#
+# Note masks are RAW FM-1 note bits (bit 0 = F3 .. bit 26 = G5). The seven upper-register
+# shortcuts live at bits 20..26:
+#   C#5=bit20=0x00100000 -> 20 Hz anchor      D5 =bit21=0x00200000 -> 40 Hz anchor
+#   D#5=bit22=0x00400000 -> 80 Hz anchor      E5 =bit23=0x00800000 -> 120 Hz anchor
+#   F5 =bit24=0x01000000 -> 200 Hz anchor     F#5=bit25=0x02000000 -> context step DOWN
+#   G5 =bit26=0x04000000 -> context step UP
+# Buttons: PLAY=12 HOME=8 SEL=3 EDIT=6 GLO=7 SAVE=9. Enc ids are the panel's (see panel_probe).
+#
+# What this proves at RUNTIME on the host rig (the contracts themselves are drift-guarded in
+# tests/test_xwave_matrix.py): the new main-loop handlers EXECUTE on real input sequences without
+# faulting, and the visible effects land where designed. GLO's backlight layer is device-only (the
+# host renderer has no physical panel), so its shot is expected NOT to differ -- presence of the
+# code path without a crash is the proof there. Cross-power-cycle persistence round-trip cannot be
+# exercised by a single host process (each render starts fresh); that contract is covered by the
+# persistence unit mirrors + the platform's verified CRC/magic/header-last atomicity instead.
+
+6000 btn 12            # PLAY: trigger SINE at the gentle defaults
+6800 shot              # BASELINE MAIN: SINE page, freq numeral ~60 Hz, level bar, duo at rest
+
+# ---- upper-register band anchors: each lands KN[0] on a committed LADDER rung ----
+8000 keys 0x00100000   # C#5 -> 20 Hz anchor (KN0=0)
+8600 keys 0x00000000   # release
+9400 shot              # READOUT ~20.0 Hz (lowest rung)
+
+10600 keys 0x00800000  # E5 -> 120 Hz anchor (KN0=99)
+11200 keys 0x00000000
+12000 shot             # READOUT ~120.4 Hz (mid-high)
+
+13200 keys 0x01000000  # F5 -> 200 Hz anchor (KN0=127, ceiling)
+13800 keys 0x00000000
+14600 shot             # READOUT ~200.0 Hz (top of band)
+
+15800 keys 0x00200000  # D5 -> 40 Hz anchor (KN0=38)
+16400 keys 0x00000000
+17200 shot             # READOUT ~39.8 Hz
+
+# ---- context step (G5/F#5 nudge KN[3]); on SINE the context is fine trim ----
+18400 keys 0x04000000  # G5 -> context step UP
+19000 keys 0x00000000
+19800 shot             # fine-trim / context value moved one step
+
+20600 keys 0x02000000  # F#5 -> context step DOWN
+21200 keys 0x00000000
+22000 shot             # back toward centre
+
+# ---- EDIT deep-link: jump to the CURRENT voice's editor page (SINE -> TONE) ----
+23200 btn 6            # EDIT
+24000 shot             # MENU open on the TONE page (LEVEL + FINE TRIM rows), sound still running
+
+# ---- back to the play layer, then GLO (backlight) + SAVE (flush) must not fault ----
+25200 btn 3            # SEL: close the menu
+26000 shot             # MAIN again
+
+27200 btn 7            # GLO: backlight toggle (device-only layer; host-inert by nature of the rig)
+28000 shot             # unchanged on host -- proves the code path runs without a crash
+
+29200 btn 9            # SAVE: request a persist flush (settles + silence-gated; silent here)
+30000 btn 8            # HOME: fade to silence (engine idle -> the writer may now land)
+31000 shot             # faded STOP state
+34000 end              # let the settle window lapse quietly before the renderer stops
