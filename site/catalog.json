@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-23T01:50:45Z",
+  "generator": "tools/make_catalog.py",
+  "data_license": "CC-BY-4.0",
+  "firmwares": []
+}
