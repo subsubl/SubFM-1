@@ -32,7 +32,7 @@ python3 tools/build_app.py twoop                      # dev build → build/twoo
 
 Builds need Linux x86-64 (or Docker on macOS/Windows — see `docs/BUILDING.md`). Then install over USB with `python3 tools/fm1_install.py build/twoop.fwsc`, or use the web flasher below.
 
-**External developers:** you don't have to live in this monorepo. Take `fm-1-subcore` alone (it is template-ready), build your engine the same way, and contribute it back as `apps/<your-app>/` — the path is documented in `docs/ADDING-AN-APP.md` when it lands with the build spine.
+**External developers:** you don't have to live in this monorepo. Take `fm-1-subcore` alone (it is template-ready), build your engine the same way, and contribute it back as `apps/<your-app>/` — the path is documented in [`docs/ADDING-AN-APP.md`](docs/ADDING-AN-APP.md).
 
 ## The hub & the web flasher
 
@@ -59,7 +59,7 @@ The web flasher and fm1-emu are complementary: the flasher **writes to a real de
 
 ## The catalog
 
-`site/catalog.json` is the manifest: one entry per released app with id, version, author, SPDX licence, tags, artifact URL + SHA-256 + size, device identity string, minimum SubCore pin, source link and channel. Schema: [`docs/catalog.schema.json`](docs/catalog.schema.json); consumption examples (`curl | jq`): `docs/CATALOG.md` when it lands. The compilation is published CC BY 4.0 (`"data_license"` header key); each firmware keeps its own licence. Packages are mirrored under `site/fw/` at deploy time because browsers are often blocked from fetching GitHub release assets cross-origin — the mirror is listed first, and the SHA-256 covers whichever copy you fetch.
+`site/catalog.json` is the manifest: one entry per released app with id, version, author, SPDX licence, tags, artifact URL + SHA-256 + size, device identity string, minimum SubCore pin, source link and channel. Schema: [`docs/catalog.schema.json`](docs/catalog.schema.json); consumption examples (`curl | jq`): [`docs/CATALOG.md`](docs/CATALOG.md). The compilation is published CC BY 4.0 (`"data_license"` header key); each firmware keeps its own licence. Packages are mirrored under `site/fw/` at deploy time because browsers are often blocked from fetching GitHub release assets cross-origin — the mirror is listed first, and the SHA-256 covers whichever copy you fetch.
 
 Validate any catalog (CI does this too):
 
