@@ -1,7 +1,39 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-23T01:50:45Z",
+  "updated": "2026-12-23T02:25:34Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
-  "firmwares": []
+  "firmwares": [
+    {
+      "id": "twoop",
+      "name": "TWOOP",
+      "version": "0.1",
+      "author": "Prometheus lab / subsubl",
+      "license": "GPL-3.0-only",
+      "description": "Two-operator FM, eight voices — the smallest thing that makes FM on an FM-1.",
+      "tags": [
+        "synth",
+        "fm",
+        "two-op"
+      ],
+      "artifact": {
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.1/twoop-0.1.fwsc",
+        "urls": [
+          "https://subsubl.github.io/SubFM-1/fw/twoop-0.1.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.1/twoop-0.1.fwsc"
+        ],
+        "sha256": "dd4da991a86d3382399d7e514eb0d1c0e6e20630751332726ea0e0c7c4d391e5",
+        "size_bytes": 611892,
+        "format": "fwsc"
+      },
+      "identity": "FM-1_651",
+      "min_subcore": "subcore-v0.1",
+      "boards": [
+        "fm1"
+      ],
+      "source": "https://github.com/subsubl/SubFM-1/tree/main/apps/twoop",
+      "channel": "beta",
+      "homepage": "https://subsubl.github.io/SubFM-1/app/twoop/"
+    }
+  ]
 }

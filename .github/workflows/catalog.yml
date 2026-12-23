@@ -66,9 +66,14 @@ jobs:
           fi
           git add site/catalog.json
           git commit -qm "catalog: regenerate${tag:+ for $tag} [skip ci]"
+          # Auth: the checkout ran with persist-credentials:false, and run 51227730118
+          # proved the Bearer-extraheader pattern is NOT accepted by github.com's git
+          # endpoint (401 -> username prompt -> exit 128). Use the canonical Basic-in-
+          # URL form; GH_TOKEN is secret-masked in logs automatically.
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
           # [skip ci]: pages redeploys ride the Catalog workflow_run trigger instead
           # (avoids a push-event loop); token = GITHUB_TOKEN (see header note, Q3).
           # Small race window vs concurrent default-branch pushes: a rejected push
           # fails this job loudly and the next trigger retries. Deliberate simplicity.
-          git -c http.extraheader="AUTHORIZATION: bearer ***" push origin "HEAD:refs/heads/$db"
+          git push origin "HEAD:refs/heads/$db"
           echo "::notice::site/catalog.json committed to $db"
