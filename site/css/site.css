@@ -324,10 +324,11 @@ code {
 /* ---- tag filters — synthwave chips ---- */
 .filters { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0 1rem; }
 .filters button {
-  background: var(--panel); color: var(--dim);
-  border: 1px solid var(--line); border-radius: 999px;
+  background: linear-gradient(180deg, #1c1939, #131028); color: var(--dim);
+  border: 1px solid rgba(207, 203, 230, 0.34); border-radius: 999px;
   padding: 0.2rem 0.8rem; font: inherit; font-size: 0.85rem;
   cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.13), 0 1px 3px rgba(0, 0, 0, 0.45);
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 .filters button:hover { border-color: var(--accent); color: var(--text); }
@@ -398,17 +399,26 @@ code {
 .card .badges { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 
 /* badge chips — synthwave treatments; text colours AA on the tinted fills.
-   ROUND-2 CHIP TAXONOMY (codified, applied consistently on every page):
-     COLOURED outline + tinted fill + glow = SEMANTIC STATE
+   ROUND-4 CHIP LANGUAGE (codified, applied uniformly on EVERY page incl. home
+   cards — the fix for "mixed state with no documented reason"):
+     LIT NEON INDICATOR = SEMANTIC STATE: coloured outline + tinted fill + halo
        version  -> cyan        (.version-badge code / .card .version)
        channel  -> beta magenta / dev peach   (.badge.channel-*)
        licence  -> teal        (.badge.license)
-     NEUTRAL chrome outline, no glow = STRUCTURAL (tags, links, downloads)
-       (.badge default / .chip-link / .quiet-action / .copy-button / nav pills) */
+       active filter pill -> magenta fill (interaction feedback)
+     UNLIT CHROME HARDWARE = STRUCTURAL: raised metal face (top-edge highlight,
+       soft drop), silver border, NO halo — tags, links, downloads, tool buttons
+       (.badge default / .chip-link / .quiet-action / .copy-button / .card .emu /
+        unpressed .filters / .gallery-nav). Device-panel metaphor: unlit controls
+       never compete with lit indicators; glowing everything would destroy the
+       signal and the owner's 'glow sparingly' directive. Face gradient measured:
+       --dim text 8.14:1 worst (house standard 7:1). */
 .badge {
   font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
   border-radius: 999px; padding: 0.12rem 0.6rem;
-  border: 1px solid rgba(207, 203, 230, 0.32); color: var(--dim); background: var(--bg-deep);
+  border: 1px solid rgba(207, 203, 230, 0.34); color: var(--dim);
+  background: linear-gradient(180deg, #1c1939, #131028);
+  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.13), 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 .badge.license {
   color: var(--ok); border-color: rgba(94, 234, 212, 0.55); background: rgba(94, 234, 212, 0.08);
@@ -437,7 +447,9 @@ code {
 .card .play:hover { filter: brightness(1.08); text-decoration: none; }
 .card .emu {
   display: inline-block; font-size: 0.85rem; text-decoration: none;
-  color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  color: var(--text); border: 1px solid rgba(207, 203, 230, 0.34); border-radius: 8px;
+  background: linear-gradient(180deg, #1c1939, #131028);
+  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.13), 0 1px 3px rgba(0, 0, 0, 0.45);
   padding: 0.35rem 0.8rem;
   transition: border-color 0.15s ease, color 0.15s ease;
 }
@@ -478,13 +490,15 @@ main blockquote {
    Same night-synth tokens; bevelled sections; mobile-friendly. */
 
 .crumb { margin: 0 0 0.75rem; }
-/* chip-link pills: back-links, evergreen fallback links, download links */
+/* chip-link pills: back-links, evergreen fallback links, download links —
+   round-4: unlit chrome hardware family (see .badge taxonomy comment) */
 .chip-link {
   display: inline-flex; align-items: center; gap: 0.35rem;
   font-size: 0.88rem; text-decoration: none;
-  color: var(--text); background: var(--panel);
-  border: 1px solid var(--line); border-radius: 999px;
+  color: var(--text); background: linear-gradient(180deg, #1c1939, #131028);
+  border: 1px solid rgba(207, 203, 230, 0.34); border-radius: 999px;
   padding: 0.28rem 0.85rem;
+  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.13), 0 1px 3px rgba(0, 0, 0, 0.45);
   transition: border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 .chip-link:hover {
@@ -581,8 +595,10 @@ main blockquote {
 .action-row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0.5rem 0; }
 .primary-action { font-size: 0.95rem; }
 .quiet-action {
-  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  background: linear-gradient(180deg, #1c1939, #131028); color: var(--text);
+  border: 1px solid rgba(207, 203, 230, 0.34);
   border-radius: 8px; padding: 0.45rem 0.9rem; cursor: pointer; font: inherit; font-size: 0.9rem;
+  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.13), 0 1px 3px rgba(0, 0, 0, 0.45);
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 .quiet-action:hover { border-color: var(--cyan); color: var(--cyan); }
@@ -608,9 +624,11 @@ main blockquote {
 }
 .code-block code { background: none; border: 0; padding: 0; font-size: inherit; }
 .copy-button {
-  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  background: linear-gradient(180deg, #1c1939, #131028); color: var(--text);
+  border: 1px solid rgba(207, 203, 230, 0.34);
   border-radius: 6px; padding: 0.35rem 0.7rem; cursor: pointer; font: inherit; font-size: 0.82rem;
   white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.13), 0 1px 3px rgba(0, 0, 0, 0.45);
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 .copy-button:hover { border-color: var(--cyan); color: var(--cyan); }
@@ -626,8 +644,10 @@ main blockquote {
 }
 .gallery-controls { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.5rem; }
 .gallery-nav {
-  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  background: linear-gradient(180deg, #1c1939, #131028); color: var(--text);
+  border: 1px solid rgba(207, 203, 230, 0.34);
   border-radius: 6px; width: 2.2rem; height: 2.2rem; cursor: pointer; font-size: 1.1rem; line-height: 1;
+  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.13), 0 1px 3px rgba(0, 0, 0, 0.45);
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 .gallery-nav:hover { border-color: var(--accent); color: var(--accent); }
