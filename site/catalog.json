@@ -1,9 +1,41 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-23T02:25:34Z",
+  "updated": "2026-12-23T17:20:43Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
   "firmwares": [
+    {
+      "id": "subtest",
+      "name": "SUBTEST",
+      "version": "0.2",
+      "author": "Prometheus lab / subsubl",
+      "license": "GPL-3.0-only",
+      "description": "Precision subwoofer/LF test instrument: calibrated sines, log sweeps, bursts, pink-ish noise and dual-tone IMD probes, with the numbers on screen and every parameter change riding a glide so nothing clicks.",
+      "tags": [
+        "tool",
+        "test",
+        "subwoofer",
+        "lf"
+      ],
+      "artifact": {
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/subtest-v0.2/subtest-0.2.fwsc",
+        "urls": [
+          "https://subsubl.github.io/SubFM-1/fw/subtest-0.2.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/subtest-v0.2/subtest-0.2.fwsc"
+        ],
+        "sha256": "93869ea46438a358a9986a068b7891b19af31b20fe4b95c9ae00acba4a59ed31",
+        "size_bytes": 611892,
+        "format": "fwsc"
+      },
+      "identity": "FM-1_652",
+      "min_subcore": "subcore-v0.1",
+      "boards": [
+        "fm1"
+      ],
+      "source": "https://github.com/subsubl/SubFM-1/tree/main/apps/subtest",
+      "channel": "beta",
+      "homepage": "https://subsubl.github.io/SubFM-1/app/subtest/"
+    },
     {
       "id": "twoop",
       "name": "TWOOP",
