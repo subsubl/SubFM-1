@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 SubFM-1 contributors (Prometheus lab)
+"""Overlay builder: apps/<id>/ + firmware/subcore -> build/<id>.fwsc (+ sha256).
+
+SPEC §5.2. One app is one compilation unit laid over the pinned SubCore:
+
+  1. read apps/<id>/app.json (identity + metadata; missing fields are a hard
+     error listing every missing field -- no silent defaults for identities)
+  2. materialize a workspace build/ws/<id>/: copy firmware/subcore, overlay
+     apps/<id>/src/app.c onto the firmware/src/dinghy.c slot, rewrite the
+     identity constants in the COPIED tools/build.py and firmware/src/store.h
+     (every rewrite asserts it matched exactly once -- a SubCore refactor that
+     moves a constant fails loudly here instead of shipping the wrong identity)
+  3. run the copied build.sh with JIELI_TOOLCHAIN / AC79_SDK from the env
+     (SubCore defaults), passing --release through
+  4. rename the outputs to build/<stem>[-<version>].fwsc, compute sha256,
+     write build/<artifact>.sha256, print sizes and the identity
+  5. VERIFY independently: decode the identity straight out of the package
+     bytes (the marker scheme of SubCore's fm1pkg_make.ufw / fm1_install.
+     product_of: 20 identity blocks of 0x30 B, one marker byte at 0x2F,
+     char i present when marker != 0x7D, ord = (marker - i - 1) & 0xFF) and
+     require the FELUCCA-LOADER-1 mark, so the vendored desktop installer
+     accepts the result. The build log's claim, the bytes, and the expected
+     identity must all agree or the build fails.
+  6. --host-tests runs SubCore's tests/run_host.sh on the OVERLAID engine
+     (native cc, no hardware): WAV + screen PNGs land in build/host/<id>/
+  7. --check validates prerequisites without building (toolchain, SDK pinned
+     hashes parsed from the submodule's own build.py, app.json completeness)
+
+Modes:  build_app.py <id> [--release X.Y[.Z][-suf]] [--host-tests]
+        build_app.py <id> --check
+The builder never touches the submodule in place and never edits the repo
+outside build/. It performs no network access.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SUBCORE = ROOT / "firmware" / "subcore"
+BUILD = ROOT / "build"
+WS = BUILD / "ws"
+
+TOOLCHAIN_SHA256 = "a1545cddbc451a06bac43eb5cd96d831470c42a97c5c0b1f98879a20fc7647bd"
+# Recorded in docs/BUILDING.md (measured 2026-12-23 from
+# pkgman.jieliapp.com/s/linux-toolchain -> jieli-linux-toolchains-20260730.1;
+# independently corroborated by the zvenson/fm1-build@v1 pin). SPEC §7.3:
+# if JieLi ever serves different bits, --check fails rather than rebuilds.
+TOOLCHAIN_DIR_NAME = "jieli-linux-toolchains-20260730.1"
+
+APP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}$")
+RELEASE_RE = re.compile(r"^(\d)\.(\d)(\.\d)?(-[A-Za-z0-9]+)?$")
+LOADER_MARK = b"FELUCCA-LOADER-1"  # constant value from SubCore tools/fm1_install.py
+
+BUILD_FIELDS = ["product", "board_prefix", "data_family", "screen_name",
+                "screen_colour", "screen_colour2", "store_magic", "package_stem"]
+META_FIELDS = ["name", "version", "author", "license", "description", "tags",
+               "min_subcore", "channel"]
+
+
+def die(msg, code=2):
+    print(f"build_app: ERROR: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def fail(msg, code=4):
+    print(f"build_app: VERIFY FAILED: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def load_app(app_id):
+    d = ROOT / "apps" / app_id
+    if not d.is_dir():
+        die(f"no such app: apps/{app_id} (existing: "
+            f"{', '.join(p.name for p in sorted((ROOT/'apps').iterdir()) if p.is_dir()) or 'none'})")
+    if not APP_ID_RE.match(app_id) or app_id != d.name:
+        die(f"app id {app_id!r} must match ^[a-z0-9][a-z0-9-]{{1,30}}$ and its directory name")
+    aj = d / "app.json"
+    if not aj.is_file():
+        die(f"apps/{app_id}/app.json is missing -- it is the only place app metadata lives (SPEC §3)")
+    try:
+        meta = json.loads(aj.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        die(f"apps/{app_id}/app.json is not valid JSON: {e}")
+    missing = [f for f in BUILD_FIELDS + META_FIELDS if f not in meta or meta[f] in ("", None, [], {})]
+    bad = [f for f in BUILD_FIELDS + META_FIELDS
+           if f in meta and isinstance(meta[f], str) and "REPLACE" in meta[f].upper()]
+    if missing or bad:
+        die(f"apps/{app_id}/app.json incomplete:\n"
+            f"  missing/empty: {', '.join(missing) or '-'}\n"
+            f"  unfilled placeholders: {', '.join(bad) or '-'}\n"
+            f"  (identity fields must be real: see docs/IDENTITIES.md and docs/ADDING-AN-APP.md)")
+    if meta["package_stem"] != app_id:
+        die(f"package_stem {meta['package_stem']!r} must equal the app id {app_id!r} (anti-drift rule)")
+    bp, prod = meta["board_prefix"], meta["product"]
+    if not (prod.startswith(bp) and len(prod) == len(bp) + 1 and prod[-1].isdigit()):
+        die(f"product {prod!r} must be board_prefix {bp!r} + one minor digit (SubCore rule)")
+    if not re.fullmatch(r"[A-Z0-9]{1,7}", meta["data_family"]):
+        die(f"data_family {meta['data_family']!r} must be 1-7 chars of A-Z 0-9 (SMK store owner tag)")
+    for f in ("screen_colour", "screen_colour2", "store_magic"):
+        try:
+            int(str(meta[f]), 0)
+        except ValueError:
+            die(f"{f} {meta[f]!r} is not a number (try 0x471A)")
+    # the package encoder forbids identities where (ord(c)+i+1)&0xFF == 0x7D
+    for i, c in enumerate(prod):
+        if (ord(c) + i + 1) & 0xFF == 0x7D:
+            die(f"product {prod!r}: character {c!r} at position {i} collides with the "
+                f"unused-marker byte 0x7D -- the FM-1 package format cannot encode it")
+    return d, meta
+
+
+def expected_identity(meta, release):
+    """SubCore's rule: dev = board_prefix + '0'; release X.Y[.Z][-s] = prefix + minor."""
+    if release is None:
+        return meta["product"]
+    m = RELEASE_RE.match(release)
+    if not m:
+        die(f"--release {release!r}: use X.Y, X.Y.Z or X.Y-suffix, one digit each "
+            f"(the FM-1 identity has room for one minor digit)")
+    return meta["board_prefix"] + m.group(2)
+
+
+def decode_identity(raw):
+    """Decode the package identity from the bytes (fm1_install.product_of scheme)."""
+    if len(raw) < 20 * 0x30:
+        return None
+    out = []
+    for i in range(20):
+        m = raw[i * 0x30 + 0x2F]
+        if m != 0x7D:
+            out.append(chr((m - i - 1) & 0xFF))
+    return "".join(out)
+
+
+def patch_once(text, old, new, what, path):
+    n = text.count(old)
+    if n != 1:
+        fail(f"{path}: anchor for {what} matched {n} times (expected exactly 1). "
+             f"SubCore moved or duplicated the constant -- update the anchor in tools/build_app.py. "
+             f"Anchor: {old!r}", 3)
+    return text.replace(old, new)
+
+
+def make_workspace(app_id, meta):
+    ws = WS / app_id
+    if ws.exists():
+        shutil.rmtree(ws)
+    ws.parent.mkdir(parents=True, exist_ok=True)
+    if not (SUBCORE / "firmware" / "src" / "platform.c").is_file():
+        die("firmware/subcore is not initialized -- run:\n"
+            "    git submodule update --init --recursive\n"
+            "(or clone with --recurse-submodules; SPEC §4)", 2)
+    src = ROOT / "apps" / app_id / "src" / "app.c"
+    if not src.is_file():
+        die(f"apps/{app_id}/src/app.c is missing -- an app is one C file supplying "
+            f"app_audio() + app_main() over SubCore's platform.c (SubCore docs/API.md)")
+    shutil.copytree(SUBCORE, ws, ignore=shutil.ignore_patterns(
+        ".git", "build", "__pycache__", "*.pyc", ".venv", "node_modules"))
+    # the overlay: the app engine replaces the reference engine in its slot
+    shutil.copyfile(src, ws / "firmware" / "src" / "dinghy.c")
+    # identity constants in the COPIED build.py (never the submodule in place)
+    bp = ws / "tools" / "build.py"
+    t = bp.read_text(encoding="utf-8")
+    t = patch_once(t, '"fm1": "FM-1_94"', f'"fm1": "{meta["board_prefix"]}"', "BOARD_PREFIX(fm1)", bp)
+    t = patch_once(t, 'DATA_FAMILY = "TWOOP"', f'DATA_FAMILY = "{meta["data_family"]}"', "DATA_FAMILY", bp)
+    t = patch_once(t, 'SCREEN_NAME = "TWO OP"', f'SCREEN_NAME = "{meta["screen_name"]}"', "SCREEN_NAME", bp)
+    c1, c2 = int(str(meta["screen_colour"]), 0), int(str(meta["screen_colour2"]), 0)
+    t = patch_once(t, "SCREEN_COLOUR = 0x471A", f"SCREEN_COLOUR = 0x{c1:04X}", "SCREEN_COLOUR", bp)
+    t = patch_once(t, "SCREEN_COLOUR2 = 0x755F", f"SCREEN_COLOUR2 = 0x{c2:04X}", "SCREEN_COLOUR2", bp)
+    t = patch_once(t, 'PRODUCT = "FM-1_940"', f'PRODUCT = "{meta["product"]}"', "PRODUCT(dev)", bp)
+    bp.write_text(t, encoding="utf-8")
+    # per-app store magic so settings never cross-read between apps (HANDOFF §4)
+    sh = ws / "firmware" / "src" / "store.h"
+    s = sh.read_text(encoding="utf-8")
+    magic = int(str(meta["store_magic"]), 0)
+    s = patch_once(s, "#define STORE_MAGIC 0x54574F50u", f"#define STORE_MAGIC 0x{magic & 0xFFFFFFFF:08X}u",
+                   "STORE_MAGIC", sh)
+    sh.write_text(s, encoding="utf-8")
+    return ws
+
+
+def run_build(ws, release):
+    cmd = ["sh", "build.sh"] + (["--release", release] if release else [])
+    env = dict(os.environ)
+    env.setdefault("JIELI_TOOLCHAIN", str(Path.home() / ".jieli" / "toolchain"))
+    env.setdefault("AC79_SDK", str(Path.home() / "fw-AC79_AIoT_SDK"))
+    print(f"build_app: running in workspace: {' '.join(cmd)}")
+    r = subprocess.run(cmd, cwd=ws, env=env, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True)
+    sys.stdout.write(r.stdout)
+    if r.returncode != 0:
+        fail(f"SubCore build.sh exited {r.returncode} (see output above)", 3)
+    m = re.search(r"identity (\S+)", r.stdout)
+    return m.group(1) if m else None
+
+
+def collect_artifacts(app_id, meta, release):
+    ws_build = WS / app_id / "build"
+    stem = meta["package_stem"]
+    name = f"{stem}-{release}.fwsc" if release else f"{stem}.fwsc"
+    produced = ws_build / (f"dinghy-{release}.fwsc" if release else "dinghy.fwsc")
+    if not produced.is_file():
+        # SubCore names packages dinghy*.fwsc; the overlay renames at the end
+        cands = sorted(ws_build.glob("dinghy*.fwsc"))
+        if not cands:
+            fail(f"no package produced in {ws_build}", 3)
+        produced = cands[-1]
+    out = BUILD / name
+    BUILD.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(produced, out)
+    bin_src = ws_build / "dinghy.bin"
+    if bin_src.is_file():
+        shutil.copyfile(bin_src, BUILD / f"{stem}.bin")
+    raw = out.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    sidecar = Path(str(out) + ".sha256")
+    sidecar.write_text(f"{sha}  {out.name}\n", encoding="utf-8")
+    return out, sha, raw
+
+
+def verify_package(out, sha, raw, meta, release):
+    ident = decode_identity(raw)
+    if ident is None:
+        fail(f"{out.name}: too short to carry identity blocks ({len(raw)} B)")
+    want = expected_identity(meta, release)
+    if ident != want:
+        fail(f"{out.name}: package bytes carry identity {ident!r}, expected {want!r} "
+             f"(board_prefix {meta['board_prefix']!r}) -- refusing to certify a mismatch")
+    if LOADER_MARK not in raw:
+        fail(f"{out.name}: no {LOADER_MARK.decode()} mark -- the vendored desktop "
+             f"installer (tools/fm1_install.py) will refuse this package")
+    print(f"build_app: verified identity {ident!r} decoded from the package bytes; "
+          f"loader mark present; sha256 {sha}; {len(raw)} B")
+    return ident
+
+
+def host_tests(app_id, meta, release):
+    ws = WS / app_id
+    script_dirs = ROOT / "apps" / app_id / "scripts"
+    script = None
+    if script_dirs.is_dir():
+        txts = sorted(script_dirs.glob("*.txt"))
+        if txts:
+            script = str(txts[0])
+    env = dict(os.environ)
+    env["APP_VER"] = release or meta.get("version", "dev")
+    cmd = ["sh", "tests/run_host.sh"] + ([script] if script else [])
+    print(f"build_app: host render: {' '.join(cmd)}" + (" (no script)" if not script else ""))
+    r = subprocess.run(cmd, cwd=ws, env=env, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True)
+    sys.stdout.write(r.stdout)
+    if r.returncode != 0:
+        fail("tests/run_host.sh failed (see output above)", 3)
+    host_dir = BUILD / "host" / app_id
+    if host_dir.exists():
+        shutil.rmtree(host_dir)
+    host_dir.mkdir(parents=True)
+    stem = meta["package_stem"]
+    got_wav = got_png = 0
+    for p in sorted((ws / "build" / "host").glob("*")):
+        if p.suffix == ".wav":
+            shutil.copyfile(p, host_dir / f"{stem}.wav")
+            got_wav += 1
+        elif p.suffix == ".png":
+            ms = re.sub(r"\D", "", p.stem.split("-")[-1]) or "0"
+            shutil.copyfile(p, host_dir / f"{stem}-screen-{ms}.png")
+            got_png += 1
+    if not got_wav or not got_png:
+        fail(f"host render produced {got_wav} WAV / {got_png} PNG (need >=1 each) in "
+             f"{ws / 'build' / 'host'}", 3)
+    print(f"build_app: host tests OK -> {host_dir}/ ({got_wav} wav, {got_png} screen png)")
+    return host_dir
+
+
+def emit_firmware_json(app_id, meta, ident, out, sha, host_dir):
+    fw = {
+        "schema": 1,
+        "id": app_id,
+        "name": meta["name"],
+        "author": meta["author"],
+        "license": meta["license"],
+        "tagline": meta.get("tagline") or meta["description"].split(". ")[0][:100],
+        "description": meta["description"],
+        "tags": meta["tags"],
+        "install": f"https://subsubl.github.io/SubFM-1/flasher/?fw={app_id}",
+        "site": meta.get("homepage", "https://subsubl.github.io/SubFM-1/"),
+        "source": meta.get("source", f"https://github.com/subsubl/SubFM-1/tree/main/apps/{app_id}"),
+        "hardware": {"models": ["FM-1"], "features": meta.get("features", [])},
+        "credits": meta.get("credits", ""),
+        "version": meta["version"],
+        "identity": ident,
+        "sha256": sha,
+        "size_bytes": out.stat().st_size,
+        "min_subcore": meta["min_subcore"],
+        "channel": meta["channel"],
+    }
+    if meta.get("screenshot"):
+        fw["screenshot"] = meta["screenshot"]
+    elif host_dir:
+        pngs = sorted(host_dir.glob(f"{app_id}-screen-*.png"))
+        if pngs:
+            fw["screenshot"] = f"./host/{app_id}/{pngs[0].name}"
+    d = BUILD / app_id
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / "firmware.json"
+    p.write_text(json.dumps(fw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"build_app: firmware manifest -> {p} (fm1-base schema subset, interop with h1/AMB-1)")
+    return p
+
+
+def sdk_pins():
+    """Parse SDK_SHA256 from the submodule's own tools/build.py (single source of truth)."""
+    t = (SUBCORE / "tools" / "build.py").read_text(encoding="utf-8")
+    m = re.search(r"SDK_SHA256\s*=\s*\{(.*?)\}", t, re.S)
+    if not m:
+        return None
+    return dict(re.findall(r'"([^"]+)"\s*:\s*"([0-9a-f]{64})"', m.group(1)))
+
+
+def check_mode(meta):
+    ok = True
+
+    def row(name, good, detail=""):
+        nonlocal ok
+        ok = ok and good
+        print(f"  [{'PASS' if good else 'FAIL'}] {name}{(' -- ' + detail) if detail else ''}")
+
+    print("build_app: prerequisite check (no build performed)")
+    try:
+        import PIL  # noqa: F401
+        row("Pillow importable", True, PIL.__version__)
+    except ImportError:
+        row("Pillow importable", False, "pip3 install Pillow")
+    tc = Path(os.environ.get("JIELI_TOOLCHAIN", Path.home() / ".jieli" / "toolchain"))
+    clang = tc / "pi32v2" / "bin" / "clang"
+    row("JieLi toolchain clang present", clang.is_file() and os.access(clang, os.X_OK), str(tc))
+    if clang.is_file():
+        try:
+            v = subprocess.run([str(clang), "--version"], capture_output=True, text=True, timeout=30)
+            row("toolchain responds", v.returncode == 0, (v.stdout or v.stderr).splitlines()[0][:80])
+        except Exception as e:  # noqa: BLE001
+            row("toolchain responds", False, str(e))
+    tc_real = Path(os.path.realpath(tc))
+    row(f"toolchain dir is {TOOLCHAIN_DIR_NAME}", TOOLCHAIN_DIR_NAME in str(tc_real), str(tc_real))
+    tb = os.environ.get("JIELI_TC_TARBALL")
+    if tb and Path(tb).is_file():
+        h = hashlib.sha256(Path(tb).read_bytes()).hexdigest()
+        row("toolchain tarball sha256 == recorded pin", h == TOOLCHAIN_SHA256, h)
+    else:
+        row("toolchain tarball sha256 == recorded pin", True,
+            f"skipped (set JIELI_TC_TARBALL to check; recorded pin {TOOLCHAIN_SHA256[:16]}...)")
+    sdk = Path(os.environ.get("AC79_SDK", Path.home() / "fw-AC79_AIoT_SDK"))
+    pins = sdk_pins()
+    if pins is None:
+        row("SDK_SHA256 pins parsed from SubCore build.py", False, str(SUBCORE / "tools" / "build.py"))
+    else:
+        row("SDK_SHA256 pins parsed from SubCore build.py", True, f"{len(pins)} files")
+        for rel, want in sorted(pins.items()):
+            f = sdk / "cpu" / "wl82" / "tools" / rel   # SubCore fm1pkg_make.sdk_file() resolution
+            if not f.is_file():
+                row(f"SDK file {rel}", False, f"missing ({sdk})")
+                continue
+            got = hashlib.sha256(f.read_bytes()).hexdigest()
+            row(f"SDK file {rel} sha256", got == want, f"{got[:16]}... vs pin {want[:16]}...")
+    row("submodule initialized", (SUBCORE / "firmware" / "src" / "platform.c").is_file(),
+        "" if (SUBCORE / "firmware" / "src" / "platform.c").is_file()
+        else "git submodule update --init --recursive")
+    row("app.json complete + identities consistent", True,
+        f"product {meta['product']}, stem {meta['package_stem']}, family {meta['data_family']}")
+    if not ok:
+        sys.exit(5)
+    print("build_app: all prerequisites OK")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("app_id", help="app directory under apps/ (e.g. twoop)")
+    ap.add_argument("--release", metavar="X.Y[.Z][-suf]",
+                    help="release build: identity becomes board_prefix + minor digit, "
+                         "package becomes build/<stem>-<version>.fwsc")
+    ap.add_argument("--host-tests", action="store_true",
+                    help="after building, render the engine natively (WAV + screen PNGs)")
+    ap.add_argument("--check", action="store_true", help="validate prerequisites only, do not build")
+    ap.add_argument("--no-firmware-json", action="store_true",
+                    help="skip emitting build/<id>/firmware.json (fm1-base interop manifest)")
+    ap.add_argument("--keep-ws", action="store_true", help="keep the workspace for inspection")
+    a = ap.parse_args()
+
+    app_dir, meta = load_app(a.app_id)
+    if a.check:
+        check_mode(meta)
+        return
+    ident_want = expected_identity(meta, a.release)
+    ws = make_workspace(a.app_id, meta)
+    logged = run_build(ws, a.release)
+    out, sha, raw = collect_artifacts(a.app_id, meta, a.release)
+    ident = verify_package(out, sha, raw, meta, a.release)
+    if logged is not None and logged != ident:
+        fail(f"build log claims identity {logged!r} but the package bytes carry {ident!r}")
+    host_dir = host_tests(a.app_id, meta, a.release) if a.host_tests else None
+    if not a.no_firmware_json:
+        emit_firmware_json(a.app_id, meta, ident, out, sha, host_dir)
+    if not a.keep_ws:
+        shutil.rmtree(ws, ignore_errors=True)
+    kb = out.stat().st_size / 1024
+    print(f"build_app: DONE  {out}  ({len(raw)} B / {kb:.1f} KiB)  identity {ident}"
+          f"  sha256 {sha}")
+    print(f"build_app:       {Path(str(out) + '.sha256')}")
+
+
+if __name__ == "__main__":
+    main()
