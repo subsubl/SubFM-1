@@ -206,12 +206,13 @@ def releases_for(repo):
     return rels
 
 
-def entry_from_release(rel, meta, repo):
+def entry_from_release(rel, metas, repo):
     tag = rel["tag_name"]
     m = TAG_RE.match(tag)
-    if not m or m["appid"] not in meta:
+    if not m or m["appid"] not in metas:
         return None
     appid, ver = m["appid"], m["ver"]
+    meta = metas[appid]  # this app's metadata (caller passes the whole apps map)
     want = f"{appid}-{ver}.fwsc"
     assets = {a["name"]: a for a in rel.get("assets", [])}
     if want not in assets:
@@ -227,7 +228,10 @@ def entry_from_release(rel, meta, repo):
         with urllib.request.urlopen(req, timeout=120) as r:
             for line in r.read().decode().splitlines():
                 parts = line.split()
-                if len(parts) == 2 and parts[1].lstrip("*") == want:
+                # Entries may carry a path prefix (fm1-build's artifact layout ships
+                # "build/release-assets/<name>"); match on the basename. fm1-build
+                # refuses duplicate basenames in one package set, so this is unique.
+                if len(parts) == 2 and parts[1].lstrip("*").rsplit("/", 1)[-1] == want:
                     sha = parts[0]
     if not sha:
         die(f"{tag}: cannot establish sha256 for {want} (SHA256SUMS asset missing/unparsable); "
