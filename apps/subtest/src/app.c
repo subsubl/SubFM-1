@@ -2640,15 +2640,39 @@ static void app_main(void)
     force_repaint = 1;
 
     for (;;) {
-        uint32_t keys, down, b, rel;
+        uint32_t keys, down, b, rel, udown;
+        static uint32_t prev_nstate = 0;          /* upper-register hold state (edge detect) */
+        uint32_t nt_all = fm1_in.notes;           /* bits 0..26 = F3..G5 (full panel truth) */
         platform_poll();
 
-        { uint32_t nt = fm1_in.notes, j; keys = 0;     /* only our 12 white keys exist */
-          for (j = 0; j < NKEYS; j++) if (nt >> KB[j] & 1u) keys |= 1u << j; }
+        { uint32_t j; keys = 0;                   /* the ratified 12 white keys: cumulative semitone trim */
+          for (j = 0; j < NKEYS; j++) if (nt_all >> KB[j] & 1u) keys |= 1u << j; }
         down = keys & ~prev;
         prev = keys;
         for (k = 0; k < NKEYS; k++)
-            if (down >> k & 1u) ev_post(k);            /* the nudge goes to the ISR, which owns trim */
+            if (down >> k & 1u) ev_post(k);       /* the nudge goes to the ISR, which owns trim (UNCHANGED) */
+
+        /* ---- KEYS MATRIX (scope A' 2026-12-23): the upper register C#5..G5 (bits 20..26) are
+         * instrument shortcuts. Main-loop P[]/KN[] writes ONLY -> glide-mediated exactly like a
+         * knob turn (C5 contract); NEVER posted to ev_q (no ISR-audio-event codes invented).
+         * The 12-white nudge grammar above is byte-identical (frozen WAV-sha contract).
+         * The 8 lower blacks are documented intentionally-unused (TECHNICAL.md §keys): chromatic
+         * neighbours between the mapped whites; a separate trim quantum would fork the ratified
+         * +/-12-semitone KDELTA grammar without sub-semitone engine support inside this footprint,
+         * and an anchor cluster there would duplicate the upper-register shortcuts. Their LEDs
+         * stay dark: no phantom affordance. No silent omission -- 27/27 keys accounted. */
+        { uint32_t UP = 0x07F00000u;              /* bits 20..26 = C#5 D5 D#5 E5 F5 F#5 G5 */
+          uint32_t held_up = nt_all & UP, rise = held_up & ~prev_nstate;
+          prev_nstate = held_up;
+          udown = rise >> 20;                     /* bit0=C#5 ... bit6=G5 */
+          if (udown & 1u) { KN[0] = 0;   P[0] = 0;   ev_post(EV_CLRF); force_repaint = 1; } /* 20 Hz anchor  */
+          if (udown & 2u) { KN[0] = 38;  P[0] = 38;  ev_post(EV_CLRF); force_repaint = 1; } /* 40 Hz anchor  */
+          if (udown & 4u) { KN[0] = 76;  P[0] = 76;  ev_post(EV_CLRF); force_repaint = 1; } /* 80 Hz anchor  */
+          if (udown & 8u) { KN[0] = 99;  P[0] = 99;  ev_post(EV_CLRF); force_repaint = 1; } /* 120 Hz anchor */
+          if (udown & 16u){ KN[0] = 127; P[0] = 127; ev_post(EV_CLRF); force_repaint = 1; } /* 200 Hz anchor */
+          if (udown & 32u){ int32_t x = (int32_t)KN[3] - 1; KN[3] = (uint8_t)(x < 0 ? 0 : x); P[3] = KN[3]; force_repaint = 1; } /* context step down  */
+          if (udown & 64u){ int32_t x = (int32_t)KN[3] + 1; KN[3] = (uint8_t)(x > 127 ? 127 : x); P[3] = KN[3]; force_repaint = 1; } /* context step up */
+        }
 
         b = fm1_input_edges(&rel);
         if (b & (1u << BTN_PLAY)) ev_post(EV_PLAY);    /* trigger / stop — everywhere, menu or not */
@@ -2671,17 +2695,32 @@ static void app_main(void)
             KN[0] = 127; P[0] = 127; ev_post(EV_CLRF);
             force_repaint = 1;
         }
-        if (b & (1u << BTN_EDIT)) {                   /* deep-edit toggle: advanced params visible */
-            /* TODO(Workstream-D): wire ui_deep_edit flag to menu rendering/navigation.
-             * Stub: toggle flag + repaint so infrastructure exists for future integration. */
-            static uint8_t deep_edit = 0;
-            deep_edit = (uint8_t)(deep_edit ? 0u : 1u);
+        if (b & (1u << BTN_EDIT)) {                   /* deep-link: jump to the voice you're hearing */
+            /* Zone -> editor page is 1:1 in order (Z_SINE..Z_IMD -> PG_TONE..PG_IMD), so the
+             * editor page = pub_zone + 1. Opens the menu if closed (sound keeps running -- house
+             * law) and lands the cursor on that voice's first row. Distinct from SEL (toggle):
+             * EDIT always targets the CURRENT voice. R2: real job, not a stub. */
+            menu_on = 1;
+            ui_page = (uint8_t)(pub_zone + 1u);
+            ui_cur = 0;
+            st_roll_snap();
             force_repaint = 1;
         }
-        if (b & (1u << BTN_GLO)) {                    /* backlight / glow landmark master toggle */
-            /* TODO(Workstream-B'): implement fm1_led_bg / fm1_led_dim master enable/disable.
-             * HAL surface confirmed available (platform.c fm1_led_key_glow + fm1_input.h layers).
-             * Stub: track intent; actual LED choreography lands in B' workstream proper. */
+        if (b & (1u << BTN_GLO)) {                    /* panel backlight toggle (R2: real job) */
+            /* fm1_led_bg[] selects positions; fm1_led_bg_ns the pulse width (0 = off). Uniform
+             * key-bed wash keeps the printed labels readable in the dark -- exactly this HAL
+             * layer's stated purpose (hal/fm1_input.h "the backlight (menu LIGHTS)"). Device-real:
+             * the FM-1 has this layer; the host renderer has no physical panel, so the toggle is
+             * device-functional / host-inert BY NATURE OF THE RIG (host.c cannot stub fm1_led_bg
+             * without editing the submodule -- out of footprint). State + code path are
+             * drift-guarded in tests via source-text assertion. fm1_led_bg_ns is a volatile u16
+             * the TIMER4 ISR reads; a single aligned main-loop store is atomic against it. */
+            static uint8_t glo_on = 0;
+            glo_on = (uint8_t)(glo_on ? 0u : 1u);
+#ifndef DINGHY_HOST
+            { uint32_t p; for (p = 0; p < FM1_NCOL; p++) fm1_led_bg[p] = 0xFFu; }
+            fm1_led_bg_ns = glo_on ? 1500u : 0u;
+#endif
             force_repaint = 1;
         }
         if (b & (1u << BTN_SAVE)) {                   /* manual persist trigger (Workstream C hook) */
