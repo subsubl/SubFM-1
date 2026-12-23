@@ -389,9 +389,12 @@ jobs:
             echo "dry run: checksums verified; attestation publication gate applies to tags only"
             exit 0
           fi
-          for f in *; do
-            [ "$f" = SHA256SUMS ] && continue
-            [ -e "$f" ] || continue
+          # Attestation scope == exactly the files listed in SHA256SUMS (fm1-build
+          # attests the checksums file); never glob the tree (a dir entry breaks
+          # gh attestation verify -- first tag run caught that).
+          mapfile -t files < <(awk '{print $2}' SHA256SUMS)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::SHA256SUMS lists no files"; exit 1; }
+          for f in "${files[@]}"; do
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow zvenson/fm1-build/.github/workflows/build.yml \
               --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
