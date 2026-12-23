@@ -61,9 +61,12 @@ comparison), `PYTHON`.
 After every successful build (and inside `--check`) an **asset-budget gate**
 measures the app's own emitted UI asset tables against the ratified q5 ceilings
 (fonts 24 / icons 8 / splash 16 / backdrop 32 KiB; total 64 unless declared
-otherwise in app.json `asset_budget`) and fails loudly — exit 6 — over ceiling.
-Convert PNG art to paste-ready RGB565 C tables with `tools/img2subcore.py`; see
-`docs/ADDING-AN-APP.md` ("Asset budget") and `docs/PREVIEW-LOOP.md`.
+otherwise in app.json `asset_budget`) and fails loudly — exit 6 — over ceiling;
+a declared asset licence class outside the accepted ledger (CC0 / ORIGINAL /
+OFL / MIT-BSD-Apache-with-text) fails closed with exit 7. Convert PNG art to
+paste-ready RGB565 C tables with `tools/img2subcore.py` (`--license-class` is
+required); see `docs/ADDING-AN-APP.md` ("Asset budget"), `docs/PREVIEW-LOOP.md`
+("Asset licence classes").
 
 The builder (SPEC §5.2): materializes `build/ws/<id>/` (copy of the submodule +
 your `src/app.c` overlaid onto the `firmware/src/dinghy.c` slot + identity

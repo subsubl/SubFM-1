@@ -134,6 +134,39 @@ Ingestion mechanics when this is wired (future PR, owned by the site workstream)
   `landing_anim`-style draw-op clips) remains an open ecosystem gap
   (study §3.2 gap #3) — out of scope for WP-B.
 
+## Asset licence classes (enforced at conversion)
+
+Every image crossing into SubFM-1 must declare its licence provenance at
+conversion time; `tools/img2subcore.py` **refuses** anything undeclared or
+unacceptable (exit 3, `LICENSE REFUSAL` — a distinct failure mode from size
+violations, which stay exit 0 here and exit 6 at the build gate). Accepted
+classes, exactly:
+
+| Class | Meaning | Ecosystem precedent / why it is safe |
+| --- | --- | --- |
+| `CC0` | Public-domain dedication; no rights reserved by the source | SLOOP's own sampled kit (`assets/samples-cc0/KIT`) — the clean fix for the asset debt |
+| `ORIGINAL` | Our own work (house-palette-derived art authored in this repo) | Site-derived hexes are ours; ratified design-language palette |
+| `OFL` | SIL Open Font License 1.1 | Terminus font already shipped under OFL in the base lineage |
+| `MIT-BSD-Apache-with-text` | Permissive MIT/BSD/Apache-2.0 material whose copyright notice + full licence text travel with the asset | m-flasher (MIT) vendoring pattern in LICENSING.md |
+
+The declaration is stamped into the emitted C snippet's `SUBCORE-ASSET`
+provenance marker (`license=<CLASS>`) and **surfaced per asset** in both the
+converter's size report and the build gate's budget breakdown, so the ledger
+is auditable straight from build logs. The gate fails closed (exit 7 — again
+distinct from exit 6) on any *declared* class outside the table; undeclared
+markers from pre-amendment or hand-authored tables are surfaced with an
+advisory rather than retro-failing existing apps (additive rule).
+
+**Why (attribution ledger).** The Learn-from-13 study's systemic-debt finding:
+every Felucca-lineage repo inherited Hügelton's *"all rights reserved, licence
+terms will be published later"* asset carve-out (`icons.png`, `panel.jpg`,
+sample pack — Felucca `LICENSING.md:5-8`), and nearly every downstream fork
+has been carrying that unresolved debt for 12+ weeks without anyone resolving
+it. The repos that stayed clean did so by sourcing CC0 kits or original art
+with provenance. Baking the CC0-or-original rule into the pipeline means
+SubFM-1 assets **never join that debt**: no pixel enters the tree without a
+declared, acceptable class, recorded where a reviewer can see it.
+
 ## Fixtures note
 
 The stitch/GIF snippets above operate on real host-render output during

@@ -99,7 +99,7 @@ against the ceilings above. The enforcement lives in `tools/build_app.py`:
 - **Measurement method (the contract).** `tools/img2subcore.py` stamps every C
   snippet it emits with a provenance marker line:
 
-      /* SUBCORE-ASSET class=backdrop name=KIT_BG bytes=9174 src=art.png sha256=<64 hex> dither=none rle=on gen=img2subcore.py/1.0 */
+      /* SUBCORE-ASSET class=backdrop name=KIT_BG bytes=9174 license=ORIGINAL src=art.png sha256=<64 hex> dither=none rle=on gen=img2subcore.py/1.1 */
 
   After a successful build (and inside `--check`), the gate scans the app's OWN
   tree (`apps/<id>/**/*.c|h`) for those markers and sums the declared `bytes=`
@@ -113,22 +113,32 @@ against the ceilings above. The enforcement lives in `tools/build_app.py`:
   the same marker by hand — the format is documented in the scanner
   (`ASSET_MARKER_RE` in tools/build_app.py).
 - **Failure mode.** Over any per-class ceiling, or over the total: exit 6 with
-  a per-class breakdown naming the offender and the bytes over. `--check`
-  surfaces the same verdict before compile time. Exit codes so far: 2 = bad
+  a per-class breakdown naming the offender and the bytes over. A declared
+  licence class outside the accepted ledger (`CC0` / `ORIGINAL` / `OFL` /
+  `MIT-BSD-Apache-with-text`): exit 7, its own message, never the size one —
+  see [`docs/PREVIEW-LOOP.md`](PREVIEW-LOOP.md) § "Asset licence classes".
+  `--check` surfaces both verdicts before compile time. Exit codes: 2 = bad
   input/declaration, 3 = anchor generation mismatch, 4 = package verification,
-  5 = prerequisite check, 6 = asset budget.
+  5 = prerequisite check, 6 = asset budget, 7 = asset licence ledger.
 - **Converter.** Produce the tables with:
 
-      python3 tools/img2subcore.py art.png --rle --class backdrop --name KIT_BG
+      python3 tools/img2subcore.py art.png --license-class CC0 --rle \
+          --class backdrop --name KIT_BG
 
-  (`--dither none|floyd|noise`; stdout = paste-ready C, stderr = size report
-  with bytes, % of the class ceiling and of the 64 KiB total, RLE/palette
-  stats, max-channel-error stat, and a gradient-banding advisory when
-  `--dither none` would band on smooth ramps — RGB565 keeps only 5/6/5 bits.)
-  Round-trip property: converting and parsing the emitted table back reproduces
-  the pixel codes exactly where lossless (`tests/test_img2subcore.py` proves it
-  on a rendered kit-screen mock); dithered variants are lossy BY DESIGN and the
-  report quantifies the distance.
+  (`--license-class` is REQUIRED — accepted exactly `CC0`, `ORIGINAL`, `OFL`,
+  `MIT-BSD-Apache-with-text`; missing/unacceptable => `LICENSE REFUSAL`, exit
+  3, before any conversion work. Class table + rationale:
+  [`docs/PREVIEW-LOOP.md`](PREVIEW-LOOP.md) § "Asset licence classes" — the
+  attribution-ledger rule that keeps SubFM-1 assets out of the Felucca-lineage
+  all-rights-reserved debt.) Other flags: `--dither none|floyd|noise`; stdout
+  = paste-ready C, stderr = size report with bytes, % of the class ceiling and
+  of the 64 KiB total, licence class, RLE/palette stats, max-channel-error
+  stat, and a gradient-banding advisory when `--dither none` would band on
+  smooth ramps — RGB565 keeps only 5/6/5 bits. Round-trip property: converting
+  and parsing the emitted table back reproduces the pixel codes exactly where
+  lossless (`tests/test_img2subcore.py` proves it on a rendered kit-screen
+  mock); dithered variants are lossy BY DESIGN and the report quantifies the
+  distance.
 - **Why ceilings at all.** Ecosystem precedent, measured: JIANT rejected 20
   pre-baked screens (~262 KB) that overflowed the app region by 113,768 B and
   went all-code; OberVave's ~31 KB RLE splash is the largest single UI asset
