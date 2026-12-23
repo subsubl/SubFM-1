@@ -108,3 +108,19 @@ NOT submit without sign-off):
 3. Re-run the check at every release (CI does it automatically and fails closed).
 4. Never reuse a taken number; never share a root between two apps unless both rows
    are recorded and the minors are disjoint.
+## Per-app minor registry (ratified 2026-12-23, owner-confirmed)
+
+Identity minor digit derives mechanically from the release version (board_prefix + minor). To keep
+ecosystem identities unique and collision-free WITHOUT relying on arithmetic luck, each app owns a
+registered minor; the collision gate (`tools/make_catalog.py --check-identities`) must PASS for the
+registry identity at tag time — probe output archived in the app README bench-card notes.
+
+| App | Released version | Identity | Status |
+| --- | --- | --- | --- |
+| twoop | 0.1 | FM-1_651 | shipped (twoop-v0.1, prerelease/beta) |
+| subtest | 0.2 | FM-1_652 | pending first release (probe: FREE 2026-12-23, archived in apps/subtest/README.md §7) |
+| (future apps) | — | FM-1_653… | register here BEFORE any tag |
+
+Notes: dev builds share prefix-derived dev product (both apps decode FM-1_650-family dev marks locally;
+dev identity is never published). SMK boards keep their own verified-free 99x families. New apps: add a
+row here in the SAME PR that adds apps/<id>/, and re-run the probe at release time.

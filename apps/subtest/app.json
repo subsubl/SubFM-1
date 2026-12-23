@@ -1,7 +1,7 @@
 {
   "id": "subtest",
   "name": "SUBTEST",
-  "version": "0.1",
+  "version": "0.2",
   "author": "Prometheus lab / subsubl",
   "license": "GPL-3.0-only",
   "description": "Precision subwoofer/LF test instrument: calibrated sines, log sweeps, bursts, pink-ish noise and dual-tone IMD probes, with the numbers on screen and every parameter change riding a glide so nothing clicks.",
