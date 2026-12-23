@@ -32,11 +32,13 @@ You own releases, identities, and branding outright. Nothing here depends on you
 ## Path B — in the monorepo
 
 1. **Prerequisites** once: `docs/BUILDING.md` (toolchain + SDK + Pillow).
-2. **Scaffold**:
+2. **Scaffold** (`--identity` is REQUIRED — two digits, an unused family root):
 
        python3 tools/new_app.py scaffold myapp --identity FM-1_NN
 
-   Creates `apps/myapp/` (app.json, src/app.c stub, README.md, placeholder
+   Omitting `--identity` fails with exit 2 and prints this exact usage (the tool
+   teaches the fix rather than dumping bare argparse text). Creates `apps/myapp/`
+   (app.json, src/app.c stub, README.md, placeholder
    logo.svg, scripts/hello.txt). Replace the stub engine and the placeholder
    logo with your own mark — SubCore rule: every fork/app carries its OWN logo;
    the designburg signet is not reused.
