@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play in the browser — SubFM-1</title>
+<meta name="description" content="SubFM-1 self-hosted browser player: the app's actual .fwsc firmware image running under chip-level emulation (vendored fm1-emu runtime, MIT © Joakim Eriksson) — same-origin from our verified mirror.">
+<meta name="theme-color" content="#0a0918">
+<link rel="icon" href="../img/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../css/site.css">
+<link rel="stylesheet" href="play.css">
+</head>
+<body>
+<a class="skip-link" href="#play-main">Skip to content</a>
+
+<header class="site-header">
+  <p class="brand"><a href="../" style="color:inherit;text-decoration:none"><img src="../img/logo.svg" width="28" height="28" alt=""> SubFM-1</a></p>
+  <nav aria-label="Main">
+    <a href="../#apps">Apps</a>
+    <a href="../flasher/">Flasher</a>
+    <a href="../rescue/">Rescue</a>
+    <a href="../catalog.json">catalog.json</a>
+    <a href="https://github.com/subsubl/SubFM-1">GitHub</a>
+  </nav>
+</header>
+
+<main id="play-main">
+  <p class="crumb"><a href="../#apps">← Back to the hub</a></p>
+
+  <h1>Play <span id="play-app-name">in the browser</span></h1>
+  <p class="note" id="play-status" role="status">Resolving the package from catalog.json…</p>
+  <noscript>
+    <p class="note error">This page needs JavaScript: it resolves the app's package URL from
+      <a href="../catalog.json">catalog.json</a> and mounts the vendored emulator runtime into the
+      exhibit below. With JavaScript off nothing can boot — the credits further down still hold,
+      and the <a href="../#apps">hub</a> lists every app.</p>
+  </noscript>
+
+  <!-- The exhibit chassis (round-3/4 language: recessed well, chrome lips,
+       museum glass, power LED). The emulator canvas itself stays UN themed —
+       fidelity beats theme: inside the frame, upstream's own styling rules. -->
+  <div class="play-well" id="play-well" hidden></div>
+  <p class="note" id="play-fallback-note"></p>
+
+  <section class="panel play-credits" aria-labelledby="play-credits-h">
+    <h2 id="play-credits-h">What you are playing, and who made it</h2>
+    <dl class="facts">
+      <dt>Runtime</dt>
+      <dd><a href="https://github.com/joakimeriksson/fm1-emu">fm1-emu</a> by Joakim Eriksson
+        (MIT) — the M-VAVE FM-1 emulated at chip level in WebAssembly: its pi32v2 CPU, screen and
+        audio, running firmwares unchanged. Vendored byte-for-byte from upstream's CI build of
+        commit <code>e8efd2af</code>; provenance, licence text and the zero-modification record in
+        <a href="../emu/VENDORED.md">site/emu/VENDORED.md</a> (licence:
+        <a href="../emu/LICENSE">MIT, © 2026 Joakim Eriksson</a>).</dd>
+      <dt>This page</dt>
+      <dd>SubFM-1 chassis, catalog resolution and credits — our look, our code
+        (<a href="../">hub</a> · <a href="https://github.com/subsubl/SubFM-1">source</a>).</dd>
+      <dt>Package</dt>
+      <dd>The app's actual <code>.fwsc</code> release image, fetched same-origin from our SHA-256
+        -verified mirror (<code>site/fw/</code>) — never a guessed or third-party copy.</dd>
+      <dt>Saves</dt>
+      <dd>Patch/bank edits persist in <em>this browser's</em> IndexedDB under this site's origin,
+        keyed by package hash. Nothing is uploaded; clearing site data clears them.</dd>
+      <dt>Playing</dt>
+      <dd>Press <strong>Start</strong> inside the player to boot, then play from the computer
+        keyboard (<kbd>A</kbd>…<kbd>'</kbd> = C4–F5, <kbd>Z</kbd>/<kbd>X</kbd> octave,
+        <kbd>Space</kbd> PLAY) or connect a MIDI keyboard (Web MIDI, Chromium/Edge/Firefox).
+        Full key map inside the player.</dd>
+    </dl>
+    <p class="note">Not made or endorsed by M-VAVE; “FM-1” belongs to its owner. The emulator runs
+      the firmware exactly as shipped — any quirks you hear are the firmware's, not ours.</p>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <p class="disclaimer">SubFM-1 is not made or endorsed by M-VAVE or any other hardware owner.
+    Browser player runtime: <a href="https://github.com/joakimeriksson/fm1-emu">fm1-emu</a>
+    (MIT © 2026 Joakim Eriksson), vendored at a pinned upstream CI build — see
+    <a href="../emu/VENDORED.md">VENDORED.md</a>.</p>
+  <p class="wink">© 2026 SubFM-1 · synthwave never died <span class="spark" aria-hidden="true">✨</span></p>
+</footer>
+
+<script src="../js/play.js" type="module"></script>
+</body>
+</html>
