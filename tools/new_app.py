@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 SubFM-1 contributors (Prometheus lab)
-"""Scaffold a new app: tools/new_app.py scaffold <id> --identity FM-1_NNN [options]
+"""Scaffold a new app: tools/new_app.py scaffold <id> --identity FM-1_NN [options]
+
+--identity is REQUIRED (two digits, e.g. FM-1_65): it becomes board_prefix in
+app.json, and minors 0-9 hang off it as release identities. Pick an UNUSED root:
+
+    python3 tools/make_catalog.py --check-identities FM-1_NN0 ... FM-1_NN9
 
 Creates apps/<id>/ with app.json (the only place metadata lives), a minimal
 compilable src/app.c stub, README.md, an original placeholder logo.svg and a
-starter host-test script. The identity you pass is written into app.json as
-board_prefix/--identity-root; BEFORE your first release tag you must run the
-collision check and record the claim:
-
-    python3 tools/make_catalog.py --check-identities FM-1_<NN>0 ... FM-1_<NN>9
-    // record the decision + evidence in docs/IDENTITIES.md (SPEC §11)
+starter host-test script. BEFORE your first release tag you must run the
+collision check above and record the claim in docs/IDENTITIES.md (SPEC §11).
 
 The scaffolder refuses to overwrite an existing app without --force, validates
 the id and identity formats, and derives a unique per-app STORE_MAGIC so
@@ -104,15 +105,23 @@ def die(msg):
     sys.exit(2)
 
 
+IDENTITY_USAGE = """\
+--identity is REQUIRED (M7/AC-5 doc fix). True invocation:
+  python3 tools/new_app.py scaffold myapp --identity FM-1_NN
+where NN is an UNUSED two-digit root -- check first:
+  python3 tools/make_catalog.py --check-identities FM-1_NN0 ... FM-1_NN9
+then record the claim in docs/IDENTITIES.md before releasing."""
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     sc = sub.add_parser("scaffold", help="create apps/<id>/ from the template")
     sc.add_argument("app_id")
-    sc.add_argument("--identity", required=True, metavar="FM-1_NN",
+    sc.add_argument("--identity", metavar="FM-1_NN", default=None,
                     help="identity ROOT for this app (two digits; minors 0-9 hang off it). "
-                         "Run --check-identities and record the claim in docs/IDENTITIES.md "
-                         "before releasing.")
+                         "REQUIRED. Run --check-identities and record the claim in "
+                         "docs/IDENTITIES.md before releasing.")
     sc.add_argument("--name", help="display name (default: id uppercased)")
     sc.add_argument("--description", default="A new SubFM-1 app (describe me).")
     sc.add_argument("--author", default="REPLACE-ME (your name / org)")
@@ -120,6 +129,10 @@ def main():
     a = ap.parse_args()
     if a.cmd != "scaffold":
         die(f"unknown command {a.cmd}")
+    # M7: explicit required-check with the teaching message (argparse's bare
+    # "the following arguments are required" told AC-5 readers nothing actionable).
+    if not a.identity:
+        die(IDENTITY_USAGE)
 
     app_id = a.app_id
     if not APP_ID_RE.match(app_id):

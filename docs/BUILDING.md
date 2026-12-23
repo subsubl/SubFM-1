@@ -95,7 +95,7 @@ you; by hand: `sha256sum -c`.
 
 ## New apps
 
-    python3 tools/new_app.py scaffold myapp --identity FM-1_NN
+    python3 tools/new_app.py scaffold myapp --identity FM-1_NN   # --identity REQUIRED
 
 See `docs/ADDING-AN-APP.md` (full path incl. identity claiming and releases) and
 `docs/IDENTITIES.md` (the identity ledger).
