@@ -496,7 +496,9 @@ main blockquote {
 .gallery-dots { display: flex; gap: 0.35rem; flex-wrap: wrap; }
 .gallery-dot {
   width: 0.7rem; height: 0.7rem; border-radius: 50%; padding: 0;
-  background: var(--line); border: 1px solid var(--line); cursor: pointer;
+  /* unselected state must stay visible: chrome-dim is 3.8:1 on --bg
+     (WCAG 1.4.11 non-text); selected flips to magenta + glow */
+  background: #6e679a; border: 1px solid #6e679a; cursor: pointer;
 }
 .gallery-dot[aria-selected="true"] {
   background: var(--accent); border-color: var(--accent);
