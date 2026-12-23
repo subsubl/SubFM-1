@@ -101,6 +101,40 @@ hostile tag name such as `v1';rm -rf /;'` arrives in `$TAG` as inert data and
 is quoted at every use — it can never re-enter script text. With the old
 pattern it would have been concatenated into the script before parsing.
 
+### 1.5 Post-audit incident: the audit's own comments broke workflow loading (caught by real CI)
+
+Immediately after pushing the M4 fix (`e98de10`), the branch push produced a
+phantom run: `51295853657`, event=push, **named by file path**
+(`.github/workflows/app-release.yml`) instead of the workflow's `name:`
+field ("App release"), **zero jobs**, instant `failure` — and PR #2 showed
+**no checks at all** despite its path filters matching (`tools/**`, the
+workflow files themselves). Diagnosis chain, each step verified against the
+API:
+
+1. Healthy runs on this repo are always named by the workflow `name:` field
+   (precedent scan: "App release", "Pages", "Catalog"); path-named records are
+   GitHub's signature for a workflow file that **fails to load**.
+2. PyYAML parsed all three workflows fine, no duplicate keys, no tabs/CR —
+   so the break was above the YAML layer: GitHub's **expression-syntax
+   validation scans the RAW file text before parsing**.
+3. Byte-level hunt found the culprit: my own M4 defense-in-depth *comments*
+   contained the literal character sequence of an **empty** GH expression
+   (`app-release.yml` firmware build string, `catalog.yml` env block) — an
+   empty/malformed brace pair is a syntax error that makes the entire file
+   unloadable, silently suppressing ALL trigger evaluation.
+4. Fix `47db3ca`: both comments reworded to describe the pattern in prose
+   ("double-brace expressions") plus an explicit never-do-this warning.
+   Malformed-pattern scanner over all three workflows: CLEAN.
+5. **CI proof**: the next push produced run `51296566805`, event=
+   **pull_request**, name "**App release**", real jobs scheduled (PR gate
+   pending, builder-pin drift check **pass**, tag-only jobs correctly
+   skipping). File loads; triggers evaluate; the env-routed pr-gate scripts
+   execute.
+
+Lesson recorded for future edits: never write a literal empty-brace GH
+expression anywhere in a workflow file — comments included — and treat any
+path-named zero-job run as "workflow failed to load", not a flake.
+
 ---
 
 ## 2. M5 — AC-9 negative tests (executed, with outputs & exit codes)
