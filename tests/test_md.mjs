@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // Unit tests for site/js/md.js — the hand-rolled sanitising markdown renderer
 // used by the app-detail "Play settings / docs" panels. Run with:
 //   node --test tests/*.test.mjs        (or: node --test tests/test_md.mjs)

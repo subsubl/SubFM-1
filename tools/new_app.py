@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 SubFM-1 contributors (Prometheus lab)
 """Scaffold a new app: tools/new_app.py scaffold <id> --identity FM-1_NN [options]
 

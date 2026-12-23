@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # catalog.yml (SPEC §7.1): regenerate site/catalog.json from GitHub Releases +
 # apps/*/app.json, validate it (frontend tools/validate_catalog.py when this branch
 # carries it, else the generator's built-in checker -- zero-hash rejection is

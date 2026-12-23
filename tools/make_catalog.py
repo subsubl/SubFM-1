@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 SubFM-1 contributors (Prometheus lab)
 """Catalog tooling for SubFM-1 (SPEC §6) + the identity collision gate (SPEC §11, R5).
 
