@@ -2919,9 +2919,48 @@ static void app_main(void)
         }
 #endif
 
-        fm1_led_key(BTN_PLAY, (int)(pub_state & 1u));  /* the run lamp on the panel */
-        for (k = 0; k < NKEYS; k++)                    /* the lights: the keys held */
-            fm1_led_key(KEY_LED(KB[k]), (int)(keys >> k & 1u));
+        /* ---- PANEL LED CHOREOGRAPHY (Workstream B', scope addition 2026-12-23) ----
+         * NON-RGB doctrine is owner law: the FM-1 has mono matrix LEDs in three intensity layers
+         * (bright fm1_led, glow fm1_led_dim ~1/24, backlight fm1_led_bg); no colour, no per-pixel
+         * fade. Every effect below rides those layers ONLY. Every write is a main-loop array bit-op
+         * (the HAL scanner consumes them at the column rate -- no SPI bus cost, unlike the screen),
+         * and ZERO writes touch the ISR or audio path: audio precedence stays intact. Per-effect
+         * budget (array writes per pass) is reported in TECHNICAL.md §led-budget. */
+        {
+            uint32_t i;
+            uint8_t chasing;
+            /* RUN pulse: the PLAY lamp breathes on an integer duty while the engine runs -- louder
+             * signal => denser duty => brighter PERCEIVED level (a mono LED cannot fade, so duty IS
+             * the brightness cue). Stopped => dark. Phase derives from fm1_ms so host and device
+             * agree frame-for-frame (house law). This also carries the LEVEL readout: the raw-column
+             * level strip was reclassified into this duty because the 27-key matrix is committed to
+             * the sweep chase / held-key display below -- one resource, one master (rationale logged). */
+            if (pub_state & 1u) {
+                uint32_t phase = (fm1_ms / 25u) & 7u;          /* 8-step cycle, 25 ms granularity */
+                uint32_t duty  = 1u + (st_env * 6u / 1000u);   /* 1..7 of 8 steps lit, level-scaled */
+                fm1_led_key(BTN_PLAY, (int)(phase < duty));
+            } else {
+                fm1_led_key(BTN_PLAY, 0);
+            }
+            /* Sweep chase: while a SWEEP sounds, one lit key walks the 27-note matrix in step with
+             * the published sweep progress -- the panel mirrors what the ear hears. It claims the key
+             * LEDs for its duration; the held-key display yields (arbitration: chase is time-critical
+             * motion, held-keys are static affordance -- documented in TECHNICAL.md §led-effects). */
+            chasing = (uint8_t)(pub_zone == Z_SWEEP && (pub_state & 1u));
+            if (chasing) {
+                uint32_t idx = pub_sw * 27u / 1000u;
+                if (idx > 26u) idx = 26u;
+                for (i = 0; i < 27u; i++) fm1_led_key(KEY_LED(14u + i), (int)(i == idx));
+            } else {
+                for (i = 0; i < NKEYS; i++)                    /* the held white keys light under the fingers */
+                    fm1_led_key(KEY_LED(KB[i]), (int)(keys >> i & 1u));
+            }
+            /* Menu landmark: SEL glows on the dim layer while the menu is open -- a capability-honest
+             * "you are in the menu" beacon. FM-1 rows render on-screen and the matrix carries no
+             * per-row LED, so the landmark signals menu ENGAGEMENT, not a specific row (recorded in
+             * TECHNICAL.md §led-effects). The glow layer coexists with the bright RUN pulse. */
+            fm1_led_key_glow(BTN_SEL, (int)menu_on);
+        }
 
         /* ---- STATE RECORDING writer (Workstream C): debounce-settle + engine-silence gated.
          * Once the live setup has been QUIET for SETTLE_MS and the engine is idle (run/fade/dip
