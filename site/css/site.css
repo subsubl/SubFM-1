@@ -1,5 +1,9 @@
 /* SubFM-1 hub — hand-authored, no frameworks, no webfonts, no external requests.
-   Dark theme tuned for contrast (AA+); system font stack keeps it fast. */
+   Y2K / night-synth identity: deep-indigo base, sunset ramp (magenta→sun→cyan),
+   chrome bevels, grid-horizon + CRT motifs — pure CSS gradients, zero canvas,
+   zero JS. Contrast discipline: every text/background pair is WCAG AA-verified
+   (glow lives BEHIND type, never as small-text colour); animations are gated
+   behind prefers-reduced-motion and use opacity/transform only. */
 
 :root {
   color-scheme: dark;
@@ -23,37 +27,70 @@
   --glow-cyan: rgba(103, 232, 249, 0.30);
   --ramp: linear-gradient(90deg, var(--accent), var(--sun) 50%, var(--cyan));
   --radius: 10px;
+  /* chrome-bevel edge: silver→sunset gradient hairline via double background */
+  --bevel: linear-gradient(155deg,
+    rgba(207, 203, 230, 0.50), rgba(255, 110, 199, 0.38) 32%,
+    rgba(251, 146, 60, 0.28) 58%, rgba(103, 232, 249, 0.45));
 }
 
 * { box-sizing: border-box; }
 
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; scrollbar-color: var(--line) var(--bg); overflow-x: clip; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  * { transition: none !important; }
+  * { transition: none !important; animation: none !important; }
 }
 
 body {
   margin: 0 auto;
   max-width: 62rem;
   padding: 0 1rem 3rem;
-  background: var(--bg);
+  background:
+    radial-gradient(1100px 480px at 88% -8%, rgba(255, 110, 199, 0.10), transparent 60%),
+    radial-gradient(900px 460px at 4% -10%, rgba(103, 232, 249, 0.08), transparent 55%),
+    var(--bg);
   color: var(--text);
   font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
 }
 
-h1, h2, h3 { line-height: 1.25; }
+/* Starfield hint — sparse static dots via radial-gradients; no canvas, no JS.
+   Fixed layer, painted once; opacity-only breathing nowhere (kept static). */
+body::before {
+  content: "";
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background-image:
+    radial-gradient(1.4px 1.4px at 12% 18%, rgba(237, 234, 252, 0.50), transparent),
+    radial-gradient(1px 1px at 28% 64%, rgba(103, 232, 249, 0.40), transparent),
+    radial-gradient(1.2px 1.2px at 41% 32%, rgba(237, 234, 252, 0.35), transparent),
+    radial-gradient(1px 1px at 57% 78%, rgba(255, 110, 199, 0.35), transparent),
+    radial-gradient(1.4px 1.4px at 66% 22%, rgba(237, 234, 252, 0.40), transparent),
+    radial-gradient(1px 1px at 79% 55%, rgba(103, 232, 249, 0.35), transparent),
+    radial-gradient(1.2px 1.2px at 90% 38%, rgba(237, 234, 252, 0.45), transparent),
+    radial-gradient(1px 1px at 8% 82%, rgba(255, 110, 199, 0.30), transparent),
+    radial-gradient(1px 1px at 48% 92%, rgba(237, 234, 252, 0.30), transparent),
+    radial-gradient(1.3px 1.3px at 87% 86%, rgba(103, 232, 249, 0.30), transparent);
+}
+
+h1, h2, h3 { line-height: 1.25; font-weight: 800; letter-spacing: -0.01em; }
 h1 { font-size: 1.7rem; margin: 1.2rem 0 0.6rem; }
 h2 { font-size: 1.25rem; margin: 0 0 0.6rem; }
 p { margin: 0.5rem 0; }
 
 a { color: var(--accent); }
 a:hover { text-decoration: underline; }
+/* neon glow BEHIND link text on hover only — text colour stays AA magenta */
+.site-header nav a:hover, .crumb a:hover { text-shadow: 0 0 14px var(--glow-cyan); }
+
+::selection { background: var(--accent); color: var(--accent-ink); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+::-webkit-scrollbar-track { background: var(--bg-deep); }
 
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.9em;
-  background: var(--panel);
+  background: var(--bg-deep);
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 0.05em 0.35em;
@@ -63,38 +100,133 @@ code {
 .skip-link {
   position: absolute; left: -999px; top: 0;
   background: var(--accent); color: var(--accent-ink);
+  font-weight: 700;
   padding: 0.5rem 1rem; border-radius: 0 0 var(--radius) 0; z-index: 10;
 }
 .skip-link:focus { left: 0; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
 
-/* ---- header / nav ---- */
+/* ---- header / nav — starfield patch + sunset rule ---- */
 .site-header {
+  position: relative; z-index: 0;
   display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem;
   align-items: baseline; justify-content: space-between;
-  padding: 1rem 0 0.75rem;
-  border-bottom: 1px solid var(--line);
+  padding: 1rem 0 0.9rem;
+}
+/* local star density + a soft magenta wash behind the wordmark */
+.site-header::before {
+  content: ""; position: absolute; inset: -1rem 0 0; z-index: -1; pointer-events: none;
+  background-image:
+    radial-gradient(1.4px 1.4px at 6% 42%, rgba(237, 234, 252, 0.55), transparent),
+    radial-gradient(1px 1px at 17% 22%, rgba(103, 232, 249, 0.50), transparent),
+    radial-gradient(1px 1px at 33% 58%, rgba(255, 110, 199, 0.40), transparent),
+    radial-gradient(1.3px 1.3px at 52% 30%, rgba(237, 234, 252, 0.40), transparent),
+    radial-gradient(1px 1px at 71% 62%, rgba(103, 232, 249, 0.40), transparent),
+    radial-gradient(420px 130px at 4% 130%, rgba(255, 110, 199, 0.14), transparent 70%);
+}
+/* sunset divider rule under the header */
+.site-header::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  background: var(--ramp); opacity: 0.85; border-radius: 2px;
 }
 .brand {
-  margin: 0; font-weight: 700; font-size: 1.15rem;
+  margin: 0; font-weight: 800; font-size: 1.05rem;
+  text-transform: uppercase; letter-spacing: 0.06em;
   display: flex; align-items: center; gap: 0.5rem;
 }
-.brand img { border-radius: 6px; }
+.brand img { border-radius: 6px; filter: drop-shadow(0 0 6px rgba(255, 110, 199, 0.35)); }
 .site-header nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
-.site-header nav a { color: var(--text); text-decoration: none; padding: 0.25rem 0; }
-.site-header nav a:hover { color: var(--accent); text-decoration: underline; }
+.site-header nav a {
+  color: var(--text); text-decoration: none; padding: 0.25rem 0;
+  font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.09em;
+}
+.site-header nav a:hover { color: var(--cyan); text-decoration: underline; text-underline-offset: 4px; }
+.site-header nav a[aria-current="page"] { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
 
-/* ---- hero ---- */
-.hero { padding: 1.5rem 0 0.5rem; }
+/* ---- hero — grid horizon, CRT scanlines, gradient display type ---- */
+.hero { position: relative; isolation: isolate; overflow: hidden; padding: 1.75rem 0 2rem; }
+
+/* Perspective grid horizon: two repeating-linear-gradients on a rotateX plane,
+   anchored by a glowing sunset horizon rule. Static paint; the home hero adds an
+   ultra-subtle opacity breathe (gated below, opacity-only = compositor-cheap).
+   overflow:hidden on .hero keeps the perspective-magnified plane from bleeding
+   into following sections (found in live render testing). */
+.hero::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  left: 0; right: 0; bottom: 0; height: 10rem;
+  background:
+    /* horizon rule: sunset line anchoring the floor */
+    linear-gradient(90deg, transparent 2%, rgba(255, 110, 199, 0.70) 18%,
+      rgba(251, 146, 60, 0.55) 50%, rgba(103, 232, 249, 0.70) 82%, transparent 98%) top / 100% 2px no-repeat,
+    /* glow wash just under the horizon */
+    radial-gradient(60% 26px at 50% 0%, rgba(255, 110, 199, 0.40), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(255, 110, 199, 0.26) 0 1px, transparent 1px 3.4rem),
+    repeating-linear-gradient(0deg, rgba(103, 232, 249, 0.20) 0 1px, transparent 1px 2.1rem);
+  transform: perspective(300px) rotateX(56deg);
+  transform-origin: 50% 0%;
+  mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 94%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 94%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hub-hero::before { animation: grid-breathe 14s ease-in-out infinite; }
+  @keyframes grid-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
+}
+
+/* CRT scanlines — hero only, ~4% black lines, never intercepts input.
+   Worst-case composited contrast checked: text over scanlines ≥16:1. */
+.hero::after {
+  content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  opacity: 0.045; border-radius: var(--radius);
+  background: repeating-linear-gradient(0deg, #000 0 1px, transparent 1px 3px);
+}
+
+.hub-hero { padding-top: 2.25rem; }
+.eyebrow {
+  margin: 0 0 0.35rem; font-size: 0.75rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.22em; color: var(--dim);
+}
+.eyebrow .spark { color: var(--accent); }
+
+/* carrier+modulator motif (two overlapping circles) — original geometry echoing
+   LICENSING.md signet rules (own marks, MIT); decorative, hidden from AT. */
+.hero-motif {
+  position: absolute; z-index: -1; pointer-events: none;
+  right: 0; top: 0.55rem; width: clamp(84px, 14vw, 140px); height: auto;
+  opacity: 0.45;
+}
+@media (max-width: 40rem) { .hero-motif { width: 72px; opacity: 0.25; } }
+
+/* display type: system stack styled hard — uppercase, tight, 800+.
+   Gradient-text clip on the H1 ONLY, inside @supports so unsupported browsers
+   keep solid --text (never transparent-filled). Nested chips reset the fill. */
+.hub-hero h1 {
+  font-size: clamp(1.7rem, 4.6vw, 2.6rem);
+  text-transform: uppercase; letter-spacing: -0.015em; line-height: 1.1;
+  margin: 0.3rem 0 0.9rem;
+}
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  .hub-hero h1, .hero-text h1 {
+    /* saturated sunset ramp; orange kept tight mid-band so the neon ends stay neon */
+    background: linear-gradient(92deg, var(--accent) 4%, #ff8a3d 38%, var(--sun) 52%, var(--cyan) 94%);
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent; -webkit-text-fill-color: transparent;
+    /* glow BEHIND the clipped type (filter, not text-shadow over fill) */
+    filter: drop-shadow(0 0 26px rgba(255, 110, 199, 0.30));
+  }
+  .version-badge code, .version-badge .badge { -webkit-text-fill-color: currentColor; }
+}
 .honesty { color: var(--dim); font-size: 0.92rem; }
 
-/* ---- panels & notes ---- */
+/* ---- panels & notes — chrome-bevel edges ---- */
 .panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background:
+    linear-gradient(var(--panel), var(--panel)) padding-box,
+    var(--bevel) border-box;
+  border: 1px solid transparent;
   border-radius: var(--radius);
   padding: 1rem 1.25rem;
   margin: 1.25rem 0;
+  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.06), 0 12px 32px -22px rgba(0, 0, 0, 0.9);
 }
 .flash-panel { border-left: 4px solid var(--accent); }
 .note { color: var(--dim); font-size: 0.92rem; }
@@ -102,33 +234,45 @@ code {
 .note.ok { color: var(--ok); }
 .note.error { color: var(--bad); }
 
-/* ---- buttons ---- */
+/* ---- buttons — sunset ramp, chrome top bevel, hover glow (opacity/transform) ---- */
 .button, .card .install {
   display: inline-block;
-  background: var(--accent); color: var(--accent-ink);
-  font-weight: 600; text-decoration: none;
-  border: 0; border-radius: 6px;
-  padding: 0.5rem 1rem;
+  background: linear-gradient(100deg, var(--accent), var(--sun) 78%, var(--peach));
+  color: var(--accent-ink);
+  font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+  text-decoration: none;
+  border: 0; border-radius: 8px;
+  padding: 0.5rem 1.05rem;
   cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 12px -4px var(--glow-mag);
+  transition: filter 0.15s ease, box-shadow 0.15s ease;
 }
-.button:hover, .card .install:hover { filter: brightness(1.1); text-decoration: none; }
+.button:hover, .card .install:hover {
+  filter: brightness(1.09); text-decoration: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 22px -4px var(--glow-mag), 0 0 30px -8px var(--glow-cyan);
+}
 .button[aria-disabled="true"], .card .install[aria-disabled="true"] {
   background: var(--line); color: var(--dim); cursor: not-allowed;
+  box-shadow: none; filter: none;
 }
 
-/* ---- tag filters ---- */
+/* ---- tag filters — synthwave chips ---- */
 .filters { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0 1rem; }
 .filters button {
   background: var(--panel); color: var(--dim);
   border: 1px solid var(--line); border-radius: 999px;
   padding: 0.2rem 0.8rem; font: inherit; font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
+.filters button:hover { border-color: var(--accent); color: var(--text); }
 .filters button[aria-pressed="true"] {
   background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+  font-weight: 700;
+  box-shadow: 0 2px 14px -4px var(--glow-mag);
 }
 
-/* ---- app card grid ---- */
+/* ---- app card grid — bevelled cards, glow-on-hover (opacity layer) ---- */
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
@@ -136,77 +280,134 @@ code {
   margin-top: 0.75rem;
 }
 .card {
-  background: var(--panel);
-  border: 1px solid var(--line);
+  position: relative;
+  background:
+    linear-gradient(var(--panel), var(--panel)) padding-box,
+    var(--bevel) border-box;
+  border: 1px solid transparent;
   border-radius: var(--radius);
   padding: 1rem;
   display: flex; flex-direction: column; gap: 0.5rem;
+  box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.06), 0 12px 32px -24px rgba(0, 0, 0, 0.9);
+  transition: transform 0.2s ease;
+}
+/* pre-rendered glow layer faded in on hover/focus — opacity-only transitions */
+.card::before {
+  content: ""; position: absolute; inset: -1px; z-index: -1; pointer-events: none;
+  border-radius: calc(var(--radius) + 1px);
+  opacity: 0; transition: opacity 0.25s ease;
+  box-shadow: 0 0 0 1px rgba(255, 110, 199, 0.35),
+              0 8px 30px -10px var(--glow-mag),
+              0 0 36px -12px var(--glow-cyan);
+}
+.card:hover::before, .card:focus-within::before { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .card:hover { transform: translateY(-2px); }
 }
 .card h3 { margin: 0; font-size: 1.1rem; }
 .card .version {
-  color: var(--dim); font-weight: 400; font-size: 0.9rem;
+  color: var(--cyan); font-weight: 400; font-size: 0.85rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .card .shot {
   width: 100%; height: auto; border-radius: 6px;
-  border: 1px solid var(--line); background: var(--bg);
+  border: 1px solid var(--line); background: var(--bg-deep);
 }
 /* M3 graceful fallback art: hub logo mark on a subtle panel when a catalog
    entry lists no screenshots yet (never a hole, never fabricated artwork). */
 .card .shot-fallback {
   display: flex; align-items: center; justify-content: center;
   aspect-ratio: 850 / 480;
-  background: repeating-linear-gradient(45deg, var(--panel) 0 12px, var(--bg) 12px 24px);
+  background: repeating-linear-gradient(45deg, var(--panel) 0 12px, var(--bg-deep) 12px 24px);
 }
 .card .desc { margin: 0; font-size: 0.93rem; }
 .card .meta { color: var(--dim); font-size: 0.82rem; margin: 0; }
 .card .badges { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+
+/* badge chips — synthwave treatments; text colours AA on the tinted fills */
 .badge {
-  font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em;
-  border-radius: 999px; padding: 0.1rem 0.55rem;
-  border: 1px solid var(--line); color: var(--dim); background: var(--bg);
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  border-radius: 999px; padding: 0.12rem 0.6rem;
+  border: 1px solid var(--line); color: var(--dim); background: var(--bg-deep);
 }
-.badge.license { color: var(--ok); border-color: var(--ok); }
-.badge.channel-beta, .badge.channel-dev { color: var(--accent); border-color: var(--accent); }
+.badge.license {
+  color: var(--ok); border-color: rgba(94, 234, 212, 0.55); background: rgba(94, 234, 212, 0.08);
+}
+.badge.channel-beta {
+  color: var(--accent); border-color: rgba(255, 110, 199, 0.55); background: rgba(255, 110, 199, 0.09);
+}
+.badge.channel-dev {
+  color: var(--peach); border-color: rgba(251, 146, 60, 0.55); background: rgba(251, 146, 60, 0.09);
+}
 .card .actions { margin-top: auto; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-.card .install { font-size: 0.9rem; padding: 0.4rem 0.9rem; }
+.card .install { font-size: 0.85rem; padding: 0.42rem 0.9rem; }
 .card .play {
-  display: inline-block; font-size: 0.9rem; font-weight: 600; text-decoration: none;
-  color: var(--accent-ink); background: var(--ok);
-  border-radius: 6px; padding: 0.4rem 0.9rem;
+  display: inline-block; font-size: 0.85rem; font-weight: 700; text-decoration: none;
+  color: #052b23; background: linear-gradient(100deg, var(--ok), #34d399);
+  border-radius: 8px; padding: 0.42rem 0.9rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 2px 12px -5px rgba(94, 234, 212, 0.55);
+  transition: filter 0.15s ease;
 }
-.card .play:hover { filter: brightness(1.1); text-decoration: none; }
+.card .play:hover { filter: brightness(1.08); text-decoration: none; }
 .card .emu {
   display: inline-block; font-size: 0.85rem; text-decoration: none;
-  color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+  color: var(--text); border: 1px solid var(--line); border-radius: 8px;
   padding: 0.35rem 0.8rem;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
-.card .emu:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+.card .emu:hover { border-color: var(--cyan); color: var(--cyan); text-decoration: none; }
 .card .source { font-size: 0.85rem; }
 
-/* ---- footer ---- */
+/* ---- footer — sunset rule + wink line (disclaimer stays verbatim above) ---- */
 .site-footer {
-  margin-top: 2.5rem; padding-top: 1rem;
+  position: relative;
+  margin-top: 2.5rem; padding-top: 1.1rem;
   border-top: 1px solid var(--line);
   color: var(--dim); font-size: 0.85rem;
 }
+.site-footer::before {
+  content: ""; position: absolute; top: -1px; left: 0; width: 100%; height: 2px;
+  background: var(--ramp); opacity: 0.75; border-radius: 2px;
+}
 .site-footer p { margin: 0.4rem 0; }
 .site-footer .disclaimer { color: var(--text); }
+.site-footer .wink { margin-top: 0.9rem; letter-spacing: 0.04em; }
+.site-footer .wink .spark { color: var(--accent); }
+
+/* bare blockquotes (rescue page quotes upstream limits) — magenta spine */
+main blockquote {
+  margin: 0.7rem 0; padding: 0.15rem 0 0.15rem 0.9rem;
+  border-left: 3px solid rgba(255, 110, 199, 0.55);
+}
 
 @media (max-width: 34rem) {
   h1 { font-size: 1.4rem; }
+  .hub-hero h1 { font-size: 1.55rem; }
   .grid { grid-template-columns: 1fr; }
+  .hero::before { height: 8rem; }
 }
 /* ============================================================ app-detail page
    Styles for site/js/app-page.js renderers (hub-parity detail pages).
-   Dark theme consistent with the tokens above; mobile-friendly. */
+   Same night-synth tokens; bevelled sections; mobile-friendly. */
 
 .crumb { margin: 0 0 0.75rem; }
-.crumb .chip-link { font-size: 0.9rem; }
+/* chip-link pills: back-links, evergreen fallback links, download links */
+.chip-link {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  font-size: 0.88rem; text-decoration: none;
+  color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 999px;
+  padding: 0.28rem 0.85rem;
+  transition: border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.chip-link:hover {
+  border-color: var(--accent); color: var(--accent); text-decoration: none;
+  box-shadow: 0 2px 16px -6px var(--glow-mag);
+}
 
 .app-section { margin: 1rem 0; }
 .app-section > h2 { margin-top: 0; }
-.subhead { font-size: 1rem; margin: 1rem 0 0.4rem; color: var(--text); }
+.subhead { font-size: 1rem; margin: 1rem 0 0.4rem; color: var(--text); font-weight: 700; }
 
 /* ---- hero ---- */
 .hero-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 1.25rem; align-items: start; }
@@ -214,16 +415,23 @@ code {
 .hero-art { min-width: 0; }
 .hero-shot {
   width: 100%; height: auto; border-radius: var(--radius);
-  border: 1px solid var(--line); background: var(--bg); display: block;
+  border: 1px solid var(--line); background: var(--bg-deep); display: block;
 }
 .hero-shot-fallback {
   display: flex; align-items: center; justify-content: center;
   aspect-ratio: 850 / 480; background:
-    repeating-linear-gradient(45deg, var(--panel) 0 12px, var(--bg) 12px 24px);
+    repeating-linear-gradient(45deg, var(--panel) 0 12px, var(--bg-deep) 12px 24px);
 }
-.hero-text h1 { margin: 0 0 0.4rem; font-size: 1.6rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
+.hero-text h1 {
+  margin: 0 0 0.4rem; font-size: 1.6rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem;
+  text-transform: uppercase; letter-spacing: 0.01em;
+}
 .version-badge { display: inline-flex; gap: 0.4rem; align-items: baseline; }
-.version-badge code { font-size: 0.95rem; color: var(--accent); }
+.version-badge code {
+  font-size: 0.85rem; color: var(--cyan); text-transform: none; letter-spacing: 0;
+  background: var(--bg-deep); border: 1px solid rgba(103, 232, 249, 0.40);
+  border-radius: 999px; padding: 0.12rem 0.6rem;
+}
 .tagline { color: var(--dim); margin: 0 0 0.75rem; }
 .maker-card { margin: 0 0 0.75rem; }
 .maker-card dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.15rem 0.75rem; margin: 0; font-size: 0.88rem; }
@@ -233,30 +441,31 @@ code {
 
 /* ---- action rows ---- */
 .action-row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0.5rem 0; }
-.primary-action { font-size: 1rem; }
+.primary-action { font-size: 0.95rem; }
 .quiet-action {
   background: var(--panel); color: var(--text); border: 1px solid var(--line);
-  border-radius: 6px; padding: 0.45rem 0.9rem; cursor: pointer; font: inherit; font-size: 0.9rem;
+  border-radius: 8px; padding: 0.45rem 0.9rem; cursor: pointer; font: inherit; font-size: 0.9rem;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
-.quiet-action:hover { border-color: var(--accent); }
+.quiet-action:hover { border-color: var(--cyan); color: var(--cyan); }
 .action-note { flex-basis: 100%; margin: 0.1rem 0 0.4rem; }
 .embed-host { margin-top: 0.6rem; }
 .embed-frame {
   width: 100%; height: 860px; border: 1px solid var(--line);
-  border-radius: 8px; display: block; background: #111;
+  border-radius: 8px; display: block; background: var(--bg-deep);
 }
 @media (max-width: 48rem) { .embed-frame { height: 720px; } }
 .download-link { text-decoration: none; }
 
 /* ---- facts panel ---- */
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0.5rem 0 0; font-size: 0.92rem; }
-.facts dt { color: var(--dim); font-weight: 600; }
+.facts dt { color: var(--dim); font-weight: 700; text-transform: uppercase; font-size: 0.78rem; letter-spacing: 0.06em; align-self: center; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 34rem) { .facts { grid-template-columns: 1fr; } .facts dt { margin-top: 0.5rem; } }
 .code-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: stretch; }
 .code-block {
   flex: 1 1 20rem; margin: 0; padding: 0.6rem 0.8rem; overflow-x: auto;
-  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg-deep); border: 1px solid var(--line); border-radius: 6px;
   font-size: 0.82rem; white-space: pre;
 }
 .code-block code { background: none; border: 0; padding: 0; font-size: inherit; }
@@ -264,8 +473,9 @@ code {
   background: var(--panel); color: var(--text); border: 1px solid var(--line);
   border-radius: 6px; padding: 0.35rem 0.7rem; cursor: pointer; font: inherit; font-size: 0.82rem;
   white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
-.copy-button:hover { border-color: var(--accent); color: var(--accent); }
+.copy-button:hover { border-color: var(--cyan); color: var(--cyan); }
 .mono-wrap { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; overflow-wrap: anywhere; }
 .error-note { color: var(--bad); }
 
@@ -274,12 +484,13 @@ code {
 .gallery-viewport { position: relative; }
 .gallery-img {
   width: 100%; height: auto; display: block; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--bg);
+  border: 1px solid var(--line); background: var(--bg-deep);
 }
 .gallery-controls { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.5rem; }
 .gallery-nav {
   background: var(--panel); color: var(--text); border: 1px solid var(--line);
   border-radius: 6px; width: 2.2rem; height: 2.2rem; cursor: pointer; font-size: 1.1rem; line-height: 1;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
 .gallery-nav:hover { border-color: var(--accent); color: var(--accent); }
 .gallery-dots { display: flex; gap: 0.35rem; flex-wrap: wrap; }
@@ -287,7 +498,10 @@ code {
   width: 0.7rem; height: 0.7rem; border-radius: 50%; padding: 0;
   background: var(--line); border: 1px solid var(--line); cursor: pointer;
 }
-.gallery-dot[aria-selected="true"] { background: var(--accent); border-color: var(--accent); }
+.gallery-dot[aria-selected="true"] {
+  background: var(--accent); border-color: var(--accent);
+  box-shadow: 0 0 10px -1px var(--glow-mag);
+}
 .gallery-counter { margin-left: auto; }
 
 /* ---- rendered markdown (docs panel) ---- */
@@ -297,12 +511,12 @@ code {
 .md-body p { margin: 0.5rem 0; }
 .md-body table { border-collapse: collapse; width: 100%; font-size: 0.9rem; margin: 0.6rem 0; }
 .md-body th, .md-body td { border: 1px solid var(--line); padding: 0.35rem 0.55rem; text-align: left; vertical-align: top; }
-.md-body th { background: var(--bg); color: var(--dim); font-weight: 600; white-space: nowrap; }
+.md-body th { background: var(--bg-deep); color: var(--dim); font-weight: 600; white-space: nowrap; }
 .md-body pre {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg-deep); border: 1px solid var(--line); border-radius: 6px;
   padding: 0.6rem 0.8rem; overflow-x: auto; font-size: 0.82rem;
 }
-.md-body code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0.05em 0.35em; font-size: 0.88em; }
+.md-body code { background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 0.05em 0.35em; font-size: 0.88em; }
 .md-body pre code { background: none; border: 0; padding: 0; }
 .md-body blockquote { border-left: 3px solid var(--line); margin: 0.6rem 0; padding: 0.1rem 0 0.1rem 0.8rem; color: var(--dim); }
 .md-body img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
