@@ -45,11 +45,12 @@ class ValidatorTestCases(unittest.TestCase):
         self.assertIn("2 firmware entries", result.stdout)
 
     def test_default_target_is_site_catalog(self):
-        # The committed seed catalog (empty firmwares list) must validate too.
+        # The committed site catalog must validate at any time — its firmware
+        # count changes on every release (CI-regenerated), so never hard-code it.
         result = run_validator()
         self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
         self.assertIn("site/catalog.json", result.stdout)
-        self.assertIn("0 firmware entries", result.stdout)
+        self.assertIn("OK", result.stdout)
 
     def test_quiet_mode_prints_nothing_on_success(self):
         result = run_validator("--quiet", str(FIXTURES / "catalog.valid.json"))
