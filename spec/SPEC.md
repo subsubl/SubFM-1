@@ -604,3 +604,88 @@ map here.
 ---
 
 *End of specification. Amendments require a PR editing this file with a rationale block.*
+
+---
+
+## Addendum — tree ratifications, single-source-of-truth decision & errata
+### (ratified 2026-12-23 by owner/orchestrator)
+
+> Appended in response to the independent verification report
+> (`SubFM-1-verify/VERIFICATION-REPORT.md`, defects M6/M7/C5). This addendum is
+> strictly ADDITIVE: nothing in §§1–13 above was rewritten, edited or deleted.
+> Future changes to ratified paths follow the same rule as always — a PR editing
+> this file with a rationale block.
+
+### A. Paths ratified beyond the §3 tree
+
+**A.1 — delivered extras (ratified here):**
+
+| Path | One-line justification |
+|------|------------------------|
+| `spec/` | home of this SPEC; the directory also holds a `HANDOFF.md` mirror — see decision B below |
+| `research/` | `ecosystem-recon.md` + `technical-deep-dive.md`: the research trail behind decisions D1–D7 and the identity course-correction; kept for auditability, never deployed |
+| `tests/` | `test_validator.py` + `fixtures/`: the unit suite for `tools/validate_catalog.py` sanctioned by HANDOFF T5; every fixture is obviously fake and documented as such (fixtures README) |
+| `site/data/` | `bootloader-fm1.boot`, `bootloader-smk37.boot` + upstream `NOTICE.md` + `SUBFM1-NOTE.md`: the m-bootloader v3.1 (MIT) fixture set for flasher tests; hashes independently verified byte-identical against the upstream release SHA256SUMS; the deviation is flagged in-repo (`SUBFM1-NOTE.md`) and owner-signed per mission context; nothing loads these files at runtime |
+| `docs/VERIFY-EVIDENCE.md` | the executed negative-test / audit / rehearsal evidence record AC-9 requires (commands + verbatim outputs + exit codes); created by the verify-minors work order |
+
+**A.2 — paths other SPEC sections already mandate but the §3 tree omits
+(ratified here so §3 stops contradicting §6/§9/§11):**
+
+| Path | Mandated by |
+|------|-------------|
+| `docs/IDENTITIES.md` | §11 — the identity ledger (claims, evidence, collision-gate usage) |
+| `docs/catalog.schema.json` | §6 — the JSON Schema `make_catalog.py`/CI validate against |
+| `site/flasher/LICENSE` | §9 — vendoring hygiene: upstream MIT license beside the vendored code |
+| `apps/twoop/screen.png`, `apps/twoop/scripts/hello.txt` | AC-1's assets-under-a-declared-app-dir clause; host-render evidence feeding the site card (§8/AC-6) |
+
+No §3 path was removed by this addendum; the tree above stands as written, with
+these paths added to it.
+
+### B. Single-source-of-truth decision: HANDOFF.md
+
+Three copies of `HANDOFF.md` exist and are byte-identical
+(sha256 `a3250c0010875e3ee1ec3728446fa4bd4c63c391ef80f2879843a07b2027fa07`,
+verified 2026-12-23):
+
+1. **repo-root `HANDOFF.md` — CANONICAL.** This is where §3's tree places it and
+   where every in-repo reference resolves.
+2. `spec/HANDOFF.md` — a redundant in-repo mirror introduced while seeding the
+   master documents. **Recommendation: delete it in a future owner-approved
+   cleanup PR.** It is NOT deleted here: this addendum deletes nothing, and a
+   deletion deserves its own reviewable change.
+3. `~/workspace/SubFM-1/HANDOFF.md` (outside the repo) — the drafting master
+   used during execution. **Demoted to convenience mirror:** edits go to the
+   repo-root copy via PR first; the workspace copy is refreshed FROM the repo,
+   never the reverse.
+
+Rule of thumb: *the repository root copy is the only authoritative HANDOFF;
+mirrors are downstream.*
+
+### C. Errata & supersessions (text above unchanged; these clarify intent)
+
+- **AC-5 erratum.** The literal command `tools/new_app.py scaffold demo` cannot
+  work as written: the scaffolder requires the identity root. True invocation:
+  `python3 tools/new_app.py scaffold demo --identity FM-1_NN` where NN is an
+  UNUSED two-digit root (check first with
+  `python3 tools/make_catalog.py --check-identities FM-1_NN0 … FM-1_NN9`).
+  `new_app.py` now exits 2 printing exactly this guidance when the flag is
+  omitted (commit `5f3e627`); AC-5's substance — the skeleton builds and
+  installs once its metadata placeholders are filled — is unchanged.
+- **Identity examples superseded.** §6's worked example and AC-4's `FM-1_941` /
+  `FM-1_94Y` predate the owner-directed course-correction: the `FM-1_94x` block
+  is taken on the live hub catalog (sloopDX, Bytemania; named claimants and
+  evidence in `docs/IDENTITIES.md`). The shipped family is `FM-1_65x`
+  (TWOOP releases as `FM-1_651`). AC-4's operative clause — identity per
+  `app.json` — is unchanged and holds.
+- **§7.1 build delegation superseded.** Delivery delegates the actual build to
+  the reviewed, attested `zvenson/fm1-build@v1` reusable workflow (recorded pin
+  `5ba8c359b1744cc53c4530b15eff52d0d5c1255b` + a drift-alert job) instead of
+  running §7.1's steps inline; adds three jobs beyond spec (identity collision
+  gate, builder-pin drift alert, T1b upstream-reachability probe). Functional
+  requirements are unchanged; the reusable-workflow input boundary is audited
+  in `docs/VERIFY-EVIDENCE.md` §1.
+- **Catalog schema extensions.** `play_url` / `sim_url` / `emulator_fallback`
+  are optional entry fields legal under §6's `additionalProperties: true`;
+  `docs/catalog.schema.json` documents them. The §6 required-set is unchanged.
+
+*End of addendum.*
