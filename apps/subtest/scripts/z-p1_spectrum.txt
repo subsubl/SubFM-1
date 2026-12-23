@@ -1,0 +1,46 @@
+# SUBTEST F1 spectrum-during-sweep proofs — the analytic bar surfaces driven ONLY by taps
+# off the engine's own published state (pub_inc-derived frequency + the smoothed envelope),
+# never by any room measurement: the panel says WHAT WE SEND, and this script proves the
+# pictures. Surfaces: (a) the status rail REPLACES the progress gauge while a sweep RUNS —
+# the tallest bar IS the position; (b) the SWEEP-page glyph rises bars in front of the
+# trajectory ghost (curve kept as the map, dot kept, edge labels reseated clear).
+# ANIM-OFF EQUIVALENCE, proven on pixels: the bar-height model is a PURE function of
+# published state (no animation clock, no easing table enters it — mirrored in the suites),
+# so the settled-idle glyph under ANIM OFF (S10) must equal the settled-idle glyph under
+# ANIM ON (S9) EXACTLY — the gallery audit diffs those two frames (max-abs-diff == 0 in
+# the bar field). The long 15000->22000 gap is deliberate: the release settle must reach
+# EXACT zero before the comparison frames (bounded-settle doctrine; measured, not assumed).
+# Panels only (same MIDI guard as hello.txt). Sweep duration pre-set short (~4.05 s decade)
+# via KNOB4 = 106 detents so one PLAY fills the frame budget.
+6000 enc 5 42        # play layer: KNOB4 64 -> 106 => sweep duration ~4.05 s (short decade)
+6400 enc 4 16        # pattern knob 10 -> 26 = SWEEP zone (silent swap; engine stopped)
+7000 btn 12          # PLAY: the sweep fires from 20 Hz and climbs the decade
+7600 shot            # S1: rail spectrum early (~35 Hz — peak bar far left, 'WHAT WE SEND')
+8400 shot            # S2: rail spectrum climbing
+9200 shot            # S3: rail spectrum mid-decade
+10000 shot           # S4: rail spectrum late-mid
+10600 shot           # S5: final fade — envelope dropping, bars shrinking (energy made visible)
+11400 btn 3          # SEL: menu opens over the (now musically stopped) sweep — sound law:
+                     #     the menu never cuts anything, and here there is nothing left to cut
+11800 enc 4 1        # -> TONE
+12200 enc 4 1        # -> SWEEP page
+12600 shot           # S6: glyph, stopped: curve + end dot, bar presence stubs, caption legible
+13000 btn 12         # re-fire the sweep UNDER the open menu (house law: sound runs underneath)
+13600 shot           # S7: glyph LIVE — bars rising with the sounding frequency (the 100 ms
+                     #     poll keeps the picture honest against what the ear hears)
+14200 shot           # S8: glyph LIVE late-sweep — the SUN peak bar has walked right
+15000 btn 8          # HOME: the bounded fade stops the sweep (global law)
+22000 shot           # S9: glyph settled-idle, ANIM ON — long settle: envelope snapped to
+                     #     EXACT zero; bars are presence stubs only (comparison frame A)
+22400 enc 4 1        # -> BURST   \ the ANIM-OFF navigation begins (DISPLAY page)
+22800 enc 4 1        # -> NOISE    |
+23200 enc 4 1        # -> IMD      |
+23600 enc 4 1        # -> DISPLAY  |
+24000 enc 3 -1       # ANIMATION -> OFF (row 0; the reduced-motion pref snaps every animation)
+24400 enc 5 1        # -> IMD      \ the way back to the SWEEP page
+24800 enc 5 1        # -> NOISE    |
+25200 enc 5 1        # -> BURST    |
+25600 enc 5 1        # -> SWEEP   /
+26200 shot           # S10: glyph settled-idle, ANIM OFF — the bar field MUST equal S9's
+                     #      exactly (comparison frame B; numpy max-abs-diff == 0 in the audit)
+26800 end

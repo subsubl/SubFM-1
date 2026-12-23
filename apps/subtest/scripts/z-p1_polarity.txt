@@ -1,0 +1,63 @@
+# SUBTEST R1/R5 proofs — ONE-control polarity invert (the click-free crossfade, detector-
+# gated) + noise-band preset switching (dip-through swaps on a running engine). Panels only
+# (same MIDI guard as hello.txt). The tone parks on the 80 Hz upper-register anchor (D#5,
+# bit 22 -> KN[0]=76 -> 79.3 Hz, within the ratified 1.5% landing budget) so the A/B listen
+# happens at a real crossover-region frequency, exactly the R1 workflow.
+# AUDIO PRECEDENCE: the invert never steps the waveform. flg_pol flips at the block rate and
+# the ISR carries pol_g +32768 <-> -32768 through zero as a bounded slstep crossfade
+# (POL_SLEW 9: largest gain step 128 LSB/sample => output excursion <= |v|/256 <= 128 LSB at
+# full scale — a QUARTER of the 512-LSB JUMP detection floor, arithmetic proved in app.c and
+# mirrored in the suites). glitch_detect MUST return zero defect classes across every flip
+# window below; a single JUMP finding here fails the wave.
+# Band presets ride the same doctrine: the mailbox swap lands ONLY at envelope-zero moments
+# (a running engine dips through — P2 taste, the EV_MNOTE precedent), alphas glide (C5), and
+# the generator-derived crest compensation holds the level target per preset (sim-gated).
+# Buttons: SEL=3, EDIT=6 (deep-link: jumps to the voice you're hearing), HOME=8, PLAY=12.
+# Encoders in-menu: KNOB1=2 cursor, KNOB2=3 adjust, KNOB3=4 page forward, KNOB4=5 page back.
+# In-play-layer: KNOB3=4 pattern/zone knob, KNOB4=5 context knob.
+6000 keys 0x400000   # D#5 upper anchor: KN[0] = 76 (~79.3 Hz — the crossover-region park)
+6400 keys 0x0        # release (anchor semantics: the position persists until HOME)
+6800 btn 12          # PLAY: SINE at the anchor (gentle default level)
+7600 shot            # P1: normal polarity, tone running (readout ~79.3 Hz)
+8000 btn 3           # SEL: menu opens OVER the running tone (house law: sound keeps running)
+8400 enc 4 1         # -> TONE        \ eight single-detent hops (one detent = one intention:
+8800 enc 4 1         # -> SWEEP       |  the fold rule — magnitude never stacks into hops)
+9200 enc 4 1         # -> BURST       |
+9600 enc 4 1         # -> NOISE       |
+10000 enc 4 1        # -> IMD         |
+10400 enc 4 1        # -> DISPLAY     |
+10800 enc 4 1        # -> INFO        |
+11200 enc 4 1        # -> POLARITY   /  (the appended guide tail begins)
+11600 shot           # P2: POLARITY page — TONE AT linked row, METHOD, the ONE control, TEST
+12000 enc 2 2        # cursor -> row 2 (POLARITY / INVERT)
+12400 enc 3 1        # FLIP: flg_pol=1 — the ISR crossfade glide carries it (bounded, proved)
+12800 shot           # P3: row reads 180 DEG; the tone is STILL RUNNING (A/B context kept)
+14000 shot           # P4: crossfade long settled — inverted polarity now sounding
+14400 enc 3 -1       # flip back: 0 DEG
+15200 shot           # P5: settled normal again (two-way, both directions glided)
+15600 enc 4 1        # -> PHASE page: the SHARED mailbox view (one canonical state...)
+16000 shot           # P6: ...INVERT reads 0 DEG here too — two views, no divergence possible
+16400 enc 5 1        # -> POLARITY (back; state coherent across every view of it)
+16800 btn 3          # SEL: close the menu — play layer, the tone still sounding
+17200 enc 4 68       # play layer: pattern knob 10 -> 78 = NOISE zone. The RUNNING engine
+                     #     dips through the swap (established, detector-proven machinery)
+18200 shot           # P8: noise sounding on the FULL legacy band path (frozen-contract path)
+18600 btn 3          # SEL: menu opens over the running noise (last page retained: POLARITY)
+19000 btn 6          # EDIT deep-link: jump to the voice you're hearing -> the NOISE page
+                     #     (cursor lands on row 0 = BAND). One press beats nine hops — and it
+                     #     exercises the deep-link button on a non-default voice while at it
+19400 shot           # P9: NOISE page — BAND row (FULL), BANDWIDTH live below it
+19800 enc 3 1        # BAND -> WOOFER (40-200 Hz preset): the running noise DIPS through the
+                     #     swap; KNOB4 snaps to the preset's top edge (glide-mediated anchor write)
+20200 shot           # P10: row reads WOOFER; BANDWIDTH shows the snapped corner (~198 Hz)
+21000 enc 3 1        # -> DEEP (20-60 Hz preset)
+21400 shot           # P11: DEEP — corner snapped to ~60 Hz
+22200 enc 3 1        # -> XOVER (60-120 Hz preset)
+22600 shot           # P12: XOVER — corner snapped to ~120 Hz
+23400 enc 3 1        # clamp probe: past XOVER the row STAYS XOVER (mx = 3; visible refusal)
+23800 shot           # P13: still XOVER — designed state, not a bug (house culture)
+24200 enc 3 -3       # back down through DEEP to FULL
+25000 shot           # P14: FULL restored; the corner knob is NOT yanked back (presets land
+                     #      edges, trims stay live — the documented limitation, visible here)
+25400 btn 8          # HOME: silence-with-fade (cleanup; the global law, as always)
+26400 end
