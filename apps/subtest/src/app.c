@@ -107,6 +107,12 @@ static volatile uint32_t pub_bu;                      /* burst cycles completed 
                                                          exact phase-wrap counter, published as-is)      */
 static volatile uint32_t load_peak;                   /* the longest app_audio call, in timer ticks */
 static volatile uint32_t midi_inc_ovr, midi_lvl_ovr;  /* experimental MIDI mailboxes: main writes, ISR reads */
+/* P1 wave flag mailboxes (R1/R2/R3/R5): single writer = main loop (UI rows), single reader =
+ * ISR at block rate. Aligned u32 stores, house concurrency pattern (docs/RULES.md). They carry
+ * SETUP STATE, not performance events: the polarity flip is glide-mediated inside the ISR
+ * (C5), the band preset swaps filter state at envelope zero via EV_BAND (P2 taste). */
+static volatile uint32_t flg_pol;                     /* polarity invert: 0 = normal, 1 = inverted   */
+static volatile uint32_t flg_band;                    /* noise band preset: 0 FULL .. 3 XOVER        */
 
 #define Z_SINE 0u
 #define Z_SWEEP 1u
@@ -500,6 +506,17 @@ typedef struct {
     int32_t g_pat;                  /* pattern envelope Q15: sweep fades, burst shaping */
     int32_t na, na_tgt;             /* noise one-pole alpha Q15, slewed (C5 strict) */
     int32_t nc, nc_tgt;             /* noise crest compensation Q4, slewed (C5 strict) */
+    /* ---- P1 wave engine state (masterplan R1/R3/R5; all changes glide-mediated, C5) ---- */
+    int32_t pol_g, pol_tgt;         /* R1 polarity crossfade gain Q15: rests at +32768 (m15 identity:
+                                       m15(v,32768) == v exactly => the uninverted path is BYTE-IDENTICAL
+                                       to the frozen contract by construction, not by luck); flips glide
+                                       +32768 <-> -32768 through zero (short crossfade, no mid-cycle step) */
+    uint8_t band;                   /* R3/R5 noise band preset latched 0..3 (mailbox flg_band, dip-gated:
+                                       the swap lands ONLY at envelope-zero moments — zone_reset syncs
+                                       it from the mailbox and clears nhp; running engines dip through,
+                                       stopped ones land silently, in-flight transients defer) */
+    int32_t nhp;                    /* band high-pass companion-LP state (subtraction form: v = x - nhp) */
+    int32_t nahp, nahp_tgt;         /* band high-pass alpha Q15, slewed (C5 strict); 0 = FULL bypass */
     int32_t ks[NP];                 /* knobs, smoothed Q16 (block rate) */
     uint8_t st;                     /* ST_* */
     uint8_t zone, zone_next;        /* current pattern, pattern the dip is headed for */
@@ -542,6 +559,13 @@ static eng_t E;
 #define LVL_SLEW 9                         /* gain glide: >>9 => tau ~11.6 ms; max 64 LSB/sample,
                                               far below the JUMP detection floor — knob steps cannot click */
 #define COEF_SLEW 6                        /* noise coefficient slew: tau ~1.2 ms */
+#define POL_SLEW 9                         /* R1 polarity crossfade slew: tau ~11.6 ms. First glide
+                                              step is the largest: 65536>>9 = 128 LSB of gain per
+                                              sample, so the gain-induced output excursion is bounded
+                                              by |v|*128/32768 = |v|/256 <= 128 LSB at full scale —
+                                              a QUARTER of the 512-LSB JUMP detection floor, and the
+                                              gain itself is continuous (no mid-cycle sign step ever
+                                              exists). Mirror-proved in the suites. */
 #define SIL 2                              /* glide snap threshold: below this the value settles exactly */
 
 #ifdef SUBTEST_TRACE
@@ -553,13 +577,15 @@ static void tr_dump(const eng_t *e, const char *why)
 {
     fprintf(stderr, "[tr %s] st=%u zone=%u trim=%d mf=%u ml=%u kn=[%d,%d,%d,%d] "
                     "inc=%u tgt=%u gp=%d gr=%d gl=%d na=%d nc=%d "
-                    "sw=%u/%u/%u bu=%u/%u dip=%u/%u hm=%u rng=%08x ny=%d ph=%u ph2=%u\n",
+                    "sw=%u/%u/%u bu=%u/%u dip=%u/%u hm=%u rng=%08x ny=%d ph=%u ph2=%u "
+                    "pol=%d bd=%u nhp=%d nah=%d\n",
             why, e->st, e->zone, e->trim, e->mf_act, e->ml_act,
             (int)(e->ks[0] >> 16), (int)(e->ks[1] >> 16), (int)(e->ks[2] >> 16), (int)(e->ks[3] >> 16),
             e->inc, e->inc_tgt, e->g_pat, e->g_run, e->g_lvl, e->na, e->nc,
             e->sw_pos, e->sw_den, e->sw_n, e->bu_wraps, e->bu_tgt,
             e->dip_q8, e->dip_step, e->hm_q8,
-            e->rng, e->ny, e->ph, e->ph2);
+            e->rng, e->ny, e->ph, e->ph2,
+            e->pol_g, e->band, e->nhp, e->nahp);
 }
 #endif
 
@@ -615,6 +641,11 @@ static void zone_reset(eng_t *e)
     e->sw_pos = 0; e->sw_err = 0; e->sw_n = 0; e->sw_top = 0xFFFFFFFFu;
     e->bu_wraps = 0; e->bu_n = 0; e->bu_ph = 0;
     e->rng = NOISE_SEED; e->ny = 0;          /* fixed seed: reproducible renders (README evidence) */
+    e->nhp = 0;                              /* P1: band companion-LP state restarts clean per trigger */
+    /* P1 band sync lands HERE (not at request time): zone_reset is the single envelope-zero
+     * moment on every path -- trigger, silent zone swap, dip completion -- so the subtraction-
+     * form handover (v = x - nhp) can never step. Band 0 keeps nhp unused: frozen-path neutral. */
+    e->band = (uint8_t)(flg_band & 3u);
 }
 static void begin_run(eng_t *e)
 {
@@ -732,7 +763,33 @@ static void block_update(eng_t *e)
     /* noise coefficient targets follow the bandwidth knob; the per-sample slew makes
      * the change a glide, never a step (C5 strict reading) */
     e->na_tgt = (int32_t)NBW[k4];
-    e->nc_tgt = (int32_t)COMPN[k4];
+    /* ---- P1 wave control plane (R1 polarity / R3+R5 bands): mailboxes in, glides out ---- */
+    e->pol_tgt = flg_pol ? -32768 : 32768;      /* ONE control, two states; the per-sample
+                                                   crossfade carries every flip (C5 strict) */
+    if (e->g_run <= 0) e->pol_g = e->pol_tgt;   /* silent-state priming: same doctrine as inc */
+    /* R3/R5 band preset: the mailbox IS the canonical request; zone_reset syncs e->band at
+     * the next envelope-zero moment. This block only decides WHEN that moment arrives:
+     * a RUNNING engine dips through the swap (P2 taste, the EV_MNOTE dip-to-self precedent),
+     * a STOPPED one lands silently, and every other state (releases, dips, HOME fades)
+     * DEFERS — notably ST_REL must NOT dip, or tweaking a preset mid-release would
+     * resurrect an engine the owner just stopped; it lands silently when the fade ends.
+     * The condition re-checks every block and cannot restart a dip that is already flying. */
+    if ((flg_band & 3u) != (uint32_t)e->band) {
+        if (e->st == ST_RUN) start_dip(e, e->zone);
+        else if (e->st == ST_STOP && e->g_run <= 0) { e->band = (uint8_t)(flg_band & 3u); e->nhp = 0; }
+    }
+    if (e->band) {
+        e->nahp_tgt = (int32_t)BAND_HP_A[e->band - 1u];
+        /* Crest correction for the high-pass stage: the subtraction-form HP breaks
+         * COMPN's closed form, so the generator-derived BAND_ADJ factor restores the
+         * same RMS target at every preset (simulation-gated by gen_tables invariants).
+         * Product proof: COMPN <= 200 (Q4) x BAND_ADJ <= 5134 (Q12) + 2048 = 1.03M,
+         * >> 12 => nc <= 251: int32-safe with three orders of magnitude to spare. */
+        e->nc_tgt = (int32_t)(((uint32_t)COMPN[k4] * (uint32_t)BAND_ADJ[e->band - 1u] + 2048u) >> 12);
+    } else {
+        e->nahp_tgt = 0;
+        e->nc_tgt = (int32_t)COMPN[k4];
+    }
 }
 
 /* ================================================================================================================
@@ -788,6 +845,16 @@ static void app_audio(int32_t *out, uint32_t n)
             int32_t d = e->g_lvl_tgt - e->g_lvl;
             if (d > -SIL && d < SIL) e->g_lvl = e->g_lvl_tgt;
             else e->g_lvl += slstep(d, LVL_SLEW);
+        }
+        /* R1 polarity crossfade (C5 strict): the same minimum-step slew rule carries
+         * every flip. pol_g rests at +32768 where m15(v, 32768) == v EXACTLY (the
+         * product is a multiple of 2^15), so the resting path is byte-identical to
+         * the frozen contract; flips traverse +32768 -> -32768 through zero as a
+         * short crossfade (POL_SLEW 9: tau ~11.6 ms), never a mid-cycle sign step. */
+        {
+            int32_t d = e->pol_tgt - e->pol_g;
+            if (d > -SIL && d < SIL) e->pol_g = e->pol_tgt;
+            else e->pol_g += slstep(d, POL_SLEW);
         }
         if (e->st == ST_STOP && e->g_run <= 0) {     /* idle: explicit zeros, full fill (P1/P3) */
             out[2u * i] = 0;
@@ -884,12 +951,43 @@ static void app_audio(int32_t *out, uint32_t n)
              * more than one pole; the measured spectrum in the README says what this
              * actually is). Overflow proof: the filter is a convex combination of past
              * inputs, so |ny| <= 32768 and |x - ny| <= 65535; 65535 * 32767 =
-             * 2,147,417,985 < INT32_MAX with 65,662 to spare — the product fits int32. */
-            e->ny += ((x - e->ny) * e->na) >> 15;
+             * 2,147,385,345 < INT32_MAX with 98,302 to spare — the product fits int32.
+             * P1 band presets (R3/R5) prepend a subtraction-form high-pass — a companion
+             * one-pole tracks the programme and the DIFFERENCE passes: identical transfer
+             * function to the pole form, states provably bounded (|nhp| <= 32768, hence
+             * |vv| = |x - nhp| <= 65535, companion product carries the SAME 98,302-margin
+             * proof as above). The widened second pole sees |vv - ny| <= 131070 (both
+             * operands bounded by 65535), whose int32 product WOULD wrap (4.29e9 >
+             * INT32_MAX) — so it routes through the house m15() int64 idiom instead;
+             * its result <= 131066 fits int32, and ny stays a contraction bounded by
+             * max|vv|. Band 0 runs the legacy literal expression below UNCHANGED: the
+             * frozen-contract path is preserved by construction, and band transitions
+             * only ever land at envelope-zero moments (zone_reset clears nhp beside the
+             * band sync), so no state ever crosses over. */
+            if (e->band) {
+                /* coefficient glide FIRST (C5 strict): nahp rides the same slstep rule
+                 * as na/nc — band switches land at envelope-zero, but the alpha itself
+                 * still travels as a glide, never a step (stale-value carryover between
+                 * presets is carried, not jumped) */
+                int32_t dh = e->nahp_tgt - e->nahp;
+                if (dh > -SIL && dh < SIL) e->nahp = e->nahp_tgt;
+                else e->nahp += slstep(dh, COEF_SLEW);
+                e->nhp += ((x - e->nhp) * e->nahp) >> 15;
+                {
+                    int32_t vv = x - e->nhp;                 /* |vv| <= 65535, proven above */
+                    e->ny += m15(vv - e->ny, e->na);         /* int64 idiom: int32 would wrap */
+                }
+            } else {
+                e->ny += ((x - e->ny) * e->na) >> 15;
+            }
             /* Crest compensation restores the RMS target at every bandwidth
-             * (generator-derived closed form, Q4): |ny| * nc <= 32768 * 200 = 6.5M,
-             * comfortably int32. Post-compensation RMS ~8192 => 3-sigma crests
-             * ~24576 stay under full scale: no clipping by construction at 0 dB. */
+             * (generator-derived closed form, Q4; P1: BAND_ADJ-corrected for the
+             * high-pass stage, simulation-gated by gen_tables invariants — the
+             * runtime formula IS the simulated one, +/-1 Q4 rounding). Bound:
+             * |ny| <= 65535 (banded) x nc <= 251 => 16.4M, comfortably int32;
+             * FULL band keeps |ny| <= 32768 x nc <= 200 = 6.5M as before.
+             * Post-compensation RMS ~8192 => 3-sigma crests ~24576 stay under
+             * full scale: no clipping by construction at 0 dB. */
             s = (e->ny * e->nc) >> 4;
         } else if (e->zone == Z_IMD) {
             /* Dual-tone intermodulation disclosure probe (SMPTE-style): f1 = the knob
@@ -903,10 +1001,13 @@ static void app_audio(int32_t *out, uint32_t n)
             s = sst_sin(e->ph);
         }
         /* envelope composition: every intermediate is <= 32768 * 32768 >> 15 = 32768
-         * (int32 safe by the m15 operand proof above) */
+         * (int32 safe by the m15 operand proof above). P1 adds the polarity gain:
+         * |pol_g| <= 32768 keeps the same bound; m15's int64 intermediate absorbs the
+         * product, and m15(v, 32768) == v EXACTLY makes the resting path transparent. */
         v = m15(s, e->g_pat);
         v = m15(v, e->g_run);
         v = m15(v, e->g_lvl);
+        v = m15(v, e->pol_g);          /* R1: unity at rest (byte-identical), signed crossfade in flight */
         {
             int16_t xl = sat16(v);
             {   /* envelope telemetry for the speakers: a max, nothing else. Two integer ops per
@@ -1968,7 +2069,13 @@ typedef struct {
     uint8_t  ui_page;                /* last menu page */
     uint8_t  ui_cur;                 /* cursor row within that page */
     uint8_t  ui_vals[3];             /* animation / backdrop / palette */
-    uint8_t  reserved;               /* zero-filled: alignment + future use */
+    /* P1 wave setup: bit0 = polarity invert (R1), bits1-2 = noise band preset (R3/R5,
+     * 0=FULL..3=XOVER), bits3-7 = zero (future). The field was 'reserved' (zero-filled);
+     * EPOCH stays 1 on purpose: a v0.3 record reads back as flags=0 = normal polarity +
+     * FULL band = exactly its legacy behaviour, so upgrading never wipes an owner's
+     * saved setup. New firmware writing flags into the old byte position is equally
+     * readable by old firmware (it ignores the byte) — forward-compatible by layout. */
+    uint8_t  flags;                  /* bit0 polarity invert, bits1-2 band preset, rest zero */
 } st_persist_t;                      /* 14 bytes of fields (16 with struct alignment) << SECTOR_MAX */
 static uint8_t  st_persist_state = ST_P_FACTORY;   /* recall outcome; REFUSED is the loud diagnostic */
 static uint8_t  st_persist_force = 0;             /* SAVE-button request: skip settle, still silence-gated */
@@ -1988,6 +2095,7 @@ static uint8_t st_persist_valid(const st_persist_t *r)
     if (r->ui_vals[0] > 1u) return 0;             /* animation on/off           */
     if (r->ui_vals[1] > 2u) return 0;             /* backdrop SUBTLE/GRID/DUSK  */
     if (r->ui_vals[2] > 3u) return 0;             /* palette HOUSE/GREY/MONO/PAPER */
+    if (r->flags > 0x07u) return 0;               /* P1: bits 3-7 must be zero; band <= 3, pol <= 1 */
     return 1;
 }
 /* gather the live setup into a record (main-loop-only callers; never ISR) */
@@ -1999,13 +2107,14 @@ static void st_persist_pack(st_persist_t *r)
     r->ui_page = ui_page;
     r->ui_cur  = ui_cur;
     for (j = 0; j < 3; j++) r->ui_vals[j] = ui_vals[j];
-    r->reserved = 0;
+    /* P1: pack the live wave setup into the flags byte (mailboxes are main-loop-owned) */
+    r->flags = (uint8_t)((flg_pol & 1u) | ((flg_band & 3u) << 1));
 }
 /* field-wise equality (no libc dependency assumed beyond what platform.c already pulls) */
 static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
 {
     uint32_t j;
-    if (a->epoch != b->epoch || a->ui_page != b->ui_page || a->ui_cur != b->ui_cur || a->reserved != b->reserved)
+    if (a->epoch != b->epoch || a->ui_page != b->ui_page || a->ui_cur != b->ui_cur || a->flags != b->flags)
         return 0;
     for (j = 0; j < NP; j++) if (a->kn[j] != b->kn[j]) return 0;
     for (j = 0; j < 3; j++) if (a->ui_vals[j] != b->ui_vals[j]) return 0;
@@ -2762,9 +2871,16 @@ static void app_main(void)
             ui_page = rec.ui_page;
             ui_cur  = rec.ui_cur;
             for (j = 0; j < 3; j++) ui_vals[j] = rec.ui_vals[j];
+            /* P1 wave setup recall: mailboxes are main-loop-owned; landing them here means
+             * the engine's first block_update sees the recalled polarity/band before any
+             * sound exists (boot stays silent regardless — A5 doctrine, ratified core side).
+             * A v0.3 record reads flags=0 => normal polarity + FULL band => legacy behaviour. */
+            flg_pol  = rec.flags & 1u;
+            flg_band = (rec.flags >> 1) & 3u;
             st_persist_state = ST_P_RESTORED;
         } else {
             for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];   /* the compiled gentle defaults */
+            flg_pol = 0; flg_band = 0;                          /* factory: normal polarity, FULL band */
             st_persist_state = (rc == 0) ? ST_P_REFUSED : ST_P_FACTORY;
         }
         st_persist_pack(&st_committed);               /* seed the settle baseline: no gratuitous first write */
