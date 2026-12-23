@@ -230,9 +230,11 @@ jobs:
             || { echo "::error::SDK tag is not at the expected commit d179b448"; exit 1; }
       - name: Affected apps (diff-derived; fallback = all)
         id: apps
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}   # M4: env value, not script text
         run: |
           set -euo pipefail
-          base='${{ github.event.pull_request.base.sha }}'
+          base="$BASE_SHA"
           # tokens are filtered through the app-id regex: a crafted path like
           # "apps/foo;rm -rf/x" must never reach the shell below (fork PRs).
           changed=$(git diff --name-only "$base"...HEAD -- apps/ | cut -d/ -f2 | sort -u \
@@ -243,9 +245,11 @@ jobs:
           echo "list=$changed" >> "$GITHUB_OUTPUT"
           echo "gating: $changed"
       - name: Prerequisite check + dev build + host tests (each affected app)
+        env:
+          APPS: ${{ steps.apps.outputs.list }}   # M4: env value; already regex-filtered above
         run: |
           set -euo pipefail
-          for app in ${{ steps.apps.outputs.list }}; do
+          for app in $APPS; do
             [ -d "apps/$app" ] || continue
             echo "::group::$app"
             python3 tools/build_app.py "$app" --check
@@ -343,6 +347,20 @@ jobs:
         set -euo pipefail
         app='${{ needs.resolve.outputs.app }}'
         ver='${{ needs.resolve.outputs.version }}'
+        # M4 note: these two values are the ONLY ${{ }} interpolations left in any
+        # executed script across the three workflows (env routing cannot cross the
+        # reusable-workflow boundary -- build:/test: strings are fm1-build's only
+        # channel, and its pin must stay untouched). Defense in depth: (1) the resolve
+        # job refuses to publish outputs that fail ^[a-z0-9][a-z0-9-]{1,30}$ /
+        # ^[0-9]\.[0-9](\.[0-9])?(-[A-Za-z0-9]+)?$ -- neither charset can contain a
+        # quote, so the single-quoted assignments below cannot break out; (2) the
+        # re-validation greps below fail the build closed if a future edit ever lets
+        # an unexpected value through. Audit trail: VERIFICATION-REPORT M4 / PR body.
+        printf '%s' "$app" | grep -Eq '^[a-z0-9][a-z0-9-]{1,30}$' || { echo "::error::bad app id"; exit 1; }
+        if [ -n "$ver" ]; then
+          printf '%s' "$ver" | grep -Eq '^[0-9]\.[0-9](\.[0-9])?(-[A-Za-z0-9]+)?$' \
+            || { echo "::error::bad release version"; exit 1; }
+        fi
         # the builder checks out WITHOUT submodules (documented fm1-build behavior):
         git submodule update --init --recursive
         mkdir -p build/release-assets
@@ -360,6 +378,12 @@ jobs:
         set -euo pipefail
         app='${{ needs.resolve.outputs.app }}'
         ver='${{ needs.resolve.outputs.version }}'
+        # M4 defense-in-depth: same re-validation as the build block (see comment there).
+        printf '%s' "$app" | grep -Eq '^[a-z0-9][a-z0-9-]{1,30}$' || { echo "::error::bad app id"; exit 1; }
+        if [ -n "$ver" ]; then
+          printf '%s' "$ver" | grep -Eq '^[0-9]\.[0-9](\.[0-9])?(-[A-Za-z0-9]+)?$' \
+            || { echo "::error::bad release version"; exit 1; }
+        fi
         # SubCore-equivalent verification on the built artifact: prerequisite +
         # pinned-hash check, then the vendored installer's own parser endorsing
         # the EXACT package we are about to ship (identity, loader mark, CRCs).

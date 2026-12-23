@@ -41,9 +41,10 @@ jobs:
       - name: Generate + validate
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}   # M4: routed through env, never interpolated into the script text
         run: |
           set -euo pipefail
-          python3 tools/make_catalog.py --repo "${{ github.repository }}"
+          python3 tools/make_catalog.py --repo "$REPO"
           python3 tools/make_catalog.py --self-check site/catalog.json
           if [ -f tools/validate_catalog.py ]; then
             python3 tools/validate_catalog.py site/catalog.json
@@ -54,10 +55,17 @@ jobs:
       - name: Commit to the default branch (if changed)
         env:
           GH_TOKEN: ${{ github.token }}
+          # M4 fix: the release tag name and default-branch name arrive as ENV VALUES,
+          # quoted at every use -- a tag like `v1';rm -rf /;'` can no longer break out
+          # of the script text (GitHub evaluates ${{ }} before the shell sees anything;
+          # env routing keeps untrusted-looking strings data, never code).
+          DB: ${{ github.event.repository.default_branch }}
+          TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          db='${{ github.event.repository.default_branch }}'
-          tag='${{ github.event.release.tag_name }}'
+          db="$DB"
+          tag="${TAG:-}"
           git config user.name 'catalog-bot'
           git config user.email 'catalog-bot@users.noreply.github.com'
           if [ -z "$(git status --porcelain -- site/catalog.json)" ]; then
@@ -70,7 +78,7 @@ jobs:
           # proved the Bearer-extraheader pattern is NOT accepted by github.com's git
           # endpoint (401 -> username prompt -> exit 128). Use the canonical Basic-in-
           # URL form; GH_TOKEN is secret-masked in logs automatically.
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
           # [skip ci]: pages redeploys ride the Catalog workflow_run trigger instead
           # (avoids a push-event loop); token = GITHUB_TOKEN (see header note, Q3).
           # Small race window vs concurrent default-branch pushes: a rejected push
