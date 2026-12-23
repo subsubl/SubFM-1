@@ -377,9 +377,19 @@ def cmd_generate(args):
                            tuple(map(int, re.findall(r"\d+", cur["version"])[:3])):
             best[e["id"]] = e
     firmwares = sorted(best.values(), key=lambda e: e["id"])
+    # Anti-churn: if the previous catalog on disk has the SAME firmwares array, keep
+    # its `updated` stamp -- otherwise the daily cron would commit a timestamp-only
+    # diff every night (and pages would redeploy for nothing).
+    updated = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        prev = json.loads((SITE / "catalog.json").read_text(encoding="utf-8"))
+        if prev.get("firmwares") == firmwares and prev.get("updated"):
+            updated = prev["updated"]
+    except (OSError, json.JSONDecodeError):
+        pass
     cat = {
         "schema_version": 1,
-        "updated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "updated": updated,
         "generator": "tools/make_catalog.py",
         "data_license": "CC-BY-4.0",
         "firmwares": firmwares,
