@@ -140,6 +140,13 @@ code {
   width: 100%; height: auto; border-radius: 6px;
   border: 1px solid var(--line); background: var(--bg);
 }
+/* M3 graceful fallback art: hub logo mark on a subtle panel when a catalog
+   entry lists no screenshots yet (never a hole, never fabricated artwork). */
+.card .shot-fallback {
+  display: flex; align-items: center; justify-content: center;
+  aspect-ratio: 850 / 480;
+  background: repeating-linear-gradient(45deg, var(--panel) 0 12px, var(--bg) 12px 24px);
+}
 .card .desc { margin: 0; font-size: 0.93rem; }
 .card .meta { color: var(--dim); font-size: 0.82rem; margin: 0; }
 .card .badges { display: flex; flex-wrap: wrap; gap: 0.35rem; }
@@ -179,3 +186,125 @@ code {
   h1 { font-size: 1.4rem; }
   .grid { grid-template-columns: 1fr; }
 }
+/* ============================================================ app-detail page
+   Styles for site/js/app-page.js renderers (hub-parity detail pages).
+   Dark theme consistent with the tokens above; mobile-friendly. */
+
+.crumb { margin: 0 0 0.75rem; }
+.crumb .chip-link { font-size: 0.9rem; }
+
+.app-section { margin: 1rem 0; }
+.app-section > h2 { margin-top: 0; }
+.subhead { font-size: 1rem; margin: 1rem 0 0.4rem; color: var(--text); }
+
+/* ---- hero ---- */
+.hero-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 1.25rem; align-items: start; }
+@media (max-width: 48rem) { .hero-detail { grid-template-columns: 1fr; } }
+.hero-art { min-width: 0; }
+.hero-shot {
+  width: 100%; height: auto; border-radius: var(--radius);
+  border: 1px solid var(--line); background: var(--bg); display: block;
+}
+.hero-shot-fallback {
+  display: flex; align-items: center; justify-content: center;
+  aspect-ratio: 850 / 480; background:
+    repeating-linear-gradient(45deg, var(--panel) 0 12px, var(--bg) 12px 24px);
+}
+.hero-text h1 { margin: 0 0 0.4rem; font-size: 1.6rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
+.version-badge { display: inline-flex; gap: 0.4rem; align-items: baseline; }
+.version-badge code { font-size: 0.95rem; color: var(--accent); }
+.tagline { color: var(--dim); margin: 0 0 0.75rem; }
+.maker-card { margin: 0 0 0.75rem; }
+.maker-card dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.15rem 0.75rem; margin: 0; font-size: 0.88rem; }
+.maker-card dt { color: var(--dim); }
+.maker-card dd { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+
+/* ---- action rows ---- */
+.action-row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0.5rem 0; }
+.primary-action { font-size: 1rem; }
+.quiet-action {
+  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 0.45rem 0.9rem; cursor: pointer; font: inherit; font-size: 0.9rem;
+}
+.quiet-action:hover { border-color: var(--accent); }
+.action-note { flex-basis: 100%; margin: 0.1rem 0 0.4rem; }
+.embed-host { margin-top: 0.6rem; }
+.embed-frame {
+  width: 100%; height: 860px; border: 1px solid var(--line);
+  border-radius: 8px; display: block; background: #111;
+}
+@media (max-width: 48rem) { .embed-frame { height: 720px; } }
+.download-link { text-decoration: none; }
+
+/* ---- facts panel ---- */
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0.5rem 0 0; font-size: 0.92rem; }
+.facts dt { color: var(--dim); font-weight: 600; }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 34rem) { .facts { grid-template-columns: 1fr; } .facts dt { margin-top: 0.5rem; } }
+.code-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: stretch; }
+.code-block {
+  flex: 1 1 20rem; margin: 0; padding: 0.6rem 0.8rem; overflow-x: auto;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  font-size: 0.82rem; white-space: pre;
+}
+.code-block code { background: none; border: 0; padding: 0; font-size: inherit; }
+.copy-button {
+  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 0.35rem 0.7rem; cursor: pointer; font: inherit; font-size: 0.82rem;
+  white-space: nowrap;
+}
+.copy-button:hover { border-color: var(--accent); color: var(--accent); }
+.mono-wrap { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; overflow-wrap: anywhere; }
+.error-note { color: var(--bad); }
+
+/* ---- gallery carousel ---- */
+.gallery-stage { outline-offset: 4px; }
+.gallery-viewport { position: relative; }
+.gallery-img {
+  width: 100%; height: auto; display: block; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg);
+}
+.gallery-controls { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.5rem; }
+.gallery-nav {
+  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; width: 2.2rem; height: 2.2rem; cursor: pointer; font-size: 1.1rem; line-height: 1;
+}
+.gallery-nav:hover { border-color: var(--accent); color: var(--accent); }
+.gallery-dots { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+.gallery-dot {
+  width: 0.7rem; height: 0.7rem; border-radius: 50%; padding: 0;
+  background: var(--line); border: 1px solid var(--line); cursor: pointer;
+}
+.gallery-dot[aria-selected="true"] { background: var(--accent); border-color: var(--accent); }
+.gallery-counter { margin-left: auto; }
+
+/* ---- rendered markdown (docs panel) ---- */
+.md-body { font-size: 0.95rem; line-height: 1.6; }
+.md-body h2, .md-body h3, .md-body h4 { margin: 1.2rem 0 0.4rem; line-height: 1.3; }
+.md-body h2:first-child { margin-top: 0; }
+.md-body p { margin: 0.5rem 0; }
+.md-body table { border-collapse: collapse; width: 100%; font-size: 0.9rem; margin: 0.6rem 0; }
+.md-body th, .md-body td { border: 1px solid var(--line); padding: 0.35rem 0.55rem; text-align: left; vertical-align: top; }
+.md-body th { background: var(--bg); color: var(--dim); font-weight: 600; white-space: nowrap; }
+.md-body pre {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  padding: 0.6rem 0.8rem; overflow-x: auto; font-size: 0.82rem;
+}
+.md-body code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0.05em 0.35em; font-size: 0.88em; }
+.md-body pre code { background: none; border: 0; padding: 0; }
+.md-body blockquote { border-left: 3px solid var(--line); margin: 0.6rem 0; padding: 0.1rem 0 0.1rem 0.8rem; color: var(--dim); }
+.md-body img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
+.md-body ul, .md-body ol { padding-left: 1.4rem; }
+.md-body hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
+
+/* ---- family / related lists ---- */
+.family-list { list-style: none; margin: 0.4rem 0 0; padding: 0; }
+.family-list li { padding: 0.3rem 0; border-bottom: 1px solid var(--line); font-size: 0.92rem; }
+.family-list li:last-child { border-bottom: 0; }
+.base-line { margin-top: 0.75rem; }
+
+/* Global reset guard: author display rules (.card{display:flex},
+   .gallery-img{display:block}) must never defeat the HTML `hidden` attribute
+   — otherwise "hidden" carousel slides and filter-hidden cards stay visible. */
+[hidden] { display: none !important; }

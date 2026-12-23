@@ -48,7 +48,16 @@
       "channel": "beta",
       "play_url": "https://example.invalid/fixture-two/play/",
       "sim_url": "https://example.invalid/fixture-two/sim/",
-      "emulator_fallback": true
+      "emulator_fallback": true,
+      "screenshots": [
+        "https://example.invalid/fixture-two-screen-8500.png",
+        "https://example.invalid/fixture-two-screen-1000.png"
+      ],
+      "provenance": {
+        "ci_run": "https://example.invalid/fixture-two/run/1",
+        "attested": false,
+        "builder": "tests/fixtures (NOT real CI)"
+      }
     }
   ]
 }

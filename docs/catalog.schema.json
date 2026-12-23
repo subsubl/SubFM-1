@@ -45,7 +45,9 @@
           "notes":       { "type": "string", "maxLength": 500 },
           "play_url":    { "type": "string", "format": "uri", "description": "Optional: direct browser-playable link for this app (Tier 1 — a per-project WASM sim page or any playable URL). Absent = no play affordance rendered." },
           "sim_url":     { "type": "string", "format": "uri", "description": "Optional: our own per-project WASM sim bundle page, produced later by CI (OberVave web/sim pattern). Absent until the sim workstream lands; kept schema-legal now." },
-          "emulator_fallback": { "type": "boolean", "default": true, "description": "Optional: whether app pages offer the Tier-2 'run the full .fwsc image in browser' deep link into fm1-emu (MIT, linked-not-vendored). Defaults to true; set false only with a reason in notes." }
+          "emulator_fallback": { "type": "boolean", "default": true, "description": "Optional: whether app pages offer the Tier-2 'run the full .fwsc image in browser' deep link into fm1-emu (MIT, linked-not-vendored). Defaults to true; set false only with a reason in notes." },
+          "screenshots": { "type": "array", "items": { "type": "string", "format": "uri" }, "description": "Optional: https URLs of host-test screen renders shipped with the release (app-page gallery; home-card art). Emitter alignment: tools/make_catalog.py should populate these from the release's *-screen-*.png assets when it next runs. Pages fall back gracefully when absent." },
+          "provenance":  { "type": "object", "additionalProperties": true, "properties": { "ci_run": { "type": "string", "format": "uri" }, "attested": { "type": "boolean" }, "builder": { "type": "string" } }, "description": "Optional build-provenance hints (CI run URL, attestation flag). The app pages derive most of this from GitHub at view time and cache it; catalog-supplied values win when present." }
         },
         "additionalProperties": true
       }
