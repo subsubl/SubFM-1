@@ -1,24 +1,47 @@
-# SUBTEST reactivity proof matrix — ONE scene, six legible states (owner review round 2)
+# SUBTEST reactivity proof matrix — ONE scene, six legible states (owner review round 3)
 # Purpose: prove the speaker duo reads as REACTIVE without code — every successive frame must
-# differ visibly (expected per-pair pixel deltas are measured and recorded in TECHNICAL.md).
+# differ visibly. The committed cabinet-masked audit table + mask definition live in
+# TECHNICAL.md §15 (scripts/pxaudit.py re-measures any render, stdlib only).
 # Determinism: every animation gate derives from fm1_ms wall-clock; double-run sha-equal.
-# Scenes ride one continuous session: silence -> defaults -> mid -> full -> burst punch x2.
-2600 shot                # react-1-rest:      silence; cones at rest (small dark discs, dim caps,
-                         #                    no rim glow; breathe phase may add <= 2 px)
+# Scenes ride one continuous session: idle -> defaults -> mid -> full -> burst punch x2.
+# Rung geometry (round-3 graded ladder): disc radii 8 / 11 / 14 / 18 px at the envelope
+# levels this script produces (~0 / ~308 / ~520 / ~1000 milli); rim tiers onsets at
+# 200 (thin ember) / 450 (thick ember) / 750 (blazing + halo); white-hot cap core >= 900.
+2600 shot                # react-1-idle:     IDLE HOLD before the first trigger — cones settled
+                         #                    at rest (small cool discs r8, dim caps, NO rim);
+                         #                    the level meter shows its DIM hold tint: it carries
+                         #                    the SETTING (printed dB never moves) but reads
+                         #                    clearly inactive. Meter-vs-cone semantics are
+                         #                    documented in TECHNICAL.md §15.
 6000 btn 12              # PLAY at defaults: -10.2 dB tone (~308 milli smoothed envelope)
-6600 shot                # react-2-defaults:  moderate swing (disc ~11 px), FIRST EMBER on the
-                         #                    rim (glow tier starts at 250 milli), cap warming
+6600 shot                # react-2-defaults: rung 2 — disc r11, fill warms off LINE (~25 %),
+                         #                    thin ember rim ON (tier 1 starts at 200 milli:
+                         #                    playing ALWAYS shows onset), cap heating past 200
 7400 enc 3 12            # KNOB2 up: -5.7 dB (~520 milli)
-8000 shot                # react-3-mid:       deeper disc (~13 px), BRIGHTER rim, hotter cap
+8000 shot                # react-3-mid:       rung 3 — disc r14, THICK 2-px ember (tier 2 at
+                         #                    450), fill ~46 % magenta, hotter cap
 8600 enc 3 15            # KNOB2 to ceiling: 0 dB (~1000 milli; KN clamps at 127)
-9200 shot                # react-4-full:      MAX MASS (disc 18 px), full-bright 2 px rim,
-                         #                    HALO ring + thickened pass (halo tier starts 700)
+9200 shot                # react-4-full:      rung 4 — disc r18 MAX MASS, blazing near-pure-SUN
+                         #                    2-px rim + HALO ring (tier 3 at 750), saturated
+                         #                    fill, WHITE-HOT cap core (only the ceiling reaches
+                         #                    >= 900) — a distinct step AT the top of the scale
 9600 btn 12              # stop: bounded release ramp — cones ease down (audio precedence safe)
 9900 enc 4 50            # KNOB3 -> BURST zone (while stopped: silent swap; 8-cycle burst armed)
 10300 btn 12             # fire the burst: the envelope's rising edge spawns the punch ring
-10380 shot               # react-5-pulse-young: ring age ~1 — THICK (two passes), pure SUN,
-                         #                       hugging the surround (radius ~28 px)
-10540 shot               # react-6-pulse-old:   ring age ~4-5 — EXPANDED ~+24 px (past the bezel),
-                         #                       faded toward BG, thin single pass; the burst has
-                         #                       already auto-stopped after its 8 cycles (~10460)
+                         # (probe-verified lifecycle: spawn tick <=10340, +8 px radius/tick,
+                         # cap 64, fade age*8, life 8 ticks -> dies ~10660)
+10380 shot               # react-5-pulse-young: ring age ~1 — a 3-px THICK near-pure-SUN band
+                         #                       (fade <=8 %) with a dark separation groove,
+                         #                       riding 8 px clear of the surround, WHILE the
+                         #                       burst is audibly RUNNING (RUN lamp solid,
+                         #                       meter hot) — onset simultaneity IS the hit cue
+                         #                       (review r3: late timings caught the ring after
+                         #                       the audio had stopped, where it read as static
+                         #                       brackets — 2/10 verdict, retimed + restyled)
+10600 shot               # react-6-pulse-old:   ring age ~7 — held at the CAP (64 px, far past
+                         #                       the bezel), faded ~56 %, ONE pass (thin); the
+                         #                       burst auto-stopped after its 8 cycles (~10465)
+                         #                       — sound ended, the light keeps telling.
+                         # Pulse-pair methodology: whole-strip deltas (§15), NOT the driver-
+                         # window ladder — rings live OUTSIDE the ±24 px windows by design.
 11000 end

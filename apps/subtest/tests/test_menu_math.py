@@ -70,11 +70,12 @@ class DriftGuard(unittest.TestCase):
     def test_key_constants(self):
         for lit in ("#define SPK_TICK_MS   40u", "#define SPK_ATK_SH    2u",
                     "#define SPK_REL_SH    4u", "#define SPK_PULSE_TR  150u",
-                    "#define SPK_COOLDOWN  4u", "#define SPK_PULSE_LIFE 6u",
+                    "#define SPK_COOLDOWN  4u", "#define SPK_PULSE_LIFE 8u",
                     "#define ST_ROLL_FRAMES 9u", "#define ST_ROLL_SNAP   3u",
                     "#define SPK_CAB_W     84", "#define SPK_CONE_R    20",
-                    "#define SPK_DISC_R0   8", "#define SPK_GLOW_ON   250",
-                    "#define SPK_HALO_ON   700"):
+                    "#define SPK_DISC_R0   8", "#define SPK_LADDER_MID 520",
+                    "#define SPK_GLOW_ON   200", "#define SPK_T2_ON     450",
+                    "#define SPK_T3_ON     750", "#define SPK_CORE_ON   900"):
             self.assertIn(lit, APPC, "constant %r moved — update the mirror deliberately" % lit)
 
     def test_unit_casing_convention(self):
@@ -104,6 +105,14 @@ class DriftGuard(unittest.TestCase):
             self.assertLessEqual(w * h, 240 * cap_rows,
                                  "cv_begin(%d,%d) exceeds the pinned CV_MAX — device would clamp it" % (w, h))
             self.assertLessEqual(h, cap_rows)
+
+    def test_meter_hold_dim_when_silent(self):
+        """Review r3 D3: while the engine is silent the level fill drops to a dim HOLD tint
+        (the setting stays readable, the 'active' read does not) — pinned literals so a
+        future tidy-pass cannot silently restore the contradictory bright-when-stopped bar."""
+        self.assertIn("st_mix(st_tok(ST_SEL), st_tok(ST_BG), 60, 100)", APPC)   # hold tint
+        self.assertIn("static void st_draw_level(uint32_t kn1, uint32_t active)", APPC)
+        self.assertIn("drawn_run", APPC)                                        # run-state gated
 
     def test_notes_fit_the_panel(self):
         """The unsigned-underflow lesson: every note string must fit 240 px at the
@@ -334,41 +343,49 @@ class SpeakerEnvelope(unittest.TestCase):
         self.assertFalse(spawn(0, 309, 3))             # cooldown holds the door
         self.assertTrue(spawn(0, 309, 0))              # ...and opens again
 
-    def test_level_mapping_is_linear_and_chunky(self):
-        """Review r2 rewrote the visual stage: LINEAR metering (house VU-column
-        discipline) replaced the saturating ease-out shaping — the old curve put the
-        visual at 67 % by the DEFAULT tone and compressed the whole musical range
-        into 1-2 px steps (measured; owner verdict: speakers did not read as
-        reactive). The mirrored geometry must therefore honour: monotonicity, the
-        +-10 px full-scale travel, a >= 3 px step at the default tone, and the glow
-        tiers' ordering."""
-        DISC_R0, TRAVEL = 8, 10                     # SPK_DISC_R0 .. +10 px (drift-guarded)
-        GLOW_ON, HALO_ON = 250, 700
-        def disc(env):                               # mirror of st_cab()'s r_disc (br=0)
-            return DISC_R0 + env * TRAVEL // 1000
+    def test_level_ladder_is_graded_piecewise(self):
+        """Review r3 D1: the visual stage must be MONOTONIC AND GRADED across
+        rest->defaults->mid->full — four visibly distinct rungs (probe-measured envelope
+        levels 0/308/520/1000 milli map to disc radii 8/11/14/18), rim luminance staged in
+        HARD tiers (thickness+brightness escalate; each boundary a step UP in brightness),
+        and a white-hot cap CORE at >=900 that ONLY the 0.0 dB ceiling reaches. The r2
+        single-slope mapping failed this: mid differed from defaults by 1-2 px."""
+        R0, KNEE = 8, 520                       # SPK_DISC_R0 / SPK_LADDER_MID (drift-guarded)
+        GLOW_ON, T2, T3, CORE = 200, 450, 750, 900
+        def disc(exc):
+            return (R0 + exc * 3 // 260) if exc < KNEE else (14 + (exc - KNEE) // 120)
+        # the four rungs, exactly as specified
+        self.assertEqual((disc(0), disc(308), disc(520), disc(1000)), (8, 11, 14, 18))
         prev = -1
-        for env in range(0, 1001, 5):
-            d = disc(env)
-            self.assertGreaterEqual(d, prev, "disc radius must never shrink with level")
+        for exc in range(0, 1001):              # strictly non-decreasing everywhere
+            d = disc(exc)
+            self.assertGreaterEqual(d, prev)
             prev = d
-        self.assertEqual(disc(0), 8)                 # rest: small dormant driver
-        self.assertEqual(disc(1000), 18)             # full scale: +10 px exactly
-        self.assertGreaterEqual(disc(308) - disc(0), 3,
-                                "the default -10 dB tone must show a visible step (>= 3 px)")
-        self.assertGreaterEqual(disc(520) - disc(308), 2)   # mid steps stay legible
-        # glow tiers: ember fade DECREASES toward pure SUN as level climbs (brighter = louder)
+        self.assertEqual(prev, 18)              # no overshoot past the budget
+        # rim tiers: brightness (100-fade) escalates ACROSS boundaries, never regresses
         def fade(exc):
-            return 70 - (exc - GLOW_ON) * 55 // 750 if exc >= GLOW_ON else None
-        f_mid, f_full = fade(520), fade(1000)
-        self.assertIsNotNone(f_mid)
-        self.assertLess(f_full, f_mid)               # more mix-away at lower level, less at high
-        self.assertGreaterEqual(fade(HALO_ON), 0)
-        self.assertIsNone(fade(GLOW_ON - 1))         # silence/dim tones carry NO rim at all
-        # cap heat onset ordering: DIM2 below 200, heating above
-        def cap_pct(exc):
-            return 0 if exc < 200 else (exc - 200) * 100 // 800
-        self.assertEqual(cap_pct(199), 0)
-        self.assertEqual(cap_pct(1000), 100)
+            if exc < GLOW_ON:
+                return None                     # silence carries NO rim at all
+            if exc < T2:
+                return 60 - (exc - GLOW_ON) * 15 // 250
+            if exc < T3:
+                return 40 - (exc - T2) * 12 // 300
+            return 24 - (exc - T3) * 16 // 250
+        self.assertIsNone(fade(199))
+        self.assertIsNotNone(fade(200))         # onset AT 200: the default tone always shows it
+        self.assertLess(fade(449), 60)          # tier 1 brightens within itself...
+        self.assertLess(fade(450), fade(449))   # ...and JUMPS brighter at the T2 boundary
+                                          # (lower fade = brighter: 46 % -> 40 % across 449->450)
+        self.assertLess(fade(520), fade(450))
+        self.assertLess(fade(750), fade(749))   # T3 boundary jumps again (29 % -> 24 %)
+        self.assertLess(fade(1000), fade(750))
+        self.assertEqual(fade(1000), 8)         # near-pure SUN at the ceiling
+        # cap: DIM2 below 200, heating to SUN by the core onset, then WHITE-HOT to TEXT
+        def cap_is_white_core(exc):
+            return exc >= CORE
+        self.assertFalse(cap_is_white_core(899))
+        self.assertTrue(cap_is_white_core(900))
+        self.assertTrue(cap_is_white_core(1000))
 
 
 class RollingDigits(unittest.TestCase):

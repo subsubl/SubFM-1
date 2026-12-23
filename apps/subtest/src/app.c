@@ -1506,7 +1506,12 @@ static int32_t st_roll_draw(int32_t x_right, int32_t y, uint16_t c, uint16_t bg)
                                   quiet room tone does not (measured against the default
                                   -10.2 dB tone: its envelope sits near 310 milli)         */
 #define SPK_COOLDOWN  4u       /* ticks between punches                                         */
-#define SPK_PULSE_LIFE 6u      /* ticks a punch ring lives                                      */
+#define SPK_PULSE_LIFE 8u      /* ticks a punch ring lives (r3: 6->8 — measured: at life 6 the
+                                  ring died before the faded-state sample shot could catch it;
+                                  the escape tail needs room to read WHILE outside the cabinet) */
+#define SPK_PULSE_RMAX 64      /* radius cap: hold-at-max-then-dissolve past this (r3 measured:
+                                  uncapped r76+ arcs from the two cones collide across the 30 px
+                                  gap and merge into a washed band that reads as noise)        */
 #define SPK_CAB_W     84       /* cabinet geometry (ours): two 84x56 cabinets in the 240x60 strip,
                                   leaving a 30 px sky gap between them — measured fit: the striped
                                   sun (R 13) reads as a round silhouette ONLY inside that gap
@@ -1514,10 +1519,18 @@ static int32_t st_roll_draw(int32_t x_right, int32_t y, uint16_t c, uint16_t bg)
                                   cabinets and it read as a column — vision-checked)             */
 #define SPK_CAB_H     56
 #define SPK_CONE_R    20       /* surround radius; the furniture ring the glow rides on     */
-#define SPK_DISC_R0   8        /* driver disc at rest; +10 px at full scale (owner-reviewed:
-                                  chunky mass steps ARE the reactivity cue — pixel-art honesty) */
-#define SPK_GLOW_ON   250      /* ember-glow onset (~ -15 dB): the orange rim starts here    */
-#define SPK_HALO_ON   700      /* halo + thickened rim onset (~ -3 dB): loud reads loud      */
+#define SPK_DISC_R0   8        /* driver disc at rest; the ladder below climbs to 18 px at
+                                  full scale — review r3 D1: FOUR visibly distinct rungs
+                                  (8/11/14/18 at the probe-measured envelope levels
+                                  0/308/520/1000 milli), chunky steps ARE the cue            */
+#define SPK_LADDER_MID 520     /* the piecewise knee: disc 8->14 across [0,520), 14->18 above */
+#define SPK_GLOW_ON   200      /* rim tier 1 (ember onset, ~ -17 dB): the DEFAULT tone level
+                                  (~308 milli) sits INSIDE this tier — rest carries NO rim,
+                                  playing always shows onset (review r3 D1: graded rungs)     */
+#define SPK_T2_ON     450      /* rim tier 2: 2 px thick, clearly-present ember (mid ~520)    */
+#define SPK_T3_ON     750      /* rim tier 3: near-pure SUN + halo ring + thickened passes    */
+#define SPK_CORE_ON   900      /* white-hot cap core: ONLY the 0.0 dB ceiling reaches it —
+                                  a distinct step AT the top of the scale, not a slope end    */
 
 static uint32_t st_env;                    /* smoothed envelope, 0..1000 milli of full scale.
                                               LINEAR metering from here to pixels (house VU-column
@@ -1605,17 +1618,24 @@ static uint32_t st_pulse_sig(void)                /* packed ring state for the r
  * Colour maths note (caught in review): every st_mix() fraction here is num/den <= 1 — an
  * over-scaled numerator wraps the RGB mask fields and paints garbage (measured: the first
  * build's cones came out cyan from exc*6/100 = 60x overshoot). Percentages stay percentages. */
-static void st_cab(int32_t x, int32_t y, uint32_t exc, uint32_t br)
+static void st_cab(int32_t x, int32_t y, uint32_t exc, uint32_t br, uint32_t flash)
 {
     int32_t cx = x + SPK_CAB_W / 2, cy = y + 27, i;
-    uint32_t r_disc, r_cap;
-    uint16_t c_fill, c_cap, gc;
-    /* bezel: recessed well + outside border + top rim-light (b.1 pattern, our numbers) */
+    uint32_t r_disc, r_cap, fade;
+    int32_t thick, halo_r;
+    uint16_t c_fill, c_cap, gc, hc;
+    /* bezel: recessed well + outside border + top rim-light (b.1 pattern, our numbers).
+     * `flash` = a punch ring is at birth-age <= 1: the cabinet ITSELF lights up (border in
+     * SUN) — review r3: with the ring alone, a burst hit scored 1/10 'just happened' because
+     * the envelope-driven cone stack owns the same radial neighbourhood; the striking-body
+     * flash is the unmistakable event register (and it costs zero extra strips: one token
+     * swap inside the existing bezel draw). */
     cv_rect(x - 2, y - 2, SPK_CAB_W + 4, 2, st_tok(ST_BG_DEEP));
     cv_rect(x - 2, y + SPK_CAB_H, SPK_CAB_W + 4, 2, st_tok(ST_BG_DEEP));
     cv_rect(x - 2, y, 2, SPK_CAB_H, st_tok(ST_BG_DEEP));
     cv_rect(x + SPK_CAB_W, y, 2, SPK_CAB_H, st_tok(ST_BG_DEEP));
-    st_box(x - 3, y - 3, SPK_CAB_W + 6, SPK_CAB_H + 6, st_tok(ST_LINE));
+    st_box(x - 3, y - 3, SPK_CAB_W + 6, SPK_CAB_H + 6,
+           flash ? st_tok(ST_SUN) : st_tok(ST_LINE));
     cv_rect(x - 2, y - 2, SPK_CAB_W + 4, 1, st_mix(st_tok(ST_CHROME), st_tok(ST_BG), 30, 100));
     /* face + screws + vent */
     cv_rect(x, y, SPK_CAB_W, SPK_CAB_H, st_tok(ST_PANEL));
@@ -1623,41 +1643,92 @@ static void st_cab(int32_t x, int32_t y, uint32_t exc, uint32_t br)
         cv_rect(x + 3 + (i & 1) * (SPK_CAB_W - 8), y + 3 + (i >> 1) * (SPK_CAB_H - 8), 2, 2,
                 st_mix(st_tok(ST_CHROME), st_tok(ST_BG), 40, 100));
     cv_rect(x + (SPK_CAB_W - 36) / 2, y + 50, 36, 3, st_tok(ST_BG_DEEP));   /* centred vent slot */
-    /* the driver — LINEAR metering (house VU-column discipline): the FILLED disc is the mass
-     * the eye tracks; radius 8..18 px (+-10 at full scale — chunky integer steps ARE the
-     * reactivity cue, pixel-art honesty per owner review). Fill warms LINE->MAGENTA up to
-     * 55 %; the cap heats DIM2->SUN above 200; the orange rim GLOWS in tiers: ember ring from
-     * 250 (~ -15 dB) brightening toward pure SUN, halo + thickened rim from 700 (~ -3 dB).
-     * Silence = small dark disc, no rim, dim cap: rest vs play must be legible at a glance. */
+    /* the driver — GRADED LADDER (owner review r3, D1): filled-disc mass on a piecewise ramp
+     * hitting FOUR visibly distinct rungs at the probe-measured envelope levels — 8 px at
+     * rest, 11 at the default -10 dB tone (~308 milli), 14 at mid (~520), 18 at the 0 dB
+     * ceiling (~1000). Rim luminance is STAGED IN HARD TIERS (ember onset 200 — the default
+     * tone ALWAYS shows onset, so rest-vs-playing never collapses; 2 px-thick ember from 450;
+     * near-pure SUN + halo from 750), and the cap carries a white-hot CORE step at >=900 that
+     * ONLY the ceiling reaches. Silence = small cool disc, NO rim, dim cap. Every adjacent
+     * rung differs in radius AND light AND colour — the gradient survives whole-frame
+     * classification, neutral eyes, and the cabinet-mask audit table alike. */
     st_circ(cx, cy, SPK_CONE_R, st_mix(st_tok(ST_LINE), st_tok(ST_CHROME), 25, 100));   /* surround */
-    r_disc = SPK_DISC_R0 + exc * 10u / 1000u + br;
+    r_disc = (exc < SPK_LADDER_MID)
+               ? (SPK_DISC_R0 + exc * 3u / 260u)                       /* 8 -> 14 over [0,520)  */
+               : (14u + (exc - SPK_LADDER_MID) / 120u);                /* 14 -> 18 over [520,..] */
+    r_disc += br;
     r_cap  = 3u + exc * 7u / 1000u + br;
-    c_fill = st_mix(st_tok(ST_LINE), st_tok(ST_MAGENTA), exc * 55u / 1000u, 100u);
+    /* fill warmth: mildly quadratic emphasis (review r3 D1: the MID rung must already read
+     * warm-magenta, not save all the saturation for the ceiling). ~25 % at the default tone,
+     * ~46 % at mid, saturated at the 0 dB ceiling. All integer; exc*exc*20 <= 2e7 fits u32. */
+    c_fill = st_mix(st_tok(ST_LINE), st_tok(ST_MAGENTA),
+                    exc * 80u / 1000u + exc * exc * 20u / 1000000u > 100u ? 100u
+                          : exc * 80u / 1000u + exc * exc * 20u / 1000000u,
+                    100u);
     st_disc(cx, cy, (int32_t)r_disc, c_fill);                                          /* the mass */
     st_circ(cx, cy, (int32_t)r_disc, st_mix(c_fill, st_tok(ST_TEXT), 30, 100));        /* silhouette */
-    c_cap = exc < 200u ? st_tok(ST_DIM2)
-                       : st_mix(st_tok(ST_DIM2), st_tok(ST_SUN), (exc - 200u) * 100u / 800u, 100u);
+    if (exc < SPK_CORE_ON)
+        c_cap = exc < 200u ? st_tok(ST_DIM2)
+                           : st_mix(st_tok(ST_DIM2), st_tok(ST_SUN), (exc - 200u) * 100u / 700u, 100u);
+    else
+        c_cap = st_mix(st_tok(ST_SUN), st_tok(ST_TEXT), (exc - SPK_CORE_ON) * 100u / 100u, 100u);
+                                                                 /* the ceiling's white-hot step */
     st_disc(cx, cy, (int32_t)r_cap, c_cap);                                            /* cap */
-    if (exc >= SPK_GLOW_ON) {                                                          /* the GLOW */
-        gc = st_mix(st_tok(ST_SUN), st_tok(ST_BG), 70u - (exc - SPK_GLOW_ON) * 55u / 750u, 100u);
-        st_circ(cx, cy, SPK_CONE_R, gc);
-        st_circ(cx, cy, SPK_CONE_R + 1, gc);                                           /* 2 px rim */
-        if (exc >= SPK_HALO_ON) {
-            st_circ(cx, cy, SPK_CONE_R + 1, gc);                                       /* thickness step */
-            st_circ(cx, cy, SPK_CONE_R + 3,
-                    st_mix(st_tok(ST_SUN), st_tok(ST_BG), 45u - (exc - SPK_HALO_ON) * 30u / 300u, 100u));
+    if (exc >= SPK_GLOW_ON) {                                                /* staged rim glow */
+        thick = 1; halo_r = 0; hc = 0;
+        if (exc < SPK_T2_ON) {
+            fade = 60u - (exc - SPK_GLOW_ON) * 15u / 250u;         /* tier 1: 60 -> 45 % thin   */
+        } else if (exc < SPK_T3_ON) {
+            fade  = 40u - (exc - SPK_T2_ON) * 12u / 300u;          /* tier 2: 40 -> 28 %, thick */
+            thick = 2;
+        } else {
+            fade  = 24u - (exc - SPK_T3_ON) * 16u / 250u;          /* tier 3: 24 -> 8 %, blazing */
+            thick = 2;
+            halo_r = SPK_CONE_R + 3;
+            hc = st_mix(st_tok(ST_SUN), st_tok(ST_BG), 45u - (exc - SPK_T3_ON) * 30u / 250u, 100u);
         }
+        gc = st_mix(st_tok(ST_SUN), st_tok(ST_BG), fade, 100u);
+        st_circ(cx, cy, SPK_CONE_R, gc);
+        if (thick >= 2)
+            st_circ(cx, cy, SPK_CONE_R + 1, gc);                   /* the thickness IS the tier */
+        if (halo_r)
+            st_circ(cx, cy, halo_r, hc);                           /* halo rides outside the rim */
     }
-    /* punch rings: expand 8 px/tick + fade with age; drawn last so they ride over everything.
-     * Young rings (age <= 2) wear a second pass of thickness — measured requirement from owner
-     * review round 1: a 1 px ring fading fast read as NOTHING across consecutive frames. */
+    /* punch rings: expand 8 px/tick up to SPK_PULSE_RMAX, then HOLD and dissolve (fade
+     * age*8); drawn last so they ride over everything. Review r3 tuned these by probe-
+     * measured lifecycle dumps + neutral-vision verdicts on each candidate frame:
+     *   - YOUNG rings (age <= 2) get the event treatment: THREE passes of thickness plus a
+     *     BG_DEEP separation groove on the outer edge (the sun's proven sticker technique,
+     *     G7) — a fresh ring must never read as part of the 1-px furniture stack; measured:
+     *     thin early rings were scored "brackets/decoration, 2/10" while the sound was
+     *     still RUNNING, which is backwards for a hit cue;
+     *   - mid-life (age 3..5) keeps two passes; the tail (age > 5) goes thin and single;
+     *   - fade age*8 (was *12): at *12 the age-7 ring hit 84 % fade — physically present,
+     *     perceptually gone; the aftermath exhibit needs a VISIBLE tail;
+     *   - radius cap 64: uncapped r76+ arcs from the two cones collide across the 30 px gap
+     *     and merge into a washed band (measured) — hold-at-max-then-dissolve stays legible. */
     for (i = 0; i < 3; i++)
         if (st_palive[i]) {
-            uint16_t pc = st_mix(st_tok(ST_SUN), st_tok(ST_BG), st_paage[i] * 12u, 100u);
-            int32_t pr = SPK_CONE_R + (int32_t)st_paage[i] * 8;
-            st_circ(cx, cy, pr, pc);
-            if (st_paage[i] <= 2u)
+            uint16_t pc = st_mix(st_tok(ST_SUN), st_tok(ST_BG), st_paage[i] * 8u, 100u);
+            int32_t pr = SPK_CONE_R + 6 + (int32_t)st_paage[i] * 8;   /* born 6 px CLEAR of the
+                                                                          surround: review r3 measured
+                                  the merge — during a burst the envelope peaks per cycle (~715
+                                  milli -> cone r15 + tier-2 ember at r20-21), and a ring born at
+                                  r28 sat 7 px off the ember, so the whole stack collapsed into
+                                  one 'driver motif' read (vision verdict 1/10). Real air between
+                                  event and furniture is what makes it read as an event.       */
+            if (pr > (int32_t)SPK_PULSE_RMAX)
+                pr = (int32_t)SPK_PULSE_RMAX;
+            if (st_paage[i] <= 2u) {
+                st_circ(cx, cy, pr + 3, st_tok(ST_BG_DEEP));         /* the groove: separation */
+                st_circ(cx, cy, pr, pc);
                 st_circ(cx, cy, pr + 1, pc);
+                st_circ(cx, cy, pr + 2, pc);                         /* 3-px event band      */
+            } else {
+                st_circ(cx, cy, pr, pc);
+                if (st_paage[i] <= 5u)
+                    st_circ(cx, cy, pr + 1, pc);                     /* mid-life body        */
+            }
         }
 }
 
@@ -1674,8 +1745,23 @@ static void st_draw_speakers(void)
         st_backdrop(ST_BD_DUSK | ST_BD_SUN, 0, 0, 240, 60);
         st_scanlines(0, 60, 3, 28);
     }
-    st_cab(18, 2, st_env, st_breath_px());
-    st_cab(138, 2, st_env, st_breath_px());
+    /* the acoustic-axis tie (review r3 nit: the 30 px central gap read as dead space) — a
+       faint hairline + centre dot linking the cabinets at cone-centre height, drawn UNDER
+       them so any backdrop still reads around it; bounded experiment, revert if it jars */
+    cv_line(105, 29, 134, 29, st_mix(st_tok(ST_BG), st_tok(ST_LINE), 60, 100));
+    cv_rect(119, 28, 3, 3, st_mix(st_tok(ST_BG), st_tok(ST_CHROME), 50, 100));
+    {   /* the strike-flash gate: any punch ring while its band is at FULL thickness
+           (birth-age <= 2, same window as the 3-pass band) lights both cabinets. Measured
+           lesson: gating at age<=1 alone missed the exhibit shot by ONE tick of phase luck
+           (probe: age 1 at 10340, age 2 at 10380) — the flash window must cover the whole
+           event-band life, not a lucky instant. */
+        uint32_t fl = 0, j;
+        for (j = 0; j < 3u; j++)
+            if (st_palive[j] && st_paage[j] <= 2u)
+                fl = 1;
+        st_cab(18, 2, st_env, st_breath_px(), fl);
+        st_cab(138, 2, st_env, st_breath_px(), fl);
+    }
     cv_blit(0, 88);
 }
 
@@ -1977,11 +2063,13 @@ static void st_draw_head(uint32_t zone, uint32_t state)
     else if (state & 1u) { scat(word, "RUN"); tone = st_tok(ST_OK); }
     else if (state & 2u) { scat(word, "FADE"); tone = st_tok(ST_DIM); }
     else { scat(word, "STOP"); tone = st_tok(ST_DIM2); }
-    /* the pill, far right — SOLID-FILL cue language (owner review r2: the old 1 px "lit inner
-     * row" read as an UNCHECKED CHECKBOX in neutral vision judgement; a filled block reads as
-     * LIT at a glance). The word beside it still carries the meaning — colour is never the only
-     * cue (house law). States: SWAP = solid sun block, RUN = solid ok-teal block,
-     * FADE = half-lit (top solid, bottom dim ground), STOP = unlit outline only. */
+    /* the pill, far right — SOLID-FILL cue language, both ends (owner review r3, D3: an
+     * UNLABelled outline read as "checkbox unchecked = maybe running" in neutral judgement —
+     * the off state needed its own unmistakable body). Language: RUNNING = solid ok-teal
+     * block; SWAP = solid sun block; FADE = half-lit (top solid, bottom dim ground);
+     * STOPPED = RECESSED DARK BLOCK (BG_DEEP fill + dimmed border — a lamp you can see is
+     * OFF). The word beside the lamp still carries the meaning; colour is never the only
+     * cue (house law). */
     if (state & 4u) {
         cv_rect(222, 8, 12, 12, st_tok(ST_SUN));
     } else if (state & 1u) {
@@ -1991,8 +2079,8 @@ static void st_draw_head(uint32_t zone, uint32_t state)
         cv_rect(222, 8, 12, 6, st_tok(ST_DIM));
         st_box(222, 8, 12, 12, st_mix(st_tok(ST_DIM), st_tok(ST_BG), 35, 100));
     } else {
-        cv_rect(222, 8, 12, 12, st_mix(st_tok(ST_BG), st_tok(ST_DIM2), 10, 100));
-        st_box(222, 8, 12, 12, st_tok(ST_DIM2));
+        cv_rect(222, 8, 12, 12, st_tok(ST_BG_DEEP));
+        st_box(222, 8, 12, 12, st_mix(st_tok(ST_LINE), st_tok(ST_BG), 30, 100));
     }
     ww = (uint32_t)text_w(&FONT_S, word);
     cv_text((int32_t)xr - (int32_t)ww, 6, &FONT_S, word, tone);
@@ -2048,7 +2136,8 @@ static void st_draw_readout(void)
     xr = xl + n * 16u;
     cv_begin(240, 40, st_tok(ST_BG));
     st_roll_draw((int32_t)xr, 4, st_tok(ST_TEXT), st_tok(ST_BG));
-    cv_text((int32_t)xr + 6, 20, &FONT_S, "Hz", st_tok(ST_DIM));
+    cv_text((int32_t)xr + 6, 20, &FONT_S, "Hz", st_tok(ST_MID));   /* unit label lifted with the
+                                                                       other secondary grays (r3) */
     cv_blit(0, 30);
 }
 /* refresh the readout's value from the published increment (call on change, throttled upstream) */
@@ -2059,11 +2148,21 @@ static void st_update_readout(void)
     st_roll_set(num);
     readout_dirty = 1;
 }
-/* the level strip: dB readout + fader (slot / SEL fill / TEXT cap pattern) */
-static void st_draw_level(uint32_t kn1)
+/* the level strip: dB readout + fader (slot / SEL fill / TEXT cap pattern). Review r3 nit:
+ * the bar must be VERIFIABLE against the number — so the fill is SEGMENTED (9 px blocks,
+ * 2 px gaps; each segment ~2.9 dB) and five graduation ticks mark the -48/-36/-24/-12/0 dB
+ * quarters under the track. A filled-to-the-third-tick bar reads "-24-ish dB" and the printed
+ * number confirms or corrects it — instrument honesty, not decoration.
+ * Review r3 D3 second half: while the engine is SILENT the fill drops to a dim HOLD tint
+ * (mix SEL->BG 35 %) — the meter keeps telling you the SETTING (numbers never move, the
+ * printed dB stays full-bright) but stops screaming "active": a proof-matrix rest frame must
+ * not contradict its own label. Running = full SEL fill + TEXT cap, exactly as before. */
+static void st_draw_level(uint32_t kn1, uint32_t active)
 {
     char db[12];
-    uint32_t fw;
+    uint32_t fw, s;
+    uint16_t c_fill = active ? st_tok(ST_SEL) : st_mix(st_tok(ST_SEL), st_tok(ST_BG), 60, 100);
+    uint16_t c_tip  = active ? st_tok(ST_TEXT) : st_mix(st_tok(ST_TEXT), st_tok(ST_BG), 60, 100);
     fmt_dbx10(db, DBX10[kn1]);
     scat(db, " dB");
     cv_begin(240, 16, st_tok(ST_BG));
@@ -2072,9 +2171,14 @@ static void st_draw_level(uint32_t kn1)
     st_box(84, 5, 148, 6, st_tok(ST_RULE));
     fw = kn1 * 148u / 127u;
     if (fw > 1u) {
-        cv_rect(85, 6, fw - 1, 4, st_tok(ST_SEL));
-        cv_rect(84 + (int32_t)fw - 2, 5, 2, 6, st_tok(ST_TEXT));
+        for (s = 0; s + 1u < fw; s += 9u) {                    /* segmented fill */
+            uint32_t sw = (fw - 1u - s) > 7u ? 7u : (fw - 1u - s);
+            cv_rect((int32_t)(85 + s), 6, (int32_t)sw, 4, c_fill);
+        }
+        cv_rect(84 + (int32_t)fw - 2, 5, 2, 6, c_tip);
     }
+    for (s = 0; s <= 4u; s++)                                  /* quarter graduations */
+        cv_rect((int32_t)(84 + 37 * s) - (s ? 1 : 0), 12, 2, 3, st_tok(ST_RULE));
     cv_blit(0, 72);
 }
 /* the contextual line (zone-specific KNOB4 job + the nudge trim + the MIDI marker) — logic kept
@@ -2126,7 +2230,13 @@ static void st_draw_context(uint32_t zone, uint32_t k4, uint32_t semi, uint32_t 
     cv_begin(240, 18, st_tok(ST_BG));
     {
         uint32_t lw = (uint32_t)text_w(&FONT_S, line);
-        cv_text(st_center_x(lw), 1, &FONT_S, line, st_tok(ST_DIM));
+        cv_text(st_center_x(lw), 1, &FONT_S, line, st_tok(ST_MID));   /* lifted one gray step
+                                                                         (review r3: secondary-gray
+                                                                         discipline — MID token, not
+                                                                         an ad-hoc colour; WCAG floor
+                                                                         retained: MID sits between
+                                                                         ratified DIM 9.70 and TEXT
+                                                                         16.87 on the house ground) */
     }
     cv_blit(0, 150);
 }
@@ -2190,12 +2300,18 @@ static void st_draw_status(uint32_t zone, uint32_t k4)
         else                     { pos = k4 * 1000u / 127u;                     lo_s = "30"; hi_s = "3 kHz"; }
         if (pos > 1000u)
             pos = 1000u;
-        st_edge_label(lo_s, 8, 10);
-        st_edge_label(hi_s, 240 - (int32_t)text_w(&FONT_S, hi_s) - 8, 10);
-        st_gauge_bar(36, 14, 168, pos);
+        /* label row on top, gauge below (review r3 nit: every tick now carries its number —
+         * the old unlabelled landmark ticks were flagged as unmapped) */
+        st_edge_label(lo_s, 8, 0);
+        st_edge_label(hi_s, 240 - (int32_t)text_w(&FONT_S, hi_s) - 8, 0);
+        st_gauge_bar(36, 20, 168, pos);
         if (zone == Z_SINE) {                              /* musical landmarks 50 / 100 Hz */
-            cv_rect(36 + (int32_t)(300u * 168u / 1800u), 12, 2, 10, st_tok(ST_RULE));
-            cv_rect(36 + (int32_t)(800u * 168u / 1800u), 12, 2, 10, st_tok(ST_RULE));
+            int32_t x50  = 36 + (int32_t)(300u * 168u / 1800u);   /* -> x64  */
+            int32_t x100 = 36 + (int32_t)(800u * 168u / 1800u);   /* -> x110 */
+            cv_rect(x50 - 1, 18, 2, 10, st_tok(ST_RULE));
+            cv_rect(x100 - 1, 18, 2, 10, st_tok(ST_RULE));
+            cv_text(x50 - (int32_t)(text_w(&FONT_S, "50") / 2), 0, &FONT_S, "50", st_tok(ST_MID));
+            cv_text(x100 - (int32_t)(text_w(&FONT_S, "100") / 2), 0, &FONT_S, "100", st_tok(ST_MID));
         }
     }
     cv_blit(0, 170);
@@ -2409,7 +2525,7 @@ static void st_draw_info(void)
 static void st_draw_main_body(void)
 {
     st_draw_readout();
-    st_draw_level(KN[1]);
+    st_draw_level(KN[1], pub_state & 1u);
     st_draw_speakers();
     st_draw_context(pub_zone, KN[3], pub_semi, pub_state);
     st_draw_status(pub_zone, KN[3]);
@@ -2508,7 +2624,7 @@ static void app_main(void)
 {
     uint32_t prev = 0, k;
     uint32_t drawn_zone = ~0u, drawn_state = ~0u, drawn_fx = ~0u, drawn_lvl = ~0u, drawn_ctx = ~0u,
-            drawn_page = ~0u, drawn_stq = ~0u;
+            drawn_page = ~0u, drawn_stq = ~0u, drawn_run = ~0u;
     uint32_t t_freq = 0, t_lvl = 0, t_spk = 0, t_roll = 0, t_menu = 0, t_status = 0, t_menu_poll = 0;
     uint32_t spk_sig = ~0u;
     int32_t e_;
@@ -2596,6 +2712,7 @@ static void app_main(void)
             drawn_zone = ~0u; drawn_state = ~0u; drawn_fx = ~0u; drawn_lvl = ~0u; drawn_ctx = ~0u;
             drawn_page = ~0u;
             drawn_stq = ~0u;
+            drawn_run = ~0u;
             spk_sig = ~0u;
             st_force_paint();
         }
@@ -2634,9 +2751,11 @@ static void app_main(void)
                 drawn_fx = fx; t_freq = fm1_ms;
                 st_update_readout();
             }
-            if (KN[1] != drawn_lvl && fm1_ms - t_lvl >= 80u) {
-                drawn_lvl = KN[1]; t_lvl = fm1_ms;
-                st_draw_level(KN[1]);
+            if ((KN[1] != drawn_lvl || ((pub_state & 1u) ? 1u : 0u) != drawn_run) &&
+                fm1_ms - t_lvl >= 80u) {           /* knob OR run-state: the silent HOLD dim
+                                                      must flip with the engine, not lag it */
+                drawn_lvl = KN[1]; drawn_run = (pub_state & 1u) ? 1u : 0u; t_lvl = fm1_ms;
+                st_draw_level(KN[1], drawn_run);
             }
             {
                 uint32_t ctx = (pub_zone << 24) | (KN[3] << 8) | (pub_semi & 0xFFu) | ((pub_state & 8u) ? 1u : 0u);
