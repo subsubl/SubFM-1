@@ -298,27 +298,32 @@ jobs:
             echo "::error::tag version '$ver' != app.json version '$jv' (single source of truth, SPEC §11)"; exit 1
           fi
           chan=$(python3 -c "import json;print(json.load(open('apps/$APP/app.json')).get('channel','stable'))")
-          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+          if info=$(gh release view "$TAG" --json databaseId,isDraft --jq '"\(.databaseId) \(.isDraft)"' 2>/dev/null); then
+            read -r rid draft <<< "$info"
             if [ "$draft" != true ]; then
               echo "::error::Refusing to rebuild a public release (immutability guarantee, SPEC §11)"; exit 1
             fi
-            echo "existing draft found; continuing"
-          else
-            pre=false
-            case "$ver" in *-*) pre=true;; esac
-            # owner decision 2026-12-23: channel beta stays a prerelease until bench-verified
-            if [ "$chan" = beta ]; then pre=true; fi
-            flags=(--verify-tag --draft)
-            if [ "$pre" = true ]; then flags+=(--prerelease); else flags+=(--latest); fi
-            title=$(python3 -c "import json;print(json.load(open('apps/$APP/app.json'))['name'])")
-            body=$(printf '%s\n' \
-              "Built by CI from tag \`$TAG\` (commit \`$SHA\`)." \
-              "" \
-              "**Test level:** host-render tested in CI; channel \`$chan\` -- NOT yet bench-verified on real hardware (HANDOFF Q1 owner window)." \
-              "" \
-              "Complete corresponding source (GPL-3.0-only): this repo at the tag, plus the pinned SubCore submodule (\`git submodule status\`). Packages: \`.fwsc\` + \`SHA256SUMS\` + \`firmware.json\` + host screens. Attested via zvenson/fm1-build@v1 (pin \`$FMBUILD_PIN\`) for the hub built-from-source badge.")
-            gh release create "$TAG" --title "$title $ver" --notes "$body" "${flags[@]}"
+            # A stale draft from an earlier run of THIS tag: its assets would collide
+            # with fm1-build's non-clobbering upload. Delete the draft only (the tag
+            # stays; public releases are never touched -- see the guard above).
+            echo "stale draft release $rid found; deleting so this run rebuilds clean"
+            gh api -X DELETE "repos/$GH_REPO/releases/$rid"
+            sleep 3
           fi
+          flags=(--verify-tag --draft)
+          pre=false
+          case "$ver" in *-*) pre=true;; esac
+          # owner decision 2026-12-23: channel beta stays a prerelease until bench-verified
+          if [ "$chan" = beta ]; then pre=true; fi
+          if [ "$pre" = true ]; then flags+=(--prerelease); else flags+=(--latest); fi
+          title=$(python3 -c "import json;print(json.load(open('apps/$APP/app.json'))['name'])")
+          body=$(printf '%s\n' \
+            "Built by CI from tag \`$TAG\` (commit \`$SHA\`)." \
+            "" \
+            "**Test level:** host-render tested in CI; channel \`$chan\` -- NOT yet bench-verified on real hardware (HANDOFF Q1 owner window)." \
+            "" \
+            "Complete corresponding source (GPL-3.0-only): this repo at the tag, plus the pinned SubCore submodule (\`git submodule status\`). Packages: \`.fwsc\` + \`SHA256SUMS\` + \`firmware.json\` + host screens. Attested via zvenson/fm1-build@v1 (pin \`$FMBUILD_PIN\`) for the hub built-from-source badge.")
+          gh release create "$TAG" --title "$title $ver" --notes "$body" "${flags[@]}"
 
   # ------------------------------------------------------------- firmware --------
   # Reusable-workflow call (JOB-level uses:, per fm1-build's own README example).
