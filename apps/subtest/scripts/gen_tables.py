@@ -132,6 +132,19 @@ def note_inc_table():
     return [r_int(440.0 * 2.0 ** ((n - 69) / 12.0) * 2.0 ** 32 / FS) for n in range(128)]
 
 
+def easing_table(n_steps: int = 16):
+    """Cubic ease-out LUT over Q8, t = 0..255 mapped through n_steps+1 samples.
+
+    e(i) = round(255 * (1 - (1 - i/n)^3)) — monotone, never overshoots, over
+    halfway in a quarter of the time. Curve SHAPE adopted per the attribution
+    register row 1 (Felucca rolling-digit rules, GPL-3.0-only: a cubic function
+    is not proprietary art); the VALUES are computed here offline like every
+    other constant (RULES.md "build replaces boot"). Consumed by st_ease() for
+    the rolling readout's filmstrip offset.
+    """
+    return [r_int(255.0 * (1.0 - (1.0 - i / n_steps) ** 3)) for i in range(n_steps + 1)]
+
+
 def scalars(inc_x10_q7: int):
     s = {}
     # band endpoints (0.1 Hz units) — the engine clamps the frequency pipeline to these
@@ -173,6 +186,7 @@ def build():
         "COMPN": compn,
         "FCHZ": fchz,
         "NOTE_INC": note_inc_table(),
+        "EASING": easing_table(),
         "SCALARS": scalars(inc_q7),
     }
 
@@ -243,6 +257,12 @@ def invariants(t):
     ni = t["NOTE_INC"]
     inv["note_inc_monotone"] = all(ni[i] < ni[i + 1] for i in range(127))
     inv["note_inc_a4"] = abs(ni[69] - r_int(440.0 * 2.0 ** 32 / FS)) <= 2
+    e = t["EASING"]
+    inv["ease_endpoints"] = (e[0], e[-1]) == (0, 255)
+    inv["ease_monotone"] = all(e[i] <= e[i + 1] for i in range(len(e) - 1))
+    inv["ease_bounded"] = all(0 <= v <= 255 for v in e)
+    # spec §4.1 property: over halfway in a quarter of the time (never overshoots; settles)
+    inv["ease_quarter_over_halfway"] = e[len(e) // 4] >= 128
     sc = t["SCALARS"]
     imin, imax = sc["inc_min"], sc["inc_max"]
 
@@ -326,6 +346,10 @@ def emit_c(t):
         "",
         fmt_array("NOTE_INC", "uint32_t", t["NOTE_INC"], per_line=4),
         "/* USB-MIDI note -> phase increment (experimental trigger; folded into the band). */",
+        "",
+        fmt_array("EASING", "uint8_t", t["EASING"], per_line=17),
+        "/* Cubic ease-out LUT (attribution row 1 curve shape, values generated offline here):",
+        " * st_ease(t) indexes it for the rolling readout's filmstrip; monotone, no overshoot. */",
         "",
         f"#define FX_LO {sc['fx_lo']}u            /* band floor: 20.0 Hz in 0.1 Hz units */",
         f"#define FX_HI {sc['fx_hi']}u            /* band ceiling: 200.0 Hz */",
