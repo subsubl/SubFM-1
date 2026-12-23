@@ -133,3 +133,14 @@ artifacts (determinism verified locally *and* cross-machine, above), publishes v
 the GitHub UI/web release with the printed SHA-256, and `catalog.yml` picks the
 release up on its next run. A dedicated rolling `latest` mirror release (§7.4.2)
 and a self-hosted runner (§7.4.3, owner option) remain documented escape hatches.
+
+## Negative tests & verification evidence (AC-9)
+
+`docs/VERIFY-EVIDENCE.md` is the recorded-evidence home: executed negative tests
+(tampered toolchain tarball, deliberately-wrong expected hash, corrupted SDK
+file — all fail closed with exit 5), the forced-cache-miss cold-build proof
+(fresh pkgman download → pin check → fresh extract → byte-identical build),
+the workflow injection audit (every `${{ }}` in executed script text, with
+dispositions), the scaffolder rehearsal, and the full suite re-run table. Each
+entry carries its exact command, verbatim output excerpt and exit code; copy
+any command block to reproduce.
