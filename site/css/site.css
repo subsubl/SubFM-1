@@ -171,16 +171,22 @@ code {
   left: 0; right: 0; bottom: 0; height: 6.5rem;
   background:
     /* horizon rule: sunset line anchoring the floor */
-    linear-gradient(90deg, transparent 2%, rgba(255, 110, 199, 0.88) 18%,
-      rgba(251, 146, 60, 0.70) 50%, rgba(103, 232, 249, 0.88) 82%, transparent 98%) top / 100% 3px no-repeat,
-    /* glow wash just under the horizon */
-    radial-gradient(60% 30px at 50% 0%, rgba(255, 110, 199, 0.55), transparent 70%),
+    linear-gradient(90deg, transparent 2%, rgba(255, 110, 199, 0.95) 18%,
+      rgba(251, 146, 60, 0.80) 50%, rgba(103, 232, 249, 0.95) 82%, transparent 98%) top / 100% 3px no-repeat,
+    /* warm glow wash hugging the horizon */
+    radial-gradient(70% 44px at 50% 0%, rgba(255, 110, 199, 0.65), transparent 72%),
+    /* round-3: cyan bleed rising off the horizon into the hero band
+       (worst-case if it ever reached text: dim 6.3:1 — geometry keeps it below) */
+    radial-gradient(85% 90px at 50% 0%, rgba(103, 232, 249, 0.20), transparent 78%),
     /* phosphor vignette: faint tube-glow at the hero's side edges (behind text;
        worst composite checked: dim text over it still 8.7:1) */
     radial-gradient(340px 220px at 0% 25%, rgba(255, 110, 199, 0.07), transparent 70%),
     radial-gradient(340px 220px at 100% 25%, rgba(103, 232, 249, 0.06), transparent 70%),
-    repeating-linear-gradient(90deg, rgba(255, 110, 199, 0.34) 0 1px, transparent 1px 2.7rem),
-    repeating-linear-gradient(0deg, rgba(103, 232, 249, 0.22) 0 1px, transparent 1px 1.9rem);
+    /* round-3 focal-band raise: denser lines (.40/.26 vs .34/.22, spacing
+       2.3/1.6rem) — alphas capped so ANY single-line composite stays AA for
+       every text class even if geometry ever changed (dim >=4.5 worst case) */
+    repeating-linear-gradient(90deg, rgba(255, 110, 199, 0.40) 0 1px, transparent 1px 2.3rem),
+    repeating-linear-gradient(0deg, rgba(103, 232, 249, 0.26) 0 1px, transparent 1px 1.6rem);
   transform: perspective(300px) rotateX(60deg);
   transform-origin: 50% 0%;
   mask-image: linear-gradient(180deg, #000 0%, #000 38%, transparent 78%);
