@@ -242,8 +242,18 @@ code {
     background: linear-gradient(92deg, var(--accent) 4%, #ff8a3d 36%, var(--sun) 55%, var(--peach) 80%, #ffd166 97%);
     -webkit-background-clip: text; background-clip: text;
     color: transparent; -webkit-text-fill-color: transparent;
-    /* layered bloom BEHIND the clipped type (filters, not text-shadow over fill) */
-    filter: drop-shadow(0 0 24px rgba(255, 110, 199, 0.32)) drop-shadow(0 0 44px rgba(251, 146, 60, 0.20));
+    /* Round-3: emissive halo in the type's OWN hue family (magenta->orange),
+       TIGHT-CORE by measurement: a first attempt with wide ambient layers
+       (64/96px radii) regressed home-desktop perf 97 -> 88-90 (LCP +~100ms,
+       TBT to ~260, SI +~200-400; 3-run A/B each way, same session). The 3-layer
+       core keeps the 'lit tubing' read (render-verified) at the no-glow perf
+       profile (98-99); ambient falloff is carried by the page vignette + grid
+       glows instead. Gradient stops are opaque, so the clipped fill covers any
+       shadow bleed inside glyphs — halo reads OUTSIDE the letterforms only. */
+    text-shadow:
+      0 0 5px rgba(255, 110, 199, 0.55),
+      0 0 14px rgba(255, 110, 199, 0.45),
+      0 0 30px rgba(255, 138, 61, 0.35);
   }
   .version-badge code, .version-badge .badge { -webkit-text-fill-color: currentColor; }
 }
@@ -281,20 +291,24 @@ code {
   border: 0; border-radius: 8px;
   padding: 0.5rem 1.05rem;
   cursor: pointer;
+  /* round-3: promoted — bright core + wide ambient bloom, ink stays >=7.6:1
+     on every gradient stop (stops unchanged) */
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.40),
-    0 0 16px -4px var(--glow-mag),
-    0 4px 20px -6px rgba(251, 146, 60, 0.55),
-    0 8px 34px -10px var(--glow-cyan);
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 0 8px -1px rgba(255, 110, 199, 0.55),
+    0 0 22px -4px var(--glow-mag),
+    0 6px 30px -8px rgba(251, 146, 60, 0.60),
+    0 12px 52px -14px var(--glow-cyan);
   transition: filter 0.15s ease, box-shadow 0.15s ease;
 }
 .button:hover, .card .install:hover {
-  filter: brightness(1.09); text-decoration: none;
+  filter: brightness(1.12); text-decoration: none;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.40),
-    0 0 22px -4px var(--glow-mag),
-    0 6px 28px -6px rgba(251, 146, 60, 0.65),
-    0 10px 44px -10px var(--glow-cyan);
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 0 12px 0 rgba(255, 110, 199, 0.65),
+    0 0 30px -4px var(--glow-mag),
+    0 8px 38px -8px rgba(251, 146, 60, 0.70),
+    0 14px 64px -14px var(--glow-cyan);
 }
 .button[aria-disabled="true"], .card .install[aria-disabled="true"] {
   background: var(--line); color: var(--dim); cursor: not-allowed;
@@ -360,7 +374,7 @@ code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   border: 1px solid rgba(103, 232, 249, 0.40); border-radius: 999px;
   background: var(--bg-deep); padding: 0.05rem 0.5rem;
-  box-shadow: 0 0 8px -3px rgba(103, 232, 249, 0.45);
+  box-shadow: 0 0 6px -2px rgba(103, 232, 249, 0.55), 0 0 15px -4px rgba(103, 232, 249, 0.40);
 }
 .card .shot {
   width: 100%; height: auto; border-radius: 6px;
@@ -392,15 +406,15 @@ code {
 }
 .badge.license {
   color: var(--ok); border-color: rgba(94, 234, 212, 0.55); background: rgba(94, 234, 212, 0.08);
-  box-shadow: 0 0 10px -3px rgba(94, 234, 212, 0.50);
+  box-shadow: 0 0 6px -2px rgba(94, 234, 212, 0.55), 0 0 16px -4px rgba(94, 234, 212, 0.40);
 }
 .badge.channel-beta {
   color: var(--accent); border-color: rgba(255, 110, 199, 0.55); background: rgba(255, 110, 199, 0.09);
-  box-shadow: 0 0 10px -3px rgba(255, 110, 199, 0.55);
+  box-shadow: 0 0 6px -2px rgba(255, 110, 199, 0.60), 0 0 16px -4px rgba(255, 110, 199, 0.45);
 }
 .badge.channel-dev {
   color: var(--peach); border-color: rgba(251, 146, 60, 0.55); background: rgba(251, 146, 60, 0.09);
-  box-shadow: 0 0 10px -3px rgba(251, 146, 60, 0.50);
+  box-shadow: 0 0 6px -2px rgba(251, 146, 60, 0.55), 0 0 16px -4px rgba(251, 146, 60, 0.40);
 }
 .card .actions { margin-top: auto; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .card .install { font-size: 0.85rem; padding: 0.42rem 0.9rem; }
@@ -516,7 +530,7 @@ main blockquote {
   font-size: 0.85rem; color: var(--cyan); text-transform: none; letter-spacing: 0;
   background: var(--bg-deep); border: 1px solid rgba(103, 232, 249, 0.40);
   border-radius: 999px; padding: 0.12rem 0.6rem;
-  box-shadow: 0 0 10px -3px rgba(103, 232, 249, 0.50);
+  box-shadow: 0 0 6px -2px rgba(103, 232, 249, 0.55), 0 0 16px -4px rgba(103, 232, 249, 0.40);
 }
 .tagline { color: var(--dim); margin: 0 0 0.75rem; }
 .maker-card { margin: 0 0 0.75rem; }
