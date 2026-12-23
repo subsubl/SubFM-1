@@ -110,9 +110,26 @@ that reviewed tag earn the Firmware Hub "built from source" badge. Pull requests
 running the gate build affected apps in dev mode + host tests (no release side
 effects); toolchain/SDK are cached per SPEC §7.1.
 
+**Runner-verified upstream reachability (T1b, 2026-12-23, dry run
+[51223043252](https://github.com/subsubl/SubFM-1/actions/runs/51223043252)):**
+from a GitHub-hosted runner, `pkgman.jieliapp.com/s/linux-toolchain` answers
+HTTP 200 and redirects to
+`jl-update.oss-cn-shenzhen.aliyuncs.com/jieli-linux-toolchains-20260730.1.tar.xz`
+(the exact URL fm1-build pins), and the gitee SDK tag
+`AC79NN_SDK_V1.2.1_2023-12-13` resolves (tag object `b02c8c93`). The `reachability`
+job re-probes both on every run and records the results in the run summary.
+(The first dry run initially reported gitee FAIL — root cause was the probe itself
+using `ls-remote --heads`, which never matches tags; fixed in `cc5ffb2`. Genuine
+gitee flakiness is handled by the 3x-retry convention inherited from fm1-build.)
+
+**Cross-machine determinism, proven:** the CI-built `twoop.fwsc` from that runner
+run is byte-identical (sha256 `a4ac7a71ec0c169ee40249325b2a9a5efcb3e7153ff75ba3728e313d95136eeb`)
+to the same package built locally on a different machine with independently fetched
+toolchain + SDK. Same inputs => same bytes, everywhere.
+
 **Local-build fallback (SPEC §7.4.1).** If gitee/pkgman/GitHub Actions are ever all
 unavailable: any contributor with the prerequisites above produces byte-identical
-artifacts (determinism verified), publishes via the GitHub UI/web release with the
-printed SHA-256, and `catalog.yml` picks the release up on its next run. A dedicated
-rolling `latest` mirror release (§7.4.2) and a self-hosted runner (§7.4.3, owner
-option) remain documented escape hatches.
+artifacts (determinism verified locally *and* cross-machine, above), publishes via
+the GitHub UI/web release with the printed SHA-256, and `catalog.yml` picks the
+release up on its next run. A dedicated rolling `latest` mirror release (§7.4.2)
+and a self-hosted runner (§7.4.3, owner option) remain documented escape hatches.
