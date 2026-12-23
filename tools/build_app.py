@@ -10,8 +10,10 @@ SPEC §5.2. One app is one compilation unit laid over the pinned SubCore:
   2. materialize a workspace build/ws/<id>/: copy firmware/subcore, overlay
      apps/<id>/src/app.c onto the firmware/src/dinghy.c slot, rewrite the
      identity constants in the COPIED tools/build.py and firmware/src/store.h
-     (every rewrite asserts it matched exactly once -- a SubCore refactor that
-     moves a constant fails loudly here instead of shipping the wrong identity)
+     (every rewrite asserts its anchor matched exactly once across the
+     builder's known generation forms -- ANCHOR_GENERATIONS below; a SubCore
+     refactor, repoint, or half-merged tree fails loudly here instead of
+     shipping the wrong identity)
   3. run the copied build.sh with JIELI_TOOLCHAIN / AC79_SDK from the env
      (SubCore defaults), passing --release through
   4. rename the outputs to build/<stem>[-<version>].fwsc, compute sha256,
@@ -33,6 +35,8 @@ Modes:  build_app.py <id> [--release X.Y[.Z][-suf]] [--host-tests]
 The builder never touches the submodule in place and never edits the repo
 outside build/. It performs no network access.
 """
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -42,6 +46,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBCORE = ROOT / "firmware" / "subcore"
@@ -63,6 +68,60 @@ BUILD_FIELDS = ["product", "board_prefix", "data_family", "screen_name",
                 "screen_colour", "screen_colour2", "store_magic", "package_stem"]
 META_FIELDS = ["name", "version", "author", "license", "description", "tags",
                "min_subcore", "channel"]
+
+# Overlay anchor generations (SubFM-1 <-> fm-1-subcore lockstep contract).
+# The seven identity literals the builder patches are byte-exact AND
+# value-embedded: the anchor string contains the SubCore default it replaces
+# (fm-1-subcore docs/APPS-INTERFACE.md "The seven patched literals"). Apps pin
+# SubCore by TAG, so one builder must serve trees from several eras: this table
+# lists every known generation of the seven literals, OLDEST FIRST. A
+# checked-out tree must fit EXACTLY ONE generation (every literal of it
+# occurring exactly once); anything else -- unknown literal, moved constant,
+# duplicated anchor, or a half-merged repoint -- fails loudly (exit 3), never
+# silently.
+# Repointing a SubCore default is a coordinated two-repo edit: the new value
+# lands in fm-1-subcore tools/build.py AND a new generation is appended HERE,
+# in the same window. Generations are never removed while a published app pin
+# can still resolve to them. Unit-proven: tests/test_build_app_anchors.py.
+class AnchorGeneration(TypedDict):
+    label: str                      # human-readable era name (failure output)
+    files: dict[str, dict[str, str]]  # relative path -> {anchor: literal}
+
+
+ANCHOR_GENERATIONS: tuple[AnchorGeneration, ...] = (
+    {
+        "label": "subcore-v0.1..v0.2 placeholder family FM-1_94x",
+        "files": {
+            "tools/build.py": {
+                "BOARD_PREFIX(fm1)": '"fm1": "FM-1_94"',
+                "DATA_FAMILY":       'DATA_FAMILY = "TWOOP"',
+                "SCREEN_NAME":       'SCREEN_NAME = "TWO OP"',
+                "SCREEN_COLOUR":     "SCREEN_COLOUR = 0x471A",
+                "SCREEN_COLOUR2":    "SCREEN_COLOUR2 = 0x755F",
+                "PRODUCT(dev)":      'PRODUCT = "FM-1_940"',
+            },
+            "firmware/src/store.h": {
+                "STORE_MAGIC": "#define STORE_MAGIC 0x54574F50u",
+            },
+        },
+    },
+    {
+        "label": "subcore-v0.3+ owner-chosen family FM-1_07x (decision 2026-12-23)",
+        "files": {
+            "tools/build.py": {
+                "BOARD_PREFIX(fm1)": '"fm1": "FM-1_07"',
+                "DATA_FAMILY":       'DATA_FAMILY = "TWOOP"',
+                "SCREEN_NAME":       'SCREEN_NAME = "TWO OP"',
+                "SCREEN_COLOUR":     "SCREEN_COLOUR = 0x471A",
+                "SCREEN_COLOUR2":    "SCREEN_COLOUR2 = 0x755F",
+                "PRODUCT(dev)":      'PRODUCT = "FM-1_070"',
+            },
+            "firmware/src/store.h": {
+                "STORE_MAGIC": "#define STORE_MAGIC 0x54574F50u",
+            },
+        },
+    },
+)
 
 
 def die(msg, code=2):
@@ -149,6 +208,80 @@ def patch_once(text, old, new, what, path):
     return text.replace(old, new)
 
 
+def detect_anchor_generation(file_texts):
+    """Return the index into ANCHOR_GENERATIONS of the ONE generation whose
+    literals ALL occur exactly once in {relative path: text}.
+
+    Fail closed (exit 3) when no generation fits -- unknown, moved, duplicated
+    or half-merged literals -- or when the table is ambiguous (several fit,
+    which can only happen if two generations share every literal)."""
+    fits = []
+    reports = []
+    for gi, gen in enumerate(ANCHOR_GENERATIONS):
+        bad = []
+        for rel, anchors in gen["files"].items():
+            body = file_texts.get(rel, "")
+            for what, literal in anchors.items():
+                n = body.count(literal)
+                if n != 1:
+                    bad.append(f"{rel}: {what} {literal!r} x{n} (expected 1)")
+        if bad:
+            reports.append((gi, gen["label"], bad))
+        else:
+            fits.append(gi)
+    if len(fits) == 1:
+        return fits[0]
+    if not fits:
+        lines = [f"  gen #{gi} [{label}] " + "; ".join(bad[:4])
+                 + ("; ..." if len(bad) > 4 else "")
+                 for gi, label, bad in reports]
+        fail("the checked-out SubCore tree fits NO known anchor generation "
+             "(every literal of exactly one generation must occur exactly "
+             "once).\n" + "\n".join(lines) +
+             "\nSubCore moved, renamed, duplicated or half-repointed the "
+             "identity constants outside a coordinated window -- update "
+             "ANCHOR_GENERATIONS in tools/build_app.py in the same window "
+             "(docs/BUILDING.md, Anchor generations).", 3)
+    fail(f"the SubCore tree fits MULTIPLE anchor generations {fits} -- the "
+         "ANCHOR_GENERATIONS table is ambiguous (generations must differ in "
+         "at least one literal each); fix the table in tools/build_app.py.", 3)
+
+
+def patch_identities(file_texts, meta, display):
+    """Rewrite the seven identity anchors in the COPIED SubCore texts with
+    this app's app.json values.
+
+    Generation-aware: detect_anchor_generation() picks the ONE known
+    generation the tree fits, then each of that generation's literals is
+    patched exactly-once through patch_once(). The substituted VALUES always
+    come from meta -- the generation only decides WHICH literals to find, so
+    apps pinned to older SubCore tags build exactly as before.
+
+    file_texts: {relative path: text}; display: {relative path: path shown in
+    failure messages}. Returns (patched {relative path: text}, label)."""
+    gi = detect_anchor_generation(file_texts)
+    gen = ANCHOR_GENERATIONS[gi]
+    c1 = int(str(meta["screen_colour"]), 0)
+    c2 = int(str(meta["screen_colour2"]), 0)
+    magic = int(str(meta["store_magic"]), 0)
+    repl = {
+        "BOARD_PREFIX(fm1)": f'"fm1": "{meta["board_prefix"]}"',
+        "DATA_FAMILY":       f'DATA_FAMILY = "{meta["data_family"]}"',
+        "SCREEN_NAME":       f'SCREEN_NAME = "{meta["screen_name"]}"',
+        "SCREEN_COLOUR":     f"SCREEN_COLOUR = 0x{c1:04X}",
+        "SCREEN_COLOUR2":    f"SCREEN_COLOUR2 = 0x{c2:04X}",
+        "PRODUCT(dev)":      f'PRODUCT = "{meta["product"]}"',
+        "STORE_MAGIC":       f"#define STORE_MAGIC 0x{magic & 0xFFFFFFFF:08X}u",
+    }
+    out = {}
+    for rel, anchors in gen["files"].items():
+        text = file_texts[rel]
+        for what, literal in anchors.items():
+            text = patch_once(text, literal, repl[what], what, display[rel])
+        out[rel] = text
+    return out, gen["label"]
+
+
 def make_workspace(app_id, meta):
     ws = WS / app_id
     if ws.exists():
@@ -166,24 +299,20 @@ def make_workspace(app_id, meta):
         ".git", "build", "__pycache__", "*.pyc", ".venv", "node_modules"))
     # the overlay: the app engine replaces the reference engine in its slot
     shutil.copyfile(src, ws / "firmware" / "src" / "dinghy.c")
-    # identity constants in the COPIED build.py (never the submodule in place)
+    # identity constants in the COPIED build.py (never the submodule in place);
+    # generation-aware: the copied tree must fit exactly one ANCHOR_GENERATIONS
+    # entry -- older pinned tags keep their literals, newer ones the repointed
+    # defaults (see the table's comment and docs/BUILDING.md)
     bp = ws / "tools" / "build.py"
-    t = bp.read_text(encoding="utf-8")
-    t = patch_once(t, '"fm1": "FM-1_94"', f'"fm1": "{meta["board_prefix"]}"', "BOARD_PREFIX(fm1)", bp)
-    t = patch_once(t, 'DATA_FAMILY = "TWOOP"', f'DATA_FAMILY = "{meta["data_family"]}"', "DATA_FAMILY", bp)
-    t = patch_once(t, 'SCREEN_NAME = "TWO OP"', f'SCREEN_NAME = "{meta["screen_name"]}"', "SCREEN_NAME", bp)
-    c1, c2 = int(str(meta["screen_colour"]), 0), int(str(meta["screen_colour2"]), 0)
-    t = patch_once(t, "SCREEN_COLOUR = 0x471A", f"SCREEN_COLOUR = 0x{c1:04X}", "SCREEN_COLOUR", bp)
-    t = patch_once(t, "SCREEN_COLOUR2 = 0x755F", f"SCREEN_COLOUR2 = 0x{c2:04X}", "SCREEN_COLOUR2", bp)
-    t = patch_once(t, 'PRODUCT = "FM-1_940"', f'PRODUCT = "{meta["product"]}"', "PRODUCT(dev)", bp)
-    bp.write_text(t, encoding="utf-8")
-    # per-app store magic so settings never cross-read between apps (HANDOFF §4)
     sh = ws / "firmware" / "src" / "store.h"
-    s = sh.read_text(encoding="utf-8")
-    magic = int(str(meta["store_magic"]), 0)
-    s = patch_once(s, "#define STORE_MAGIC 0x54574F50u", f"#define STORE_MAGIC 0x{magic & 0xFFFFFFFF:08X}u",
-                   "STORE_MAGIC", sh)
-    sh.write_text(s, encoding="utf-8")
+    rels = ("tools/build.py", "firmware/src/store.h")
+    texts, gen_label = patch_identities(
+        {rel: (ws / rel).read_text(encoding="utf-8") for rel in rels},
+        meta, {rel: str(ws / rel) for rel in rels})
+    bp.write_text(texts["tools/build.py"], encoding="utf-8")
+    # per-app store magic so settings never cross-read between apps (HANDOFF §4)
+    sh.write_text(texts["firmware/src/store.h"], encoding="utf-8")
+    print(f"build_app: anchor generation: {gen_label}")
     return ws
 
 

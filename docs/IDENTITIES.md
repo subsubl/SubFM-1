@@ -70,13 +70,20 @@ Only minors 0-9 exist under SubCore's single-digit rule. `twoop` 0.1..0.9 map to
 claim an extended-form id (h1-style `FM-1_<root>XXYYZZ`) via a SPEC §6 amendment and
 a new ledger row; do not silently reuse a taken number.
 
-### Upstream note (flagged, out of scope)
+### Upstream note (resolved 2026-12-23 — coordinated repoint window)
 
-`fm-1-subcore` standalone still stamps `PRODUCT="FM-1_940"` in its own
+`fm-1-subcore` standalone stamped `PRODUCT="FM-1_940"` in its own
 `tools/build.py` (pre-existing, predates this repo, and per the live catalog it
-collides with sloopDX). Per HANDOFF D7 the subcore keeps building standalone; the
-shipped SubFM-1 artifact is `apps/twoop` at `FM-1_65x`. Flagged to the owner for an
-upstream conversation with zvenson — SubFM-1 does not modify fm-1-subcore.
+collides with sloopDX). The owner chose the base's standalone family on
+2026-12-23 — **FM-1_07x** (minors 070–079 verified FREE; SMK-37 prefixes
+unchanged) — and the repoint lands as ONE coordinated two-repo edit: the
+defaults move in fm-1-subcore (`chore/identity-live-07x`, prepared as the
+`subcore-v0.3` candidate) while this repo's builder learns both literal
+generations (`ANCHOR_GENERATIONS` in `tools/build_app.py`; see
+`docs/BUILDING.md`, "Anchor generations"). Neither side ships alone.
+Per HANDOFF D7 the subcore keeps building standalone, and the shipped
+SubFM-1 artifact remains `apps/twoop` at `FM-1_65x` — its pin stays at
+`subcore-v0.1` (no bump, no rebuild in this window).
 
 ## Offering the hub a reserved-list entry — DRAFT ONLY, ON HOLD
 
