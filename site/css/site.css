@@ -476,10 +476,28 @@ main blockquote {
 /* ---- hero ---- */
 .hero-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 1.25rem; align-items: start; }
 @media (max-width: 48rem) { .hero-detail { grid-template-columns: 1fr; } }
-.hero-art { min-width: 0; }
+.hero-art { min-width: 0; position: relative; }
+/* Round-2 item 5 decision (documented in PR): the hero art is a CI host-test
+   render hot-linked from release assets — provenance-bearing app data. It must
+   NOT get fabricated annotation labels (would misrepresent third-party/CI art
+   and break the template's no-per-app-hardcode contract), so instead it is
+   framed as a deliberate device-screen exhibit: matte + chrome bezel rings,
+   inner phosphor sheen, and a power LED (progressive-enhancement :has()). */
 .hero-shot {
   width: 100%; height: auto; border-radius: var(--radius);
   border: 1px solid var(--line); background: var(--bg-deep); display: block;
+  box-shadow:
+    0 0 0 4px var(--bg-deep),
+    0 0 0 5px rgba(207, 203, 230, 0.35),
+    inset 0 0 30px -12px rgba(103, 232, 249, 0.28),
+    0 16px 44px -20px rgba(0, 0, 0, 0.95);
+}
+.hero-art:has(img.hero-shot)::after {
+  content: ""; position: absolute; right: 0.85rem; bottom: 0.85rem;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 9px 2px rgba(94, 234, 212, 0.75);
+  pointer-events: none;
 }
 .hero-shot-fallback {
   display: flex; align-items: center; justify-content: center;
