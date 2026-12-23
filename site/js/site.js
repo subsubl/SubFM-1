@@ -57,6 +57,37 @@ function badge(text, className) {
   return span;
 }
 
+/** Graceful placeholder art when a catalog entry has no screenshots (M3):
+ *  the hub logo mark on a subtle panel — never a hole, never fabricated art. */
+function artFallback(name) {
+  const box = document.createElement("div");
+  box.className = "shot shot-fallback";
+  box.setAttribute("role", "img");
+  box.setAttribute("aria-label", `${name}: no screenshot published yet`);
+  const img = document.createElement("img");
+  img.src = "img/logo.svg";
+  img.alt = "";
+  img.width = 64;
+  img.height = 64;
+  img.loading = "lazy";
+  box.append(img);
+  return box;
+}
+
+/** Only https (absolute) or relative-same-site URLs may reach href/src —
+ *  catalog.json is external data; a javascript: or http:// value must never
+ *  become a live link here (mirrors app-page.js safeUrl). */
+function safeHref(raw) {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const u = new URL(raw, document.baseURI);
+    if (u.protocol === "https:" || u.origin === location.origin) return u.href;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function cardFor(entry) {
   const card = document.createElement("article");
   card.className = "card";
@@ -77,15 +108,28 @@ function cardFor(entry) {
   for (const tag of entry.tags || []) badges.append(badge(tag));
   card.append(badges);
 
-  if (entry.screenshot) {
+  // Card art (M3): prefer catalog `screenshots[0]` (emitter-populated), then
+  // the legacy `screenshot` field; when neither exists, fall back to the hub
+  // logo mark instead of leaving a hole or a broken-image icon. The emitter
+  // (tools/make_catalog.py, Daedalus) should populate `screenshots[]` from the
+  // release's *-screen-*.png assets — until it does, every card gets graceful
+  // fallback art. App-detail pages additionally hot-link release assets live.
+  const shots = Array.isArray(entry.screenshots) ? entry.screenshots.map(safeHref).filter(Boolean) : [];
+  const shotUrl = shots[0] || safeHref(entry.screenshot);
+  if (shotUrl) {
     const img = document.createElement("img");
     img.className = "shot";
     img.loading = "lazy";
     img.alt = `Screenshot of ${entry.name} running on the hardware`;
-    img.src = entry.screenshot;
+    img.src = shotUrl;
     // A missing host-test PNG must not leave a broken-image icon (AC-18 honesty):
-    img.addEventListener("error", () => img.remove(), { once: true });
+    // swap in the same fallback art the empty state uses.
+    img.addEventListener("error", () => {
+      img.replaceWith(artFallback(entry.name));
+    }, { once: true });
     card.append(img);
+  } else {
+    card.append(artFallback(entry.name));
   }
 
   const desc = document.createElement("p");
@@ -113,9 +157,10 @@ function cardFor(entry) {
   // ▶ Play in browser (Tier 1): the catalog's own playable link. play_url wins when
   // both are present (it is the explicit “direct browser-playable” field); sim_url
   // (our CI-built WASM sim, landing later) is the fallback. Absent ⇒ no affordance.
-  const playUrl = (typeof entry.play_url === "string" && entry.play_url)
+  const playUrl = safeHref(
+    (typeof entry.play_url === "string" && entry.play_url)
     || (typeof entry.sim_url === "string" && entry.sim_url)
-    || null;
+    || null);
   if (playUrl) {
     const play = document.createElement("a");
     play.className = "play";
@@ -143,12 +188,30 @@ function cardFor(entry) {
     }
   }
   if (entry.source) {
-    const source = document.createElement("a");
-    source.className = "source";
-    source.href = entry.source;
-    source.rel = "noopener";
-    source.textContent = "Source";
-    actions.append(source);
+    const srcHref = safeHref(entry.source);
+    if (srcHref) {
+      const source = document.createElement("a");
+      source.className = "source";
+      source.href = srcHref;
+      source.rel = "noopener noreferrer";
+      source.target = "_blank";
+      source.textContent = "Source";
+      actions.append(source);
+    }
+  }
+  // Details: link the catalog's own homepage field when present (the
+  // app-detail page on the deployed hub), so every published app has a path
+  // to its full page. safeHref() already enforces https for absolute URLs.
+  const detailsHref = safeHref(entry.homepage);
+  if (detailsHref) {
+    const details = document.createElement("a");
+    details.className = "source details";
+    details.href = detailsHref;
+    details.rel = "noopener noreferrer";
+    details.target = "_blank";
+    details.textContent = "Details →";
+    details.setAttribute("aria-label", `Full details for ${entry.name} ${entry.version}`);
+    actions.append(details);
   }
   card.append(actions);
   return card;

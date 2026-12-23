@@ -207,6 +207,26 @@ def _semantic_checks(catalog: dict) -> list:
                     f"'{value}' is not an https:// URL; play/sim links are opened from an "
                     "HTTPS page and must not be mixed-content-blocked",
                 ))
+        # Gallery screenshots (app-page carousel / home-card art): same https rule.
+        shots = entry.get("screenshots")
+        if isinstance(shots, list):
+            for j, shot in enumerate(shots):
+                if isinstance(shot, str) and shot and not shot.startswith("https://"):
+                    problems.append(Problem(
+                        f"$.firmwares[{i}].screenshots[{j}]",
+                        f"'{shot}' is not an https:// URL; screenshots load on an HTTPS "
+                        "page and must not be mixed-content-blocked",
+                    ))
+        # Provenance hints: ci_run must be https when present (walker already
+        # enforces the type/format; this keeps the semantic bar consistent).
+        prov = entry.get("provenance")
+        if isinstance(prov, dict):
+            ci_run = prov.get("ci_run")
+            if isinstance(ci_run, str) and ci_run and not ci_run.startswith("https://"):
+                problems.append(Problem(
+                    f"$.firmwares[{i}].provenance.ci_run",
+                    f"'{ci_run}' is not an https:// URL",
+                ))
     return problems
 
 

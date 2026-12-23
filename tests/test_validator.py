@@ -165,6 +165,25 @@ class ValidatorTestCases(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("expected type boolean", result.stdout)
 
+    # ---- gallery screenshots + provenance hints (M3 sweep fix, 2026-12-23) ----
+
+    def test_screenshots_and_provenance_present_and_valid_pass(self):
+        # catalog.valid.json's second entry carries screenshots[]/provenance;
+        # the whole file must still validate (fields are OPTIONAL and additive).
+        result = run_validator(str(FIXTURES / "catalog.valid.json"))
+        self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
+
+    def test_non_https_screenshot_is_rejected(self):
+        result = run_validator(_entry_mutate({"screenshots": ["http://insecure.example/screen.png"]}))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not an https:// URL", result.stdout)
+        self.assertIn("screenshots[0]", result.stdout)
+
+    def test_non_https_provenance_ci_run_is_rejected(self):
+        result = run_validator(_entry_mutate({"provenance": {"ci_run": "ftp://example.invalid/run/1"}}))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not an https:// URL", result.stdout)
+
 
 def _entry_mutate(entry_changes: dict) -> str:
     """Write a temp catalog = valid fixture's FIRST entry with top-level fields changed."""

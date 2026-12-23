@@ -4,7 +4,7 @@
 
 One monorepo where every app firmware builds on the same [SubCore](https://github.com/subsubl/fm-1-subcore) base, any app produces an installable `.fwsc` package, and every release lands in a machine-readable catalog (`site/catalog.json`) with SHA-256 provenance — consumable by humans on the Pages hub and by other tools/hubs mechanically.
 
-> **Status:** the repository is young. The site, catalog schema, validator and vendored web flasher are here now; the CI build spine (workflows, `build_app.py`, first real catalog entries) lands alongside on the systems side. Until the first tagged app release exists, the catalog is intentionally empty — the hub says so honestly rather than advertising un-released builds.
+> **Status:** the repository is young. The site, catalog schema, validator and vendored web flasher are here now; the CI build spine (workflows, `build_app.py`, catalog emitter) lives alongside on the systems side. Entries appear in the catalog automatically when CI publishes a tagged release, with SHA-256 provenance taken from the build output — the hub lists released builds only, never placeholders or unreleased work.
 
 ## What's in the box
 
@@ -71,7 +71,7 @@ The validator rejects placeholder data: all-zeroes SHA-256, zero sizes, malforme
 
 ## First app: TWOOP
 
-**Two-operator FM, eight voices — the smallest thing that makes FM on an FM-1.** Four knobs, no menus, nothing saved between power-offs; host-testable without hardware (`tests/run_host.sh`). Details land on its hub page (`site/app/twoop/`) with its first release. Identity family: `FM-1_94x`.
+**Two-operator FM, eight voices — the smallest thing that makes FM on an FM-1.** Four knobs, no menus, nothing saved between power-offs; host-testable without hardware (`tests/run_host.sh`). Details live on its hub page ([`site/app/twoop/`](site/app/twoop/)); v0.1 is released and listed in the catalog. Identity family: `FM-1_65x` (dev `FM-1_650`, releases `FM-1_651`–`FM-1_659`; see [`docs/IDENTITIES.md`](docs/IDENTITIES.md)).
 
 ## Licensing
 
