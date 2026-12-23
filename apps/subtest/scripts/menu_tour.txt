@@ -1,0 +1,80 @@
+# SUBTEST GUI tour — host acceptance script for the menu system + the reactive speaker duo.
+# Grammar: SubCore tests/host.c read_script(). Panels only (the experimental MIDI path is
+# never exercised here, same guard as hello.txt). Every shot below is a candidate for
+# apps/subtest/docs/screens/ (README gallery) or the proof ladder. Timeline notes:
+#   splash ~1.2 s; interactive events start at >= 6000 ms (TWOOP convention).
+#   Encoder ids: ENC_KNOB1 = 2 .. ENC_KNOB4 = 5; buttons: BTN_SEL = 3, BTN_HOME = 8,
+#   BTN_PLAY = 12. Mask bits are raw FM-1 note bits (not used in this tour).
+#   Menu rules under test: SEL toggles the menu layer (sound keeps running); KNOB1 cursor;
+#   KNOB2 adjusts the selected row (one detent = one step); KNOB3 page forward / KNOB4 page
+#   back (wrap; cursor resets to the first row on every page change); fixed rows refuse edits.
+6000 btn 12           # PLAY: trigger SINE at the gentle defaults (60.5 Hz, -10.2 dB)
+6100 shot             # A: speaker attack — cones mid-lift (envelope still rising, /4 per tick)
+7000 shot             # B: sustained tone — deep swing at the default level
+7400 enc 3 12         # KNOB2 level up (+12 detents): louder => deeper excursion
+7900 shot             # C: louder — deeper swing, warmer cone colour
+8300 enc 3 -12        # level back down
+8600 keys 0x80        # white-key nudge (-3 st): ONE-STEP frequency change — the isolated
+                      # change the rolling digits were designed for (a continuous knob glide
+                      # snaps to static by the c.3 snap-window rule: readable, never busy)
+8680 shot             # D: roll mid-flight (places staggered, ones place first)
+8950 shot             # E: roll landed — the static composition (equality by construction)
+9200 keys 0x0         # release the key (the nudge itself persists until HOME)
+9800 enc 4 50         # KNOB3 +50 -> BURST zone while running (detent 60 of 128; zones are
+                      # five 25.6-detent bands: SINE 0-25, SWEEP 26-51, BURST 52-77, ...):
+                      # dip-ramp swap, then the burst arms at the current frequency
+10600 btn 12          # stop the running tone (release ramp)
+10800 btn 12          # fire the burst: the envelope's rising edge spawns the punch ring
+10900 shot            # F: burst-pulse moment — young bright ring expanding over both cones
+11000 enc 4 -50       # KNOB3 back to SINE (stopped: silent swap — the reference tone armed;
+                      # the burst had already auto-stopped after its 8 cycles, ~10975 ms)
+11400 btn 12          # trigger SINE (still trimmed -3 st, ~50.7 Hz) so HOME has a tone to fade
+11800 btn 8           # HOME: silence-with-fade (~800 ms bounded ramp; trim resets at exact zero)
+12200 shot            # G: mid-fade — state word FADE, half-lit lamp, cones easing out
+13200 shot            # H: settled — trim reset (frequency back to the untrimmed default),
+                      # cones at rest, idle breathe phase (slow triangle)
+13600 btn 3           # SEL: open the menu on its MAIN monitoring page (sound stays stopped)
+14100 shot            # I: menu MAIN page — page chip 1/8, MENU chip, duo still present
+14500 enc 4 1         # KNOB3: page forward -> TONE (cursor lands on LEVEL)
+15000 shot            # J: TONE page — LEVEL + FINE TRIM rows
+15400 enc 4 1         # -> SWEEP
+15900 shot            # K: SWEEP page — DURATION row + the fixed-decade note
+16300 enc 4 1         # -> BURST
+16800 shot            # L: BURST page — CYCLES row
+17200 enc 4 1         # -> NOISE
+17700 shot            # M: NOISE page — BANDWIDTH row
+18100 enc 4 1         # -> IMD
+18600 shot            # N: IMD page — F1 linked to the frequency, two FIXED rows
+19000 enc 4 1         # -> DISPLAY
+19500 shot            # O: DISPLAY defaults — ANIMATION ON / BACKDROP SUBTLE / PALETTE HOUSE
+19900 enc 3 -1        # KNOB2: ANIMATION -> OFF (row 0; reduced-motion equivalence kicks in)
+20300 enc 4 1         # -> INFO
+20700 enc 4 1         # -> MAIN (wrap) — the whole UI now renders its static compositions
+21200 shot            # P: ANIM OFF on MAIN — snap readout, settled cones, no breathe
+21600 enc 5 1         # KNOB4: page back -> INFO
+22000 enc 5 1         # -> DISPLAY (cursor resets to row 0)
+22400 enc 3 1         # ANIMATION -> ON again
+22800 enc 2 1         # KNOB1: cursor -> BACKDROP row
+23200 enc 3 1         # BACKDROP -> GRID
+23600 enc 3 1         # BACKDROP -> DUSK + SUN (the opt-in hero motif, q3)
+24000 enc 4 1         # -> INFO
+24400 enc 4 1         # -> MAIN — the duo strip now carries the dusk sky + striped sun
+24900 shot            # Q: backdrop DUSK + SUN behind the cabinets (scanlines per q2)
+25300 enc 5 1         # -> INFO
+25700 enc 5 1         # -> DISPLAY
+26100 enc 2 1         # cursor -> BACKDROP
+26500 enc 3 -1        # BACKDROP -> GRID
+26900 enc 4 1         # -> INFO
+27300 enc 4 1         # -> MAIN
+27800 shot            # R: backdrop GRID — horizon rays + perspective rungs + scanlines
+28200 enc 5 1         # -> INFO
+28600 enc 5 1         # -> DISPLAY
+29000 enc 2 2         # KNOB1: cursor clamps down to the PALETTE row (row 2 of 3)
+29400 enc 3 1         # PALETTE -> GREY (the WCAG-gated accessibility palette, q4)
+29900 shot            # S: PALETTE GREY live on the DISPLAY page itself
+30300 enc 3 -1        # PALETTE -> HOUSE (back to the site's own colours)
+30700 enc 4 1         # -> INFO
+31200 shot            # T: INFO card — name/version, built-on line, license line, support ID
+31600 btn 3           # SEL: close the menu — back to the play layer
+32100 shot            # U: final play page — house MAIN screen, restored defaults
+32600 end
