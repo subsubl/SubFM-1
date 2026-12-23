@@ -49,7 +49,7 @@ FAKE_META = {
     "screen_name": "TEST NAME", "screen_colour": "0xBEEF",
     "screen_colour2": "0xCAFE", "store_magic": "0xDEADBEEF",
     "package_stem": FAKE_APP_ID,
-    "name": "ASSETPROBE", "version": "0.1", "author": "test", "license": "MIT",
+    "name": "ASSETPROBE", "version": "0.1", "author": "test", "license": "GPL-3.0-only",
     "description": "fixture app for gate tests", "tags": ["test"],
     "min_subcore": "subcore-v0.1", "channel": "dev",
 }
