@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // SubFM-1 self-hosted player glue — the /play/ route.
 //
 // Owner directive (2026-12-23): "run full image in browser should just be play,

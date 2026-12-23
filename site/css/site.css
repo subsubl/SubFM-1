@@ -219,7 +219,7 @@ code {
 .eyebrow .spark { color: var(--accent); text-shadow: 0 0 10px var(--glow-mag); }
 
 /* carrier+modulator motif (two overlapping circles) — original geometry echoing
-   LICENSING.md signet rules (own marks, MIT); decorative, hidden from AT.
+   LICENSING.md signet rules (own marks, GPL-3.0-only); decorative, hidden from AT.
    Round-2: restyled as a deliberate corner emblem — fully inside the hero box,
    dissolving toward the page via a mask-gradient fade (no clipped-edge look). */
 .hero-motif {
