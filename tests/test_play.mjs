@@ -132,7 +132,23 @@ test("buildEmbedSrc handles a pageBase that already carries a query", () => {
 
 test("module imports cleanly under node (DOM boot stays inert)", () => {
   // import above already proved it; assert the exported constants exist:
-  assert.equal(EMU_PAGE_ROOT_RELATIVE, "emu/index.html");
+  assert.equal(EMU_PAGE_ROOT_RELATIVE, "../emu/index.html");
+});
+
+test("EMU_PAGE_ROOT_RELATIVE resolves to the site-root runtime FROM the /play/ route", () => {
+  // Regression pin for the first headless E2E finding: the document base is
+  // <root>/play/, so the runtime must be reached one level UP. Resolving the
+  // bare "emu/index.html" here produced /play/emu/index.html → 404.
+  const base = "https://subsubl.github.io/SubFM-1/play/";
+  assert.equal(
+    new URL(EMU_PAGE_ROOT_RELATIVE, base).href,
+    "https://subsubl.github.io/SubFM-1/emu/index.html",
+  );
+  // …and the same shape works for a locally-served root (E2E parity):
+  assert.equal(
+    new URL(EMU_PAGE_ROOT_RELATIVE, "http://127.0.0.1:8801/play/").href,
+    "http://127.0.0.1:8801/emu/index.html",
+  );
 });
 
 // ------------------------------------------------------ feature detection

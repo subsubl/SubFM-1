@@ -30,8 +30,12 @@
 // boot is guarded the house way (site.js/app-page.js pattern) so importing
 // this module elsewhere stays inert.
 
-/** The vendored runtime's page, relative to a document at the site root. */
-export const EMU_PAGE_ROOT_RELATIVE = "emu/index.html";
+/** The vendored runtime's page, relative to a document on the /play/ route.
+ *  The route lives ONE LEVEL BELOW the site root (<root>/play/), so the
+ *  runtime is reached by going UP one directory: "../emu/index.html".
+ *  Regression-pinned by tests/test_play.mjs (first E2E caught the bare
+ *  "emu/index.html" form resolving to /play/emu/index.html → 404). */
+export const EMU_PAGE_ROOT_RELATIVE = "../emu/index.html";
 
 /** Protocol rule the vendored linkedFirmware() enforces — mirrored exactly. */
 export function isAbsoluteHttpsUrl(raw) {
@@ -206,6 +210,7 @@ async function boot() {
       }
       name = params.get("name") || last;
     } else if (fw) {
+      setStatus("Resolving the package from catalog.json…", "note");
       const catalog = await loadCatalogFromDocument();
       const result = resolvePlayTarget(catalog, fw);
       if (!result.ok) {
@@ -253,8 +258,13 @@ async function boot() {
   if (appName) appName.textContent = `${name}${versionChip}`;
   document.title = `Play ${name} in the browser — SubFM-1`;
   const pageBase = new URL(EMU_PAGE_ROOT_RELATIVE, document.baseURI).href;
-  setStatus("", "note");
-  $("play-status").hidden = true;
+  // CLS discipline (measured + fixed 2026-12-23): PRESERVE the status row's
+  // box instead of collapsing it. visibility keeps the "Resolving…" text
+  // laid out — invisible and out of the accessibility tree — so the mount
+  // causes zero layout shift; the reserved exhibit box (.play-reserve,
+  // geometry-identical to the frame) absorbs the iframe's arrival. The old
+  // hidden=true collapsed the row and shifted everything below it.
+  $("play-status").style.visibility = "hidden";
   $("play-well").hidden = false;
   mountPlayer($("play-well"), buildEmbedSrc(pageBase, pkg, name),
     `SubFM-1 self-hosted player running ${name} (vendored fm1-emu runtime)`);

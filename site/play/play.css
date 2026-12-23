@@ -71,24 +71,43 @@
   50% { opacity: 0.55; }
 }
 
-/* ---- the frame itself: bordered, unthemed (upstream styling rules inside) ---- */
-.play-frame {
+/* ---- the frame itself: bordered, unthemed (upstream styling rules inside).
+   .play-reserve SHARES every geometric rule with .play-frame, so the
+   pre-mount placeholder and the mounted iframe occupy the identical box —
+   mounting causes zero layout shift (CLS measured + fixed 2026-12-23).
+   Nothing here targets iframe CONTENT: upstream's style.css stays
+   authoritative inside the frame (fidelity beats theme). ---- */
+.play-frame,
+.play-reserve {
   position: relative;
   z-index: 1;               /* above the glass layer: canvas stays unthemed */
   width: 100%;
   height: min(78vh, 880px);
   min-height: 480px;
-  display: block;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--bg-deep);
 }
+.play-frame { display: block; }
+/* Quiet placeholder inside the reserved box. --dim measures 8.31:1 on the
+   well's lightest gradient stop (computed 2026-12-23 — AA pass, no new
+   colour invented). play.js clears this node when the iframe mounts. */
+.play-reserve {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 1rem;
+  color: var(--dim);
+  font-size: 0.9rem;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
 @media (max-width: 48rem) {
-  .play-frame { height: 720px; min-height: 420px; }
+  .play-frame, .play-reserve { height: 720px; min-height: 420px; }
 }
 @media (max-width: 34rem) {
   .play-well { padding: 8px; }
-  .play-frame { height: 640px; }
+  .play-frame, .play-reserve { height: 640px; }
 }
 
 /* ---- credits panel ---- */

@@ -28,7 +28,7 @@
   <p class="crumb"><a href="../#apps">← Back to the hub</a></p>
 
   <h1>Play <span id="play-app-name">in the browser</span></h1>
-  <p class="note" id="play-status" role="status">Resolving the package from catalog.json…</p>
+  <p class="note" id="play-status" role="status"></p>
   <noscript>
     <p class="note error">This page needs JavaScript: it resolves the app's package URL from
       <a href="../catalog.json">catalog.json</a> and mounts the vendored emulator runtime into the
@@ -38,8 +38,18 @@
 
   <!-- The exhibit chassis (round-3/4 language: recessed well, chrome lips,
        museum glass, power LED). The emulator canvas itself stays UN themed —
-       fidelity beats theme: inside the frame, upstream's own styling rules. -->
-  <div class="play-well" id="play-well" hidden></div>
+       fidelity beats theme: inside the frame, upstream's own styling rules.
+       CLS discipline (measured + fixed 2026-12-23): the well is laid out from
+       first paint with a RESERVED box (.play-reserve — geometry-identical to
+       .play-frame via shared CSS rules), so mounting the runtime shifts
+       nothing. play.js clears the reserve when the iframe arrives; the
+       noscript rule collapses the whole well when JavaScript is off (honest
+       empty-state avoidance: a no-JS visitor gets the explanation note, not
+       a permanently "loading" exhibit case). -->
+  <div class="play-well" id="play-well">
+    <div class="play-reserve" id="play-reserve">Loading the exhibit…</div>
+  </div>
+  <noscript><style>#play-well { display: none; }</style></noscript>
   <p class="note" id="play-fallback-note"></p>
 
   <section class="panel play-credits" aria-labelledby="play-credits-h">
