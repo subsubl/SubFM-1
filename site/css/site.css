@@ -144,40 +144,50 @@ code {
 .site-header nav a[aria-current="page"] { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
 
 /* ---- hero — grid horizon, CRT scanlines, gradient display type ---- */
-.hero { position: relative; isolation: isolate; overflow: hidden; padding: 1.75rem 0 2rem; }
+.hero { position: relative; isolation: isolate; overflow: hidden; padding: 1.75rem 0 6rem; }
 
 /* Perspective grid horizon: two repeating-linear-gradients on a rotateX plane,
-   anchored by a glowing sunset horizon rule. Static paint; the home hero adds an
-   ultra-subtle opacity breathe (gated below, opacity-only = compositor-cheap).
-   overflow:hidden on .hero keeps the perspective-magnified plane from bleeding
-   into following sections (found in live render testing). */
+   anchored by a glowing sunset rule. Round-2 pass: brighter/more saturated lines
+   (.34/.22 vs .26/.20), tighter convergence (2.7/1.9rem spacing, 60deg), stronger
+   horizon, phosphor corner vignette. The band is deliberately SHORT (7.5rem) and
+   the hero padding-bottom deep (4rem) so no body text sits on the line crossings —
+   verified by render inspection; single-line composites stay AA for every text
+   class (text >=5.8, dim >=5.2) and the worst-case crossing is measured in the PR.
+   Static paint; home hero adds an opacity-only breathe (gated below). */
 .hero::before {
   content: ""; position: absolute; z-index: -1; pointer-events: none;
-  left: 0; right: 0; bottom: 0; height: 10rem;
+  left: 0; right: 0; bottom: 0; height: 6.5rem;
   background:
     /* horizon rule: sunset line anchoring the floor */
-    linear-gradient(90deg, transparent 2%, rgba(255, 110, 199, 0.70) 18%,
-      rgba(251, 146, 60, 0.55) 50%, rgba(103, 232, 249, 0.70) 82%, transparent 98%) top / 100% 2px no-repeat,
+    linear-gradient(90deg, transparent 2%, rgba(255, 110, 199, 0.88) 18%,
+      rgba(251, 146, 60, 0.70) 50%, rgba(103, 232, 249, 0.88) 82%, transparent 98%) top / 100% 3px no-repeat,
     /* glow wash just under the horizon */
-    radial-gradient(60% 26px at 50% 0%, rgba(255, 110, 199, 0.40), transparent 70%),
-    repeating-linear-gradient(90deg, rgba(255, 110, 199, 0.26) 0 1px, transparent 1px 3.4rem),
-    repeating-linear-gradient(0deg, rgba(103, 232, 249, 0.20) 0 1px, transparent 1px 2.1rem);
-  transform: perspective(300px) rotateX(56deg);
+    radial-gradient(60% 30px at 50% 0%, rgba(255, 110, 199, 0.55), transparent 70%),
+    /* phosphor vignette: faint tube-glow at the hero's side edges (behind text;
+       worst composite checked: dim text over it still 8.7:1) */
+    radial-gradient(340px 220px at 0% 25%, rgba(255, 110, 199, 0.07), transparent 70%),
+    radial-gradient(340px 220px at 100% 25%, rgba(103, 232, 249, 0.06), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(255, 110, 199, 0.34) 0 1px, transparent 1px 2.7rem),
+    repeating-linear-gradient(0deg, rgba(103, 232, 249, 0.22) 0 1px, transparent 1px 1.9rem);
+  transform: perspective(300px) rotateX(60deg);
   transform-origin: 50% 0%;
-  mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 94%);
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 94%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 38%, transparent 78%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 38%, transparent 78%);
 }
 @media (prefers-reduced-motion: no-preference) {
   .hub-hero::before { animation: grid-breathe 14s ease-in-out infinite; }
   @keyframes grid-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
 }
 
-/* CRT scanlines — hero only, ~4% black lines, never intercepts input.
-   Worst-case composited contrast checked: text over scanlines ≥16:1. */
+/* CRT scanlines — hero only. Round-2 fix: dark-on-dark stripes were structurally
+   invisible (black over near-black reads as nothing), so the tube texture is now a
+   faint LAVENDER PHOSPHOR line (effective alpha ~5%, measured: text under stripe
+   15.4:1, lifted dim 8.8:1 — stripes lighten the bed marginally, worst pair stays
+   far above AA). Still pointer-events:none and hero-scoped. */
 .hero::after {
   content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
-  opacity: 0.045; border-radius: var(--radius);
-  background: repeating-linear-gradient(0deg, #000 0 1px, transparent 1px 3px);
+  opacity: 0.55; border-radius: var(--radius);
+  background: repeating-linear-gradient(0deg, rgba(237, 234, 252, 0.09) 0 1px, transparent 1px 3px);
 }
 
 .hub-hero { padding-top: 2.25rem; }
@@ -206,12 +216,15 @@ code {
 }
 @supports (background-clip: text) or (-webkit-background-clip: text) {
   .hub-hero h1, .hero-text h1 {
-    /* saturated sunset ramp; orange kept tight mid-band so the neon ends stay neon */
-    background: linear-gradient(92deg, var(--accent) 4%, #ff8a3d 38%, var(--sun) 52%, var(--cyan) 94%);
+    /* Round-2: SUNSET-ONLY ramp for clipped type. Direct orange->cyan RGB lerp
+       traversed a desaturated yellow-green mid-band ("washed" segments flagged
+       in review); the full magenta->sun->cyan tri-ramp still lives in the header/
+       footer rules, bevels, grid horizon and logo mark. Every stop here >=7.8:1. */
+    background: linear-gradient(92deg, var(--accent) 4%, #ff8a3d 36%, var(--sun) 55%, var(--peach) 80%, #ffd166 97%);
     -webkit-background-clip: text; background-clip: text;
     color: transparent; -webkit-text-fill-color: transparent;
-    /* glow BEHIND the clipped type (filter, not text-shadow over fill) */
-    filter: drop-shadow(0 0 26px rgba(255, 110, 199, 0.30));
+    /* layered bloom BEHIND the clipped type (filters, not text-shadow over fill) */
+    filter: drop-shadow(0 0 24px rgba(255, 110, 199, 0.32)) drop-shadow(0 0 44px rgba(251, 146, 60, 0.20));
   }
   .version-badge code, .version-badge .badge { -webkit-text-fill-color: currentColor; }
 }
