@@ -439,6 +439,44 @@ static const uint8_t EASING[17] = {
 /* Cubic ease-out LUT (attribution row 1 curve shape, values generated offline here):
  * st_ease(t) indexes it for the rolling readout's filmstrip; monotone, no overshoot. */
 
+static const uint8_t LAD_RUNG[6] = {
+    99, 76, 61, 38, 22, 0
+};
+/* R4/P1b drop-ladder rungs as KNOB1 detents: 120/80/60/40/30/20 Hz landed on the
+ * nearest committed ladder rung (each within 1.5% of nominal — see invariants). */
+
+static const uint8_t ARP_PAT[14] = {
+    0, 22, 38, 61, 76, 99, 115,
+    127, 115, 99, 76, 61, 38, 22
+};
+/* P1b arpeggio figure: octave/fifth stack 20-30-40-60-80-120-160-200 Hz walked up
+ * then back down (14 steps, no repeated adjacent notes on the cyclic loop) — musical
+ * arpeggiation of the sweep rungs. */
+
+static const uint8_t SPEC_POS[24] = {
+    0, 6, 11, 17, 22, 28, 33, 39,
+    44, 50, 55, 61, 66, 72, 77, 83,
+    88, 94, 99, 105, 110, 116, 121, 127
+};
+/* F1 spectrum bars: 24 log-spaced bin centres across the decade, as ladder detents. */
+
+static const uint16_t BAND_HP_A[3] = {
+    186, 93, 279
+};
+static const uint8_t BAND_SNAP[3] = {
+    52, 19, 38
+};
+static const uint16_t BAND_ADJ[3] = {
+    4590, 4946, 5134
+};
+/* R3/R5 noise-band presets (enum: 0=FULL legacy, 1=WOOFER 40-200, 2=DEEP 20-60,
+ * 3=XOVER 60-120 Hz). BAND_HP_A = subtraction-form high-pass alpha Q15 (companion LP,
+ * v = x - lp; states provably bounded, m15() idiom keeps products int-safe);
+ * BAND_SNAP = KNOB4 detent each preset snaps to; BAND_ADJ = Q12 crest-compensation
+ * correction DERIVED by integer-chain simulation of the exact engine chain (the HP
+ * stage breaks COMPN's closed form; nc_tgt = (COMPN[k4]*BAND_ADJ[b]+2048)>>12 holds
+ * the same NOISE_RMS_Q15 level target at every band — simulated RMS gated 7700..8600). */
+
 #define FX_LO 200u            /* band floor: 20.0 Hz in 0.1 Hz units */
 #define FX_HI 2000u            /* band ceiling: 200.0 Hz */
 #define INC_X10_Q7 1246612u    /* f_x10 * 2^32/(10*FS); rel. err 1.42e-07 */

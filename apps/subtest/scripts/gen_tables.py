@@ -145,6 +145,175 @@ def easing_table(n_steps: int = 16):
     return [r_int(255.0 * (1.0 - (1.0 - i / n_steps) ** 3)) for i in range(n_steps + 1)]
 
 
+# ------------------------------------------------- P1 wave tables (masterplan R1-R9 / F1 / P1b)
+# Every constant below is computed HERE (host math, fixed seeds) and embedded as
+# const, per docs/RULES.md "build replaces boot" + SILICON-AUDIO-DOCS §5.2.
+
+# R4/P1b drop ladder: the six research rungs 120/80/60/40/30/20 Hz landed on the
+# nearest committed LADDER detent (the SAME nearest-rung doctrine as the upper-register
+# band anchors; each landing is within 1.5% of nominal — asserted below).
+LADDER_RUNGS_HZ_X10 = [1200, 800, 600, 400, 300, 200]
+
+
+def ladder_rung_table():
+    lad = ladder_table()
+    out = []
+    for target in LADDER_RUNGS_HZ_X10:
+        out.append(min(range(128), key=lambda i: abs(lad[i] - target)))
+    return out
+
+
+# P1b arpeggio figure: an octave/fifth stack rooted at 20 Hz (20-30-40-60-80-120-160-200),
+# walked up (8 notes) then back down skipping both endpoints (6 notes) — the classic
+# arpeggio up-down shape rendered on the committed ladder. Cyclic loop has NO repeated
+# adjacent notes (including the wrap d_last->d_first); asserted below. Nearest-detent
+# landings, same doctrine as the upper-register anchors.
+ARP_TARGETS_HZ_X10 = [200, 300, 400, 600, 800, 1200, 1600, 2000]
+
+
+def arp_pattern_table():
+    lad = ladder_table()
+    up = [min(range(128), key=lambda i: abs(lad[i] - t)) for t in ARP_TARGETS_HZ_X10]
+    return up + up[-2:0:-1]          # up (8) then down skipping endpoints (6): 14 steps
+
+
+# F1 spectrum bars: 24 log-spaced bin centres across the decade, as LADDER detents.
+def spectrum_position_table(n: int = 24):
+    return [r_int(i * 127.0 / (n - 1)) for i in range(n)]
+
+
+# R3/R5 band-limited noise presets (research: woofer-band testing 40-200 Hz; deep/sub
+# and crossover-region bands from the calibration literature). Enum order matches the
+# NOISE page BAND row: 1=WOOFER 40-200, 2=DEEP 20-60, 3=XOVER 60-120 (0=FULL legacy).
+# Each preset = (high-pass fc Hz, low-pass snap Hz onto the committed FCHZ ladder).
+BAND_PRESETS = [("WOOFER", 40.0, 200), ("DEEP", 20.0, 60), ("XOVER", 60.0, 120)]
+
+
+def band_hp_alpha_table():
+    """High-pass alpha Q15, SAME convention as NBW: a = round(32768*(1 - exp(-2*pi*fc/FS))).
+
+    The engine implements the high-pass in SUBTRACTION form (identical transfer
+    function, provably bounded states): a companion one-pole low-pass tracks the
+    programme, v = x - lp. |v| <= 65535 by construction, so the widened second pole
+    stays inside the house m15() int64 idiom — no int32 product can overflow. The
+    float oracle here is tracked within +/-1 LSB (asserted below).
+    """
+    return [clamp(r_int((1.0 - math.exp(-2.0 * math.pi * fc / FS)) * 32768.0), 1, 32767)
+            for _, fc, _ in BAND_PRESETS]
+
+
+def band_lp_snap_table():
+    """LP corner detent each preset snaps KNOB4 to (nearest FCHZ entry to the top edge)."""
+    fchz = noise_tables()[2]
+    return [min(range(128), key=lambda i: abs(fchz[i] - top)) for _, _, top in BAND_PRESETS]
+
+
+NOISE_SEED_SIM = 0x9E3779B9          # mirrors the engine's NOISE_SEED (reproducible renders)
+
+
+def _xorshift_next(rng):
+    rng ^= (rng << 13) & 0xFFFFFFFF
+    rng &= 0xFFFFFFFF
+    rng ^= rng >> 17
+    rng ^= (rng << 5) & 0xFFFFFFFF
+    return rng
+
+
+def band_chain_rms(hp_alpha_q15, lp_alpha_q15, comp_q4, n_samples):
+    """Ground-truth integer-chain simulation of the P1 banded noise path, EXACTLY as
+    the engine runs it: xorshift32 (fixed seed) -> uniform [-32768,32767] ->
+    subtraction-form high-pass (companion LP + difference) -> main one-pole low-pass
+    -> Q4 crest compensation. Python >> on negatives floors, matching the C engine's
+    arithmetic shift — the model IS the oracle (the HP stage breaks COMPN's closed
+    form's single-pole assumption, so compensation is DERIVED here, never assumed).
+    Returns the stationary output RMS over the measurement half (warm-up first).
+    """
+    rng = NOISE_SEED_SIM
+    nhp = 0
+    ny = 0
+    acc = 0.0
+    cnt = 0
+    half = n_samples // 2
+    for i in range(n_samples):
+        rng = _xorshift_next(rng)
+        x = ((rng >> 16) & 0xFFFF) - 32768
+        nhp += ((x - nhp) * hp_alpha_q15) >> 15      # companion LP tracking the lows
+        v = x - nhp                                  # subtraction-form high-pass
+        ny += ((v - ny) * lp_alpha_q15) >> 15        # main low-pass (corner = snap)
+        s = (ny * comp_q4) >> 4                      # Q4 crest compensation
+        if i >= half:
+            acc += s * s
+            cnt += 1
+    return math.sqrt(acc / cnt)
+
+
+def band_comp_adj_table():
+    """Q12 crest-compensation correction per band, DERIVED by integer-chain simulation.
+
+    For each preset: probe the exact engine chain at the preset's snapped corner with
+    the LEGACY compensation, then exploit near-linearity of RMS in the Q4 comp (the
+    >>4 rounding contributes <0.02%): comp_sim = round(comp_legacy * TARGET / rms).
+    A verification run confirms the landing; a bisection fallback (rare) guarantees
+    convergence. The correction is expressed as adj_q12 = round(4096 * comp_sim /
+    COMPN[snap]) so the runtime formula
+        nc_tgt = (COMPN[k4] * BAND_ADJ[b] + 2048) >> 12
+    reproduces the derived compensation at the snap point up to +/-1 Q4 rounding —
+    proven, not assumed, by the FULL-LENGTH RMS gate in band_sim_rms_check() (which
+    runs the exact runtime formula and must land in the legacy [7700, 8600] band).
+    Deterministic pure function of the committed constants -> memoized (build() is
+    called repeatedly by the test mirrors; re-simulating each time bought nothing).
+    """
+    if "adj" in _BAND_ADJ_CACHE:
+        return _BAND_ADJ_CACHE["adj"]
+    nbw, compn, _ = noise_tables()
+    hp = band_hp_alpha_table()
+    snaps = band_lp_snap_table()
+    out = []
+    for bi in range(len(BAND_PRESETS)):
+        d = snaps[bi]
+        comp = compn[d]
+        rms = band_chain_rms(hp[bi], nbw[d], comp, FS // 2)
+        comp = clamp(r_int(comp * NOISE_RMS_Q15 / max(rms, 1.0)), 1, 400)
+        rms2 = band_chain_rms(hp[bi], nbw[d], comp, FS // 2)
+        if not (7000 <= rms2 <= 9400):              # verification failed -> bisect
+            lo, hi = 1, 400
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                if band_chain_rms(hp[bi], nbw[d], mid, FS // 2) < NOISE_RMS_Q15:
+                    lo = mid + 1
+                else:
+                    comp = mid
+                    hi = mid - 1
+        out.append(clamp(r_int(4096.0 * comp / compn[d]), 1, 16383))
+    _BAND_ADJ_CACHE["adj"] = out
+    return out
+
+
+_BAND_ADJ_CACHE = {}
+_BAND_RMS_CACHE = {}
+
+
+def band_sim_rms_check():
+    """Evidence payload: simulated RMS of each compensated preset chain run through the
+    EXACT runtime formula (must sit in the same [7700, 8600] target band the legacy
+    noise calibration is held to — reported in --report, gated in check_invariants).
+    Full-length window (the derivation probes use FS//2; THIS gate is the full oracle).
+    Deterministic -> memoized like the derivation above."""
+    if "rms" in _BAND_RMS_CACHE:
+        return _BAND_RMS_CACHE["rms"]
+    nbw, compn, _ = noise_tables()
+    hp = band_hp_alpha_table()
+    snaps = band_lp_snap_table()
+    adj = band_comp_adj_table()
+    out = []
+    for bi in range(len(BAND_PRESETS)):
+        d = snaps[bi]
+        comp_at_snap = (compn[d] * adj[bi] + 2048) >> 12
+        out.append(band_chain_rms(hp[bi], nbw[d], comp_at_snap, FS))
+    _BAND_RMS_CACHE["rms"] = out
+    return out
+
+
 def scalars(inc_x10_q7: int):
     s = {}
     # band endpoints (0.1 Hz units) — the engine clamps the frequency pipeline to these
@@ -187,6 +356,12 @@ def build():
         "FCHZ": fchz,
         "NOTE_INC": note_inc_table(),
         "EASING": easing_table(),
+        "LAD_RUNG": ladder_rung_table(),
+        "ARP_PAT": arp_pattern_table(),
+        "SPEC_POS": spectrum_position_table(),
+        "BAND_HP_A": band_hp_alpha_table(),
+        "BAND_SNAP": band_lp_snap_table(),
+        "BAND_ADJ": band_comp_adj_table(),
         "SCALARS": scalars(inc_q7),
     }
 
@@ -263,6 +438,44 @@ def invariants(t):
     inv["ease_bounded"] = all(0 <= v <= 255 for v in e)
     # spec §4.1 property: over halfway in a quarter of the time (never overshoots; settles)
     inv["ease_quarter_over_halfway"] = e[len(e) // 4] >= 128
+    # ---- P1 wave invariants (masterplan R1-R9 / F1 / P1b) ----
+    lr = t["LAD_RUNG"]
+    lad = t["LADDER"]
+    # drop-ladder rungs: nearest committed detent to each research target, STRICTLY
+    # descending 120->20, every landing within 1.5% of nominal (upper-register-anchor
+    # doctrine) — asserted against BOTH the target list and the ladder itself
+    inv["ladrung_descending"] = all(lr[i] > lr[i + 1] for i in range(len(lr) - 1))
+    inv["ladrung_matches_targets"] = all(
+        abs(lad[dr] - tgt) * 100.0 <= 1.5 * tgt for dr, tgt in zip(lr, LADDER_RUNGS_HZ_X10))
+    ap = t["ARP_PAT"]
+    inv["arp_updown_shape"] = all(ap[i] < ap[i + 1] for i in range(7)) and \
+        all(ap[8 + i] > ap[9 + i] for i in range(5))
+    inv["arplen_14"] = len(ap) == 14
+    inv["arp_no_adjacent_dupe_cyclic"] = all(ap[i] != ap[(i + 1) % len(ap)]
+                                             for i in range(len(ap)))
+    inv["arp_within_band"] = all(0 <= d <= 127 for d in ap) and \
+        all(abs(lad[d] - tgt) * 100.0 <= 1.5 * tgt for d, tgt in zip(ap[:8], ARP_TARGETS_HZ_X10))
+    sp = t["SPEC_POS"]
+    inv["specpos_monotone_bounded"] = all(sp[i] < sp[i + 1] for i in range(len(sp) - 1)) and \
+        (sp[0], sp[-1]) == (0, 127) and len(sp) == 24
+    ha = t["BAND_HP_A"]
+    # float oracle: alpha = 32768*(1 - exp(-2*pi*fc/FS)) within +/-1 LSB
+    inv["bandhp_tracks_float_oracle"] = all(
+        abs(ha[i] - (1.0 - math.exp(-2.0 * math.pi * fc / FS)) * 32768.0) <= 1.0
+        for i, (_, fc, _) in enumerate(BAND_PRESETS))
+    inv["bandhp_range_sane"] = all(1 <= v <= 32767 for v in ha)
+    sn = t["BAND_SNAP"]
+    fz = t["FCHZ"]
+    # snap detents land on/near the preset's top edge (within one FCHZ step of it)
+    inv["bandsnap_near_top_edge"] = all(
+        abs(fz[sn[i]] - BAND_PRESETS[i][2]) <= max(1, BAND_PRESETS[i][2] // 20)
+        for i in range(3))
+    adj = t["BAND_ADJ"]
+    inv["bandadj_range_sane"] = all(1 <= v <= 16383 for v in adj)
+    # runtime formula reproduces the simulated compensation exactly at the snap point
+    rms = band_sim_rms_check()
+    inv["bandrms_min"] = round(min(rms), 1)
+    inv["bandrms_max"] = round(max(rms), 1)
     sc = t["SCALARS"]
     imin, imax = sc["inc_min"], sc["inc_max"]
 
@@ -290,6 +503,8 @@ def check_invariants(inv):
             ok = 7700 <= v <= 8600       # Q4 rounding keeps us inside +/-6%
         elif k == "noise_rms_target_band_max":
             ok = 7700 <= v <= 8600
+        elif k in ("bandrms_min", "bandrms_max"):
+            ok = 7700 <= v <= 8600       # banded presets hold the SAME level target
         elif isinstance(v, bool):
             ok = v
         else:
@@ -350,6 +565,29 @@ def emit_c(t):
         fmt_array("EASING", "uint8_t", t["EASING"], per_line=17),
         "/* Cubic ease-out LUT (attribution row 1 curve shape, values generated offline here):",
         " * st_ease(t) indexes it for the rolling readout's filmstrip; monotone, no overshoot. */",
+        "",
+        fmt_array("LAD_RUNG", "uint8_t", t["LAD_RUNG"], per_line=6),
+        "/* R4/P1b drop-ladder rungs as KNOB1 detents: 120/80/60/40/30/20 Hz landed on the",
+        " * nearest committed ladder rung (each within 1.5% of nominal — see invariants). */",
+        "",
+        fmt_array("ARP_PAT", "uint8_t", t["ARP_PAT"], per_line=7),
+        "/* P1b arpeggio figure: octave/fifth stack 20-30-40-60-80-120-160-200 Hz walked up",
+        " * then back down (14 steps, no repeated adjacent notes on the cyclic loop) — musical",
+        " * arpeggiation of the sweep rungs. */",
+        "",
+        fmt_array("SPEC_POS", "uint8_t", t["SPEC_POS"], per_line=8),
+        "/* F1 spectrum bars: 24 log-spaced bin centres across the decade, as ladder detents. */",
+        "",
+        fmt_array("BAND_HP_A", "uint16_t", t["BAND_HP_A"], per_line=3),
+        fmt_array("BAND_SNAP", "uint8_t", t["BAND_SNAP"], per_line=3),
+        fmt_array("BAND_ADJ", "uint16_t", t["BAND_ADJ"], per_line=3),
+        "/* R3/R5 noise-band presets (enum: 0=FULL legacy, 1=WOOFER 40-200, 2=DEEP 20-60,",
+        " * 3=XOVER 60-120 Hz). BAND_HP_A = subtraction-form high-pass alpha Q15 (companion LP,",
+        " * v = x - lp; states provably bounded, m15() idiom keeps products int-safe);",
+        " * BAND_SNAP = KNOB4 detent each preset snaps to; BAND_ADJ = Q12 crest-compensation",
+        " * correction DERIVED by integer-chain simulation of the exact engine chain (the HP",
+        " * stage breaks COMPN's closed form; nc_tgt = (COMPN[k4]*BAND_ADJ[b]+2048)>>12 holds",
+        " * the same NOISE_RMS_Q15 level target at every band — simulated RMS gated 7700..8600). */",
         "",
         f"#define FX_LO {sc['fx_lo']}u            /* band floor: 20.0 Hz in 0.1 Hz units */",
         f"#define FX_HI {sc['fx_hi']}u            /* band ceiling: 200.0 Hz */",
