@@ -409,5 +409,7 @@ jobs:
         if: needs.resolve.outputs.is_tag == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}   # no checkout in this job: gh cannot
+                                              # infer the repo from cwd (run 51226479741)
           TAG: ${{ github.ref_name }}
         run: gh release edit "$TAG" --draft=false
