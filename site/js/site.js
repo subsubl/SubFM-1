@@ -13,26 +13,26 @@ const $ = (id) => document.getElementById(id);
 
 const CHANNEL_RANK = { stable: 0, beta: 1, dev: 2 };
 
-// Tier-2 universal emulator: fm1-emu (MIT, © 2026 Joakim Eriksson) — LINKED, never
-// vendored or forked (license hygiene; see root LICENSING.md). Its cross-site hooks
-// were verified against joakimeriksson/fm1-emu @ e8efd2af90113f96818f20a825807b8f816643ed
-// (cloned 2026-12-23), not guessed:
-//   * web/main.js `linkedFirmware()`: `?package=<URL>` plays a package hosted on
-//     another site; the URL MUST be https (non-https returns null);
-//   * web/main.js: `&name=<label>` names it (default: last path segment minus .fwsc);
-//   * web/index.html + web/style.css `[data-embed]`: `&embed=1` renders the
-//     device-and-controls-only view, "for a window on another site".
-// Our GitHub Pages mirror URLs (site/fw/*.fwsc) are https with CORS `*`, so the
-// hook accepts them (deep-dive §4.1–4.3, verified 2026-12-23).
-const FM1_EMU_BASE = "https://joakimeriksson.github.io/fm1-emu/";
+// Self-hosted Tier-2 player (owner directive 2026-12-23): "run full image in
+// browser should just be play, and not relink to original emulator but our own
+// cloned and credited in our look." The player runtime is fm1-emu (MIT,
+// © 2026 Joakim Eriksson), VENDORED byte-for-byte at site/emu/ from upstream's
+// CI build of commit e8efd2af90113f96818f20a825807b8f816643ed — provenance
+// proofs, inventory and the zero-modification record: site/emu/VENDORED.md;
+// licence text: site/emu/LICENSE. Cards link into OUR /play/ chassis route,
+// which resolves the catalog entry and mounts the vendored runtime
+// same-origin (its ?package=&name=&embed=1 contract re-verified at that pin:
+// absolute https package URL, name label, device-only embed view). The old
+// external deep-link pattern (joakimeriksson.github.io/fm1-emu/?package=…) is
+// retired; attribution to upstream stays visible on every surface that plays.
+const PLAY_ROUTE = "play/";
 
-/** Deep link running `entry`'s full .fwsc image in fm1-emu; null when unavailable. */
-export function fm1EmuUrl(entry) {
-  const urls = Array.isArray(entry?.artifact?.urls) ? entry.artifact.urls : [];
-  const pkg = urls.find((u) => typeof u === "string" && u.startsWith("https://")) || entry?.artifact?.url;
-  if (typeof pkg !== "string" || !pkg.startsWith("https://")) return null;
-  const query = new URLSearchParams({ package: pkg, name: String(entry.id ?? ""), embed: "1" });
-  return `${FM1_EMU_BASE}?${query.toString()}`;
+/** Self-hosted player deep link for `entry`; null when it has no id.
+ *  `prefix` adapts the relative depth ("../../" from /app/<id>/ pages). */
+export function selfHostedPlayUrl(entry, prefix = "") {
+  const id = String(entry?.id ?? "");
+  if (!id) return null;
+  return `${prefix}${PLAY_ROUTE}?fw=${encodeURIComponent(id)}`;
 }
 
 async function loadCatalog() {
@@ -171,19 +171,28 @@ function cardFor(entry) {
     play.setAttribute("aria-label", `Play ${entry.name} ${entry.version} in the browser (opens a new tab)`);
     actions.append(play);
   }
-  // Tier 2: run the FULL firmware image in Chrome via fm1-emu (linked, not vendored).
-  // Honours the catalog's optional emulator_fallback flag (default true).
+  // Tier 2: run the FULL firmware image through OUR self-hosted player
+  // (/play/, vendored fm1-emu runtime — MIT © Joakim Eriksson; see
+  // site/emu/VENDORED.md). Owner directive 2026-12-23: it "should just be
+  // play", not a relink to the upstream emulator's domain. Honours the
+  // catalog's optional emulator_fallback flag (default true). Label rule:
+  // plain "▶ Play in browser" while no Tier-1 sim chip exists (today);
+  // once play_url/sim_url entries land, this becomes "▶ Play full image"
+  // so the two chips never read identically.
   if (entry.emulator_fallback !== false) {
-    const emu = fm1EmuUrl(entry);
-    if (emu) {
+    const play = selfHostedPlayUrl(entry);
+    if (play) {
       const run = document.createElement("a");
       run.className = "emu";
-      run.href = emu;
-      run.rel = "noopener";
-      run.target = "_blank";
-      run.textContent = "▷ Run full image in browser (fm1-emu)";
-      run.title = "Opens joakimeriksson.github.io/fm1-emu (MIT) with this app's package — no hardware needed.";
-      run.setAttribute("aria-label", `Run the full ${entry.name} firmware image in the fm1-emu browser emulator (opens a new tab)`);
+      run.href = play;
+      const solo = !playUrl;
+      run.textContent = solo ? "▶ Play in browser" : "▶ Play full image";
+      run.title = solo
+        ? `Plays ${entry.name}'s actual .fwsc image in SubFM-1's self-hosted browser player (vendored fm1-emu runtime, MIT © Joakim Eriksson) — no hardware needed.`
+        : `Plays the full .fwsc image (as opposed to the per-app sim above) in SubFM-1's self-hosted browser player.`;
+      run.setAttribute("aria-label", solo
+        ? `Play in browser — ${entry.name} ${entry.version} (full firmware image)`
+        : `Play full image — ${entry.name} firmware (SubFM-1 self-hosted player)`);
       actions.append(run);
     }
   }
@@ -300,8 +309,9 @@ function detectWebMidi() {
 // ---------------------------------------------------------------- boot
 
 async function boot() {
-  // Importable-module guard: other pages (e.g. /app/<id>/) may import fm1EmuUrl()
-  // from here; skip all DOM work when the landing-page elements are absent.
+  // Importable-module guard: other pages (e.g. /app/<id>/) may import
+  // selfHostedPlayUrl() from here; skip all DOM work when the landing-page
+  // elements are absent.
   if (!document.getElementById("app-grid") || !document.getElementById("catalog-status")) return;
   detectWebMidi();
   try {

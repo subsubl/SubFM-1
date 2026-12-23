@@ -77,10 +77,11 @@ below:
    flows untouched.
 5. New `<footer class="subfm-footer">` with the required attribution + trademark disclaimer +
    rescue-guide link, plus a second paragraph naming the complementary Tier-2 route: the flasher
-   writes to real devices, while [fm1-emu](https://github.com/joakimeriksson/fm1-emu)
-   (MIT © 2026 Joakim Eriksson — **linked, never vendored**) runs the full `.fwsc` image in the
-   browser via the app pages’ `?package=&name=&embed=1` deep links (contract verified against
-   fm1-emu `web/main.js` @ `e8efd2af`, 2026-12-23).
+   writes to real devices, while each app’s pages open SubFM-1’s **self-hosted browser player**
+   (`../play/`) — built on the fm1-emu runtime **vendored** at [`site/emu/`](../emu/VENDORED.md)
+   (MIT © Joakim Eriksson), serving its verified package URL. (Owner directive 2026-12-23;
+   supersedes this footer’s earlier “linked, never vendored” wording that deep-linked upstream’s
+   `?package=&name=&embed=1` hook — contract re-verified against the vendored pin.)
 6. The `#unsupported` section’s single paragraph was **replaced** (text only, structure kept):
    upstream said “Chrome, Edge, Brave or Firefox on a computer or Android… MIDIWeb on iOS”;
    SubFM-1 states the honest support matrix instead (Chromium-based desktop browsers only; no

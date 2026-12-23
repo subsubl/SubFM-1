@@ -29,11 +29,19 @@
 //     (the repo has 0 stars today; API budget is better spent on release
 //     metadata). Empty states say so plainly.
 //
-//   * fm1-emu integration is LINKED, NOT VENDORED (MIT © 2026 Joakim
-//     Eriksson). Its ?package=&name=&embed=1 contract was verified against
-//     joakimeriksson/fm1-emu web/main.js @ e8efd2af (linkedFirmware():
-//     https-only package URLs, &name= label, &embed=1 device-only view) and is
-//     implemented once in site.js (fm1EmuUrl) and reused here.
+//   * Self-hosted Tier-2 player (owner directive 2026-12-23: "run full image
+//     in browser should just be play, and not relink to original emulator but
+//     our own cloned and credited in our look"). The runtime is fm1-emu (MIT
+//     © 2026 Joakim Eriksson), VENDORED byte-for-byte at site/emu/ from
+//     upstream's CI build of e8efd2af90113f96818f20a825807b8f816643ed —
+//     provenance + zero-modification record: site/emu/VENDORED.md. Its
+//     ?package=&name=&embed=1 contract was re-verified at that pin
+//     (linkedFirmware(): absolute https package URLs only — a bad URL makes it
+//     SILENTLY boot its own default firmware, so play.js mirrors the rule and
+//     fails honestly; &name= label; &embed=1 device-only view). Play links are
+//     built once in site.js (selfHostedPlayUrl) and resolved/mounted by
+//     site/js/play.js on the /play/ route; the inline embed below mounts the
+//     vendored runtime directly.
 //
 // GALLERY SOURCE DECISION (documented for the PR): screenshots are HOT-LINKED
 // from stable GitHub release-asset URLs (each <img> re-resolves the 302 to a
@@ -44,7 +52,8 @@
 // Release assets matching /-screen-\d+\.png$/ are the CI host-test renders.
 
 import { renderMarkdown } from "./md.js";
-import { fm1EmuUrl } from "./site.js";
+import { selfHostedPlayUrl } from "./site.js";
+import { pickPackageUrl, buildEmbedSrc } from "./play.js";
 
 // ---------------------------------------------------------------- tiny DOM kit
 
@@ -308,11 +317,18 @@ function renderActions(entry) {
   const sec = section("app-actions", "Play, read, talk");
   const row = el("div", { class: "action-row" });
 
-  const emu = entry.emulator_fallback !== false ? fm1EmuUrl(entry) : null;
-  if (emu) {
+  // Self-hosted player route: /play/ resolves this entry from catalog.json and
+  // mounts the VENDORED fm1-emu runtime same-origin (site/js/play.js).
+  // Same-tab on purpose — it is our page now ("just be play", owner directive
+  // 2026-12-23), and the /play/ crumb + browser back both return here.
+  const playHref = entry.emulator_fallback !== false ? selfHostedPlayUrl(entry, "../../") : null;
+  if (playHref) {
     row.append(el("a", {
-      class: "button primary-action", href: emu, rel: "noopener noreferrer", target: "_blank",
-      "aria-label": `Play ${entry.name} in the fm1-emu browser emulator (opens a new tab)`,
+      class: "button primary-action", href: playHref,
+      // Label-in-Name (WCAG 2.5.3): the accessible name must CONTAIN the
+      // visible label text — Lighthouse flagged the earlier phrasing
+      // ("Play TWOOP in the browser — …") on 2026-12-23.
+      "aria-label": `Play in browser — ${entry.name} ${entry.version}, full firmware image (SubFM-1 self-hosted player)`,
     }, "▶ Play in browser"));
   }
 
@@ -328,32 +344,56 @@ function renderActions(entry) {
   }
   sec.append(row);
 
-  if (emu) {
+  if (playHref) {
+    // Internal links as plain same-tab anchors (linkButton would force
+    // target=_blank, wrong for our own routes); external upstream credit keeps
+    // linkButton's new-tab + noopener treatment.
+    const internalLink = (href, label) => el("a", { href }, label);
     sec.append(el("p", { class: "note action-note" },
-      "“Play in browser” runs the actual .fwsc image — CPU, screen, keys, audio — fully in Chrome via ",
+      "“Play in browser” runs the actual .fwsc image — CPU, screen, keys, audio — fully in your browser via ",
+      internalLink("../../play/", "SubFM-1's self-hosted player"),
+      ", built on the vendored ",
       linkButton("https://github.com/joakimeriksson/fm1-emu", "fm1-emu"),
-      " (MIT © Joakim Eriksson; linked, not vendored)."));
+      " runtime (MIT © Joakim Eriksson; provenance and licence: ",
+      internalLink("../../emu/VENDORED.md", "VENDORED.md"), ")."));
     // Inline embed toggle — LAZY on purpose: the multi-MB emulator WASM loads
     // only on click, keeping first paint light for readers who want the facts.
-    // Sizing rationale (measured 2026-12-23, fm1-emu @ e8efd2af, 960px viewport):
-    // the embed=1 view is ~820px tall with NO horizontal overflow at production
-    // widths; 860px gives headroom, narrower screens scroll inside the frame.
+    // The iframe mounts the VENDORED runtime at site/emu/ (same-origin on the
+    // live site), NOT upstream's domain — owner directive 2026-12-23.
+    // Sizing rationale (measured 2026-12-23 against the vendored copy @ pin
+    // e8efd2af, 960px viewport): the embed=1 view is ~820px tall with NO
+    // horizontal overflow at production widths; 860px gives headroom, narrower
+    // screens scroll inside the frame.
+    const pkg = pickPackageUrl(entry);
     const frameHost = el("div", { class: "embed-host", id: "embed-frame-host", hidden: true });
     const toggle = el("button", {
       class: "quiet-action", type: "button", "aria-expanded": "false", "aria-controls": "embed-frame-host",
-    }, "▷ Or play right here (loads the emulator inline)");
+    }, "▷ Or play right here (loads the player inline)");
     toggle.addEventListener("click", () => {
       const open = frameHost.hidden;
       frameHost.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
-      toggle.textContent = open ? "▽ Hide the inline player" : "▷ Or play right here (loads the emulator inline)";
+      toggle.textContent = open ? "▽ Hide the inline player" : "▷ Or play right here (loads the player inline)";
       if (open && !frameHost.firstChild) {
-        frameHost.append(el("iframe", {
-          src: emu, title: `fm1-emu playing ${entry.name}`, allow: "autoplay",
-          loading: "lazy", referrerpolicy: "no-referrer", class: "embed-frame",
-        }));
-        frameHost.append(el("p", { class: "note" },
-          "Inline player courtesy of fm1-emu; press Start inside it to boot. Computer keyboard plays the synth."));
+        if (!pkg) {
+          // Honest failure instead of a guessed mount: no https package URL in
+          // the catalog entry means the vendored runtime would silently boot
+          // ITS OWN default firmware (linkedFirmware() rejects non-absolute-
+          // https URLs) — playing the wrong synth while claiming this one.
+          frameHost.append(el("p", { class: "note error" },
+            `This catalog entry lists no usable https package URL, so the inline player cannot verify what it would run. ` +
+            "Use “▶ Play in browser” above (it reports the same honestly) or install to real hardware instead."));
+        } else {
+          const pageBase = new URL("../../emu/index.html", document.baseURI).href;
+          frameHost.append(el("iframe", {
+            src: buildEmbedSrc(pageBase, pkg, String(entry.name ?? entry.id ?? "")),
+            title: `SubFM-1 self-hosted player running ${entry.name} (vendored fm1-emu runtime)`,
+            allow: "autoplay", loading: "lazy", referrerpolicy: "no-referrer", class: "embed-frame",
+          }));
+          frameHost.append(el("p", { class: "note" },
+            "Inline player: SubFM-1 chassis over the vendored fm1-emu runtime (MIT © Joakim Eriksson); " +
+            "press Start inside it to boot. Computer keyboard plays the synth."));
+        }
       }
     });
     sec.append(toggle, frameHost);
@@ -378,8 +418,11 @@ function renderInstall(entry) {
   if (direct) {
     row.append(el("a", {
       class: "chip-link download-link", href: direct, download: "",
-      "aria-label": `Download the ${entry.name} ${entry.version} package (${fmtKiB(entry.artifact?.size_bytes)})`,
-    }, `⬇ Direct .fwsc download (${fmtKiB(entry.artifact?.size_bytes)})`));
+      // No aria-label override: the visible text IS the accessible name
+      // (Label-in-Name / axe label-content-name-mismatch — Lighthouse flagged
+      // the earlier paraphrasing on 2026-12-23). Size + version live in the
+      // visible label too, so nothing is lost.
+    }, `⬇ Direct .fwsc download (${entry.name} ${entry.version}, ${fmtKiB(entry.artifact?.size_bytes)})`));
   }
   if (entry.artifact?.sha256) {
     const copy = el("button", { class: "copy-button", type: "button" }, "Copy SHA-256");
