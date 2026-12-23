@@ -27,7 +27,7 @@ below:
 
 ### New file
 
-1. **`lib/catalog.js`** (SubFM-1, MIT) — SubFM-1 catalog loading (`../catalog.json` two levels up),
+1. **`lib/catalog.js`** (SubFM-1, GPL-3.0-only — relabelled in the 2026-12-23 licensing wave; every upstream file and its SPDX header untouched) — SubFM-1 catalog loading (`../catalog.json` two levels up),
    mirror-first artifact URL selection (`artifact.urls` then `artifact.url`, deduplicated), and
    `fetchVerifiedBytes()`: fetch → SHA-256 via WebCrypto → compare against the catalog entry’s
    `sha256`; placeholder/all-zeroes hashes are refused outright; a mismatch across every listed URL

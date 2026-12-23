@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // SubFM-1 addition (not part of upstream m-flasher web): SubFM-1 catalog loading,
 // mirror-first artifact URL selection, and SHA-256 verification of catalog
 // packages BEFORE their bytes are offered to any installer. See VENDORED.md.
