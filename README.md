@@ -50,12 +50,12 @@ Web MIDI works in **Chromium-based desktop browsers** (Chrome, Edge, and Brave/O
 
 ### Playing without hardware (two tiers)
 
-Every app can also be **run fully in Chrome**, like the Firmware Hub does — no synth on the desk:
+Every app can also be **run fully in your browser**, like the Firmware Hub does — no synth on the desk:
 
 1. **Per-app sim (`play_url` / `sim_url` in the catalog):** a browser-playable link per app; our own WASM sims (built from the same C sources by CI, OberVave-pattern) land here as `sim_url` fields once the sim workstream ships. Cards show **▶ Play in browser** whenever either field exists.
-2. **Full-image emulation ([fm1-emu](https://github.com/joakimeriksson/fm1-emu), MIT © 2026 Joakim Eriksson):** every app card and detail page also links into fm1-emu — the actual `.fwsc` image running under chip-level emulation in your browser — via its documented `?package=<verified mirror URL>&name=<id>&embed=1` deep link. fm1-emu is **linked, never vendored** (see [`LICENSING.md`](LICENSING.md)); apps may opt out with `"emulator_fallback": false`.
+2. **Full-image emulation (self-hosted player):** every app card and detail page offers **▶ Play in browser** through SubFM-1's own [self-hosted player](site/play/) (`/play/?fw=<id>`) — the actual `.fwsc` image running under chip-level emulation, fetched same-origin from our SHA-256-verified mirror. The player runtime is [fm1-emu](https://github.com/joakimeriksson/fm1-emu) (MIT © 2026 Joakim Eriksson), **vendored byte-for-byte** from upstream's CI build of a pinned commit at [`site/emu/`](site/emu/VENDORED.md) (zero modifications; provenance + licence recorded there and in [`LICENSING.md`](LICENSING.md)); our chassis, catalog resolution and credits are SubFM-1's. Apps may opt out with `"emulator_fallback": false`.
 
-The web flasher and fm1-emu are complementary: the flasher **writes to a real device** (SHA-256-checked, backup first); fm1-emu **runs the image in the browser**.
+The web flasher and the browser player are complementary: the flasher **writes to a real device** (SHA-256-checked, backup first); the player **runs the image in the browser**.
 
 ## The catalog
 
