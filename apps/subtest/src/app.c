@@ -69,6 +69,20 @@
  * The MASTER knob is the platform's, as always.
  */
 #define APP_NAME "SUBTEST"
+/* THE CANVAS CONTRACT, pinned by the app before platform.c gets its say. Why (measured,
+ * review round 2): SubCore resolves CV_MAX differently per target — tests/host.c (host
+ * builds, included first by platform.c) falls back to 240x124, while platform.c's own
+ * device fallback is 240x64, and gfx.c's cv_begin() SILENTLY CLAMPS an over-tall strip
+ * (h = CV_MAX/w) instead of failing. The host renders therefore ran green while the
+ * device would have truncated every glyph strip taller than 64 rows off the bottom.
+ * One explicit define keeps host and device under ONE contract; the largest strip this
+ * app draws is 240x88 (the SWEEP/BURST/NOISE page glyphs), so 88 rows is the floor with
+ * headroom. Pool cost: 240*88*2 = 42,240 B of the 344,064 B ceiling (12.3 %) — budget
+ * deltas documented in TECHNICAL.md §6. test_menu_math.py::DriftGuard audits every
+ * cv_begin literal against this define so the two can never drift apart again. */
+#ifndef CV_MAX
+#define CV_MAX (240u * 88u)
+#endif
 static void app_idle(void) {}
 #define LCD_IDLE app_idle
 #include "platform.c"
@@ -87,6 +101,10 @@ static volatile uint32_t pub_amp;                     /* loudest |sample| of the
                                                          the screen's envelope source. The ISR LEAVES the
                                                          number, the main loop draws (house law: the ISR
                                                          never draws — kit_ui.h b.5 data-source rule). */
+static volatile uint32_t pub_sw;                      /* sweep progress through the decade, milli (0..1000):
+                                                         UI-rate numeric publish ONLY — no sample touched */
+static volatile uint32_t pub_bu;                      /* burst cycles completed this firing (the ISR's
+                                                         exact phase-wrap counter, published as-is)      */
 static volatile uint32_t load_peak;                   /* the longest app_audio call, in timer ticks */
 static volatile uint32_t midi_inc_ovr, midi_lvl_ovr;  /* experimental MIDI mailboxes: main writes, ISR reads */
 
@@ -887,6 +905,10 @@ static void app_audio(int32_t *out, uint32_t n)
     pub_semi = (uint32_t)e->trim + 12u;      /* biased for the screen (0..24) */
     pub_zone = e->zone;
     pub_amp = amp_max;                       /* the speakers' raw material (main loop only) */
+    /* Two more UI-rate numeric publishes for the zone-status rail (stores only; the sample
+     * path above is untouched — the WAV sha continuity proof covers this addition): */
+    pub_sw = (e->zone == Z_SWEEP) ? (e->sw_pos > 65536u ? 1000u : e->sw_pos * 1000u / 65536u) : 0u;
+    pub_bu = e->bu_wraps;
     t0 = fm1_ticks() - t0;                           /* load telemetry, TWOOP's pattern; note the
                                                        host stub's ticks are synthetic (README) */
     if (t0 > load_peak) load_peak = t0;
@@ -1491,15 +1513,21 @@ static int32_t st_roll_draw(int32_t x_right, int32_t y, uint16_t c, uint16_t bg)
                                   (first build: a wider pair buried the sun's limbs behind the
                                   cabinets and it read as a column — vision-checked)             */
 #define SPK_CAB_H     56
-#define SPK_CONE_R    20       /* surround radius; excursion modulates the inner rings + cap    */
+#define SPK_CONE_R    20       /* surround radius; the furniture ring the glow rides on     */
+#define SPK_DISC_R0   8        /* driver disc at rest; +10 px at full scale (owner-reviewed:
+                                  chunky mass steps ARE the reactivity cue — pixel-art honesty) */
+#define SPK_GLOW_ON   250      /* ember-glow onset (~ -15 dB): the orange rim starts here    */
+#define SPK_HALO_ON   700      /* halo + thickened rim onset (~ -3 dB): loud reads loud      */
 
-static uint32_t st_env;                    /* smoothed envelope, 0..1000 milli of full scale    */
-static uint32_t st_envv;                   /* the VISUAL envelope: st_env shaped by the house
-                                              cubic ease-out (motion law c.1 — entrances settle
-                                              fast, never overshoot): at a typical -10 dB tone
-                                              (~310 milli) the raw value would move the cone ~1 px;
-                                              eased it reads as a real swing. Raw stays the truth
-                                              for the breathe/pulse gates.                        */
+static uint32_t st_env;                    /* smoothed envelope, 0..1000 milli of full scale.
+                                              LINEAR metering from here to pixels (house VU-column
+                                              discipline: meters are linear, entrances ease — the
+                                              first build shaped this through the cubic ease-out
+                                              and SATURATED: by the default -10 dB tone (~310
+                                              milli) the visual was already at 67 %, compressing
+                                              the whole musical range into 1-2 px steps (measured;
+                                              TECHNICAL.md G9). Raw milli drives geometry AND colour
+                                              directly now; EASING stays the roll filmstrip's curve. */
 static uint32_t st_tgt_prev;               /* previous tick's target (rising-edge detector)     */
 static uint32_t st_cool;                   /* punch-ring cooldown, in ticks                     */
 static uint32_t st_breath;                 /* idle-breathe phase 0..63 (triangle period)        */
@@ -1551,9 +1579,6 @@ static void st_speaker_tick(void)
         if (st_env < 80u)
             st_breath = (st_breath + 1u) & 63u;
     }
-    /* the visual shaping (see st_envv): ease the raw envelope through the house curve.
-     * Chain: t = env*255/1000 (0..255) -> EASED 0..255 -> *1000/255 (0..1000). All integer. */
-    st_envv = st_ease(st_env * 255u / 1000u) * 1000u / 255u;
 }
 static uint32_t st_breath_px(void)                /* 0..2 px, only at rest, never under ANIM OFF */
 {
@@ -1573,17 +1598,18 @@ static uint32_t st_pulse_sig(void)                /* packed ring state for the r
 }
 
 /* One cabinet at (x, y) in strip coordinates: bezel (frame-motif pattern), panel face, corner
- * screws (the hardware voice), a vent slot, and the driver: surround ring, two excursion rings,
- * a dust cap that warms with level, and any live punch rings (which spill past the bezel — the
- * glow escaping the cabinet is the point). exc = 0..1000 EASED visual envelope; br = breathe px.
+ * screws (the hardware voice), a vent slot, and the driver: surround furniture, a FILLED disc
+ * whose mass scales with level, a dust cap that heats, the tiered orange glow, and any live
+ * punch rings (which spill past the bezel — the glow escaping the cabinet is the point).
+ * exc = 0..1000 raw smoothed envelope (LINEAR metering — see st_env); br = breathe px.
  * Colour maths note (caught in review): every st_mix() fraction here is num/den <= 1 — an
  * over-scaled numerator wraps the RGB mask fields and paints garbage (measured: the first
  * build's cones came out cyan from exc*6/100 = 60x overshoot). Percentages stay percentages. */
 static void st_cab(int32_t x, int32_t y, uint32_t exc, uint32_t br)
 {
     int32_t cx = x + SPK_CAB_W / 2, cy = y + 27, i;
-    uint32_t r_mid, r_in, r_cap;
-    uint16_t c_mid, c_cap;
+    uint32_t r_disc, r_cap;
+    uint16_t c_fill, c_cap, gc;
     /* bezel: recessed well + outside border + top rim-light (b.1 pattern, our numbers) */
     cv_rect(x - 2, y - 2, SPK_CAB_W + 4, 2, st_tok(ST_BG_DEEP));
     cv_rect(x - 2, y + SPK_CAB_H, SPK_CAB_W + 4, 2, st_tok(ST_BG_DEEP));
@@ -1597,28 +1623,41 @@ static void st_cab(int32_t x, int32_t y, uint32_t exc, uint32_t br)
         cv_rect(x + 3 + (i & 1) * (SPK_CAB_W - 8), y + 3 + (i >> 1) * (SPK_CAB_H - 8), 2, 2,
                 st_mix(st_tok(ST_CHROME), st_tok(ST_BG), 40, 100));
     cv_rect(x + (SPK_CAB_W - 36) / 2, y + 50, 36, 3, st_tok(ST_BG_DEEP));   /* centred vent slot */
-    /* the driver — excursion widens the inner rings and swells the cap; colour warms LINE ->
-     * magenta with level (the channel tone: this IS the active thing, up to 60 % at full
-     * excursion), the cap heats toward sun above a quarter scale */
-    r_mid = 11 + exc * 9u / 1000u + br;
-    r_in = 7 + exc * 5u / 1000u + br;
-    r_cap = 4 + exc * 5u / 1000u + br;
-    c_mid = st_mix(st_tok(ST_LINE), st_tok(ST_MAGENTA), exc * 3u / 50u, 100u);
+    /* the driver — LINEAR metering (house VU-column discipline): the FILLED disc is the mass
+     * the eye tracks; radius 8..18 px (+-10 at full scale — chunky integer steps ARE the
+     * reactivity cue, pixel-art honesty per owner review). Fill warms LINE->MAGENTA up to
+     * 55 %; the cap heats DIM2->SUN above 200; the orange rim GLOWS in tiers: ember ring from
+     * 250 (~ -15 dB) brightening toward pure SUN, halo + thickened rim from 700 (~ -3 dB).
+     * Silence = small dark disc, no rim, dim cap: rest vs play must be legible at a glance. */
     st_circ(cx, cy, SPK_CONE_R, st_mix(st_tok(ST_LINE), st_tok(ST_CHROME), 25, 100));   /* surround */
-    st_circ(cx, cy, (int32_t)r_mid, c_mid);                                              /* cone    */
-    st_circ(cx, cy, (int32_t)r_in, st_mix(c_mid, st_tok(ST_TEXT), 25, 100));             /* inner   */
-    c_cap = exc < 250u ? st_tok(ST_DIM2)
-                       : st_mix(st_tok(ST_DIM2), st_tok(ST_SUN), (exc - 250u) * 100u / 750u, 100u);
-    st_disc(cx, cy, (int32_t)r_cap, c_cap);                                              /* cap     */
-    /* punch rings: expand + fade with age; drawn last so they ride over the cone. Two passes
-     * (r, r+1) give the ring its punch thickness; the fade is deliberately slow (age*10 per
-     * step) — a 1 px ring fading at 14 %/tick disappeared before it read as a hit (measured:
-     * the first build's burst frame showed no visible ring at age 3). */
+    r_disc = SPK_DISC_R0 + exc * 10u / 1000u + br;
+    r_cap  = 3u + exc * 7u / 1000u + br;
+    c_fill = st_mix(st_tok(ST_LINE), st_tok(ST_MAGENTA), exc * 55u / 1000u, 100u);
+    st_disc(cx, cy, (int32_t)r_disc, c_fill);                                          /* the mass */
+    st_circ(cx, cy, (int32_t)r_disc, st_mix(c_fill, st_tok(ST_TEXT), 30, 100));        /* silhouette */
+    c_cap = exc < 200u ? st_tok(ST_DIM2)
+                       : st_mix(st_tok(ST_DIM2), st_tok(ST_SUN), (exc - 200u) * 100u / 800u, 100u);
+    st_disc(cx, cy, (int32_t)r_cap, c_cap);                                            /* cap */
+    if (exc >= SPK_GLOW_ON) {                                                          /* the GLOW */
+        gc = st_mix(st_tok(ST_SUN), st_tok(ST_BG), 70u - (exc - SPK_GLOW_ON) * 55u / 750u, 100u);
+        st_circ(cx, cy, SPK_CONE_R, gc);
+        st_circ(cx, cy, SPK_CONE_R + 1, gc);                                           /* 2 px rim */
+        if (exc >= SPK_HALO_ON) {
+            st_circ(cx, cy, SPK_CONE_R + 1, gc);                                       /* thickness step */
+            st_circ(cx, cy, SPK_CONE_R + 3,
+                    st_mix(st_tok(ST_SUN), st_tok(ST_BG), 45u - (exc - SPK_HALO_ON) * 30u / 300u, 100u));
+        }
+    }
+    /* punch rings: expand 8 px/tick + fade with age; drawn last so they ride over everything.
+     * Young rings (age <= 2) wear a second pass of thickness — measured requirement from owner
+     * review round 1: a 1 px ring fading fast read as NOTHING across consecutive frames. */
     for (i = 0; i < 3; i++)
         if (st_palive[i]) {
-            uint16_t pc = st_mix(st_tok(ST_SUN), st_tok(ST_BG), st_paage[i] * 10u, 100u);
-            st_circ(cx, cy, SPK_CONE_R + (int32_t)st_paage[i] * 6, pc);
-            st_circ(cx, cy, SPK_CONE_R + (int32_t)st_paage[i] * 6 + 1, pc);
+            uint16_t pc = st_mix(st_tok(ST_SUN), st_tok(ST_BG), st_paage[i] * 12u, 100u);
+            int32_t pr = SPK_CONE_R + (int32_t)st_paage[i] * 8;
+            st_circ(cx, cy, pr, pc);
+            if (st_paage[i] <= 2u)
+                st_circ(cx, cy, pr + 1, pc);
         }
 }
 
@@ -1635,8 +1674,8 @@ static void st_draw_speakers(void)
         st_backdrop(ST_BD_DUSK | ST_BD_SUN, 0, 0, 240, 60);
         st_scanlines(0, 60, 3, 28);
     }
-    st_cab(18, 2, st_envv, st_breath_px());
-    st_cab(138, 2, st_envv, st_breath_px());
+    st_cab(18, 2, st_env, st_breath_px());
+    st_cab(138, 2, st_env, st_breath_px());
     cv_blit(0, 88);
 }
 
@@ -1756,7 +1795,7 @@ static const st_row_t ROWS_IMD[] = {
     {"F1 TONE",   MRK_KNOB, 0, MFMT_FQ,  0},
     {"FINE TRIM", MRK_KNOB, 3, MFMT_CTS, 0},
     {"RATIO",     MRK_FIX, 255, MFMT_FIX, "4 : 1 (FIXED)"},
-    {"F2",        MRK_FIX, 255, MFMT_FIX, "7.0 KHZ (FIXED)"},
+    {"F2",        MRK_FIX, 255, MFMT_FIX, "7.0 kHz (FIXED)"},
 };
 static const st_row_t ROWS_DISPLAY[] = {
     {"ANIMATION", MRK_UI, 0, MFMT_MOV, 0},
@@ -1767,17 +1806,17 @@ enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, P
 static const st_page_t PAGES[NPAGES] = {
     {"MAIN",      0,             0, 0},
     {"TONE",      ROWS_TONE,     (uint8_t)(sizeof ROWS_TONE / sizeof ROWS_TONE[0]),
-                                     "FOR SINE AND IMD ONLY"},
+                                     "Fine trim acts on SINE and IMD"},
     {"SWEEP",     ROWS_SWEEP,    (uint8_t)(sizeof ROWS_SWEEP / sizeof ROWS_SWEEP[0]),
-                                     "BAND FIXED: 20 - 200 HZ"},
+                                     "Band fixed: 20 - 200 Hz"},
     {"BURST",     ROWS_BURST,    (uint8_t)(sizeof ROWS_BURST / sizeof ROWS_BURST[0]),
-                                     "STOPS AFTER THE COUNT"},
+                                     "Stops after the count"},
     {"NOISE",     ROWS_NOISE,    (uint8_t)(sizeof ROWS_NOISE / sizeof ROWS_NOISE[0]),
-                                     "CORNER FROM 30 HZ TO 3 KHZ"},
+                                     "Corner 30 Hz - 3 kHz"},
     {"IMD",       ROWS_IMD,      (uint8_t)(sizeof ROWS_IMD / sizeof ROWS_IMD[0]),
-                                     "WHAT YOU HEAR IS YOUR SUB"},
+                                     "What you hear is your sub"},
     {"DISPLAY",   ROWS_DISPLAY,  (uint8_t)(sizeof ROWS_DISPLAY / sizeof ROWS_DISPLAY[0]),
-                                     "OFF DRAWS STILL PICTURES"},
+                                     "Off draws still pictures"},
     {"INFO",      0,             0, 0},
 };
 
@@ -1800,7 +1839,7 @@ static void st_row_value(const st_row_t *row, char *buf)
     switch (row->fmt) {
     case MFMT_DB:
         fmt_dbx10(buf, DBX10[KN[row->aux]]);
-        scat(buf, " DB");
+        scat(buf, " dB");                                 /* unit casing unified: lowercase d */
         break;
     case MFMT_CTS: {
         int32_t ct = ((int32_t)KN[row->aux] - 64) * 100 / 127;   /* cents, for the readout */
@@ -1809,7 +1848,7 @@ static void st_row_value(const st_row_t *row, char *buf)
                                              rendered as garbled "00CT" — vision-checked lesson */
         fmt_u(tmp, (uint32_t)(ct < 0 ? -ct : ct));
         scat(buf, tmp);
-        scat(buf, " CT");
+        scat(buf, " CENTS");                 /* spelled out: "+0 CT" read ambiguously (review r1) */
         break;
     }
     case MFMT_DUR: {
@@ -1825,12 +1864,12 @@ static void st_row_value(const st_row_t *row, char *buf)
         break;
     case MFMT_BW:
         fmt_u(buf, FCHZ[KN[row->aux]]);
-        scat(buf, " HZ");
+        scat(buf, " Hz");
         break;
     case MFMT_FQ:
         fx = st_fx_now();
         fmt_fx10(buf, fx);
-        scat(buf, " HZ");
+        scat(buf, " Hz");
         break;
     case MFMT_MOV:
         scat(buf, ui_vals[0] ? "ON" : "OFF");
@@ -1938,13 +1977,23 @@ static void st_draw_head(uint32_t zone, uint32_t state)
     else if (state & 1u) { scat(word, "RUN"); tone = st_tok(ST_OK); }
     else if (state & 2u) { scat(word, "FADE"); tone = st_tok(ST_DIM); }
     else { scat(word, "STOP"); tone = st_tok(ST_DIM2); }
-    /* the pill, far right */
-    cv_rect(222, 8, 12, 12, st_mix(st_tok(ST_BG), tone, 12, 100));
-    st_box(222, 8, 12, 12, tone);
-    if (state & 2u)                                                  /* FADE: half-lit lamp */
-        cv_rect(223, 9, 10, 5, st_mix(tone, st_tok(ST_BG), 40, 100));
-    else
-        cv_rect(223, 9, 10, 1, st_mix(tone, st_tok(ST_TEXT), 30, 100));  /* lit inner row */
+    /* the pill, far right — SOLID-FILL cue language (owner review r2: the old 1 px "lit inner
+     * row" read as an UNCHECKED CHECKBOX in neutral vision judgement; a filled block reads as
+     * LIT at a glance). The word beside it still carries the meaning — colour is never the only
+     * cue (house law). States: SWAP = solid sun block, RUN = solid ok-teal block,
+     * FADE = half-lit (top solid, bottom dim ground), STOP = unlit outline only. */
+    if (state & 4u) {
+        cv_rect(222, 8, 12, 12, st_tok(ST_SUN));
+    } else if (state & 1u) {
+        cv_rect(222, 8, 12, 12, st_tok(ST_OK));
+    } else if (state & 2u) {
+        cv_rect(222, 8, 12, 12, st_mix(st_tok(ST_BG), st_tok(ST_DIM), 15, 100));
+        cv_rect(222, 8, 12, 6, st_tok(ST_DIM));
+        st_box(222, 8, 12, 12, st_mix(st_tok(ST_DIM), st_tok(ST_BG), 35, 100));
+    } else {
+        cv_rect(222, 8, 12, 12, st_mix(st_tok(ST_BG), st_tok(ST_DIM2), 10, 100));
+        st_box(222, 8, 12, 12, st_tok(ST_DIM2));
+    }
     ww = (uint32_t)text_w(&FONT_S, word);
     cv_text((int32_t)xr - (int32_t)ww, 6, &FONT_S, word, tone);
     xr -= ww + 8u;
@@ -1993,13 +2042,13 @@ static void st_draw_readout(void)
     uint32_t n, grp, xl, xr, hw;
     fmt_fx10(num, st_fx_now());
     n = slen(num);
-    hw = (uint32_t)text_w(&FONT_S, "HZ");
+    hw = (uint32_t)text_w(&FONT_S, "Hz");
     grp = n * 16u + 6u + hw;
     xl = (uint32_t)st_center_x(grp);
     xr = xl + n * 16u;
     cv_begin(240, 40, st_tok(ST_BG));
     st_roll_draw((int32_t)xr, 4, st_tok(ST_TEXT), st_tok(ST_BG));
-    cv_text((int32_t)xr + 6, 20, &FONT_S, "HZ", st_tok(ST_DIM));
+    cv_text((int32_t)xr + 6, 20, &FONT_S, "Hz", st_tok(ST_DIM));
     cv_blit(0, 30);
 }
 /* refresh the readout's value from the published increment (call on change, throttled upstream) */
@@ -2016,7 +2065,7 @@ static void st_draw_level(uint32_t kn1)
     char db[12];
     uint32_t fw;
     fmt_dbx10(db, DBX10[kn1]);
-    scat(db, " DB");
+    scat(db, " dB");
     cv_begin(240, 16, st_tok(ST_BG));
     cv_text(8, 0, &FONT_S, db, st_tok(ST_TEXT));
     cv_rect(84, 5, 148, 6, st_tok(ST_BG_DEEP));
@@ -2050,7 +2099,7 @@ static void st_draw_context(uint32_t zone, uint32_t k4, uint32_t semi, uint32_t 
         scat(line, "BW ");
         fmt_u(tmp, FCHZ[k4]);
         scat(line, tmp);
-        scat(line, " HZ");
+        scat(line, " Hz");
     } else {
         int32_t ct = ((int32_t)k4 - 64) * 100 / 127;
         scat(line, "FINE ");
@@ -2059,7 +2108,10 @@ static void st_draw_context(uint32_t zone, uint32_t k4, uint32_t semi, uint32_t 
         scat(line, tmp);
         fmt_u(tmp, (uint32_t)(ct < 0 ? -ct : ct));
         scat(line, tmp);
-        scat(line, "CT");
+        scat(line, " CENTS");     /* spelled out: the old "+0CT" tail read ambiguously (review r1).
+                                     Font-metric reality check: FONT_S covers ASCII 32..126, so
+                                     both the lowercase-friendly "CT" alternatives and plain
+                                     caps were available — spelling the unit beats recasing it. */
     }
     if (semi != 12u) {
         int32_t t = (int32_t)semi - 12;
@@ -2078,42 +2130,219 @@ static void st_draw_context(uint32_t zone, uint32_t k4, uint32_t semi, uint32_t 
     }
     cv_blit(0, 150);
 }
-/* the four position mirrors (frequency / level / pattern / context — the same order the README
- * table documents): faint RULE track, MID fill, TEXT cap at the head. Redrawn as a strip when
- * any knob moved (event-rate; ~11 ms of SPI when it happens). */
-static void st_draw_tracks(void)
+/* ---- the zone-status rail (blit y170): owner review r1 called the v0.1 knob mirrors
+ * "unlabeled placeholders" — four identical faint bars that said nothing. Replaced by live,
+ * zone-meaningful content: ONE gauge family, five meanings, each answering "what is happening
+ * NOW" for the voice that is playing:
+ *   SINE  : band position across 20..200 Hz (linear scale, landmark ticks at 50/100 Hz)
+ *   SWEEP : sweep progress through the decade (live pub_sw — the ISR's exact counter)
+ *   BURST : cycle counter n/N as segmented bars (live pub_bu — phase wraps, exact)
+ *   NOISE : corner position across the 100x span — linear-in-knob IS log-in-corner here
+ *           because the NBW table is log-spaced, so the bar tells the truth about spectrum
+ *   IMD   : the probe's fixed 4:1 balance made visible (LO 80 % / HI 20 % bars)
+ * Redraw gates extend the MAIN-body gating (page-aware): zone / k4 / fx / pub_sw / pub_bu. */
+static void st_edge_label(const char *s, int32_t x, int32_t y)
 {
-    uint32_t i;
+    cv_text(x, y, &FONT_S, s, st_tok(ST_MID));               /* lifted one gray step (r1) */
+}
+static void st_gauge_bar(int32_t x, int32_t y, int32_t w, uint32_t pos_milli)
+{
+    int32_t mx;
+    cv_rect(x, y, w, 6, st_tok(ST_BG_DEEP));
+    st_box(x, y, w, 6, st_tok(ST_RULE));
+    mx = x + (int32_t)(w * (pos_milli > 1000u ? 1000u : pos_milli) / 1000u);
+    if (mx > x + w - 3)
+        mx = x + w - 3;
+    cv_rect(mx, y - 2, 3, 10, st_tok(ST_MAGENTA));           /* the marker: active thing = magenta */
+}
+static void st_draw_status(uint32_t zone, uint32_t k4)
+{
     cv_begin(240, 36, st_tok(ST_BG));
-    for (i = 0; i < NP; i++) {
-        uint32_t y = i * 9u, fw = KN[i] * 192u / 127u;
-        cv_rect(24, (int32_t)y, 192, 5, st_tok(ST_RULE));
-        if (fw) {
-            cv_rect(24, (int32_t)y, (int32_t)fw, 5, st_mix(st_tok(ST_BG), st_tok(ST_TEXT), 55, 100));
-            cv_rect(24 + (int32_t)fw - 1, (int32_t)y, 2, 5, st_tok(ST_TEXT));
+    if (zone == Z_BURST) {
+        char line[12], tmp[6];
+        uint32_t tgt = burst_cycles(k4), n = pub_bu > tgt ? tgt : pub_bu, i;
+        uint32_t lw, seg_w;
+        line[0] = 0;
+        fmt_u(tmp, n); scat(line, tmp);
+        scat(line, " / "); fmt_u(tmp, tgt); scat(line, tmp);
+        /* bare "n / N" here: the context line above already carries the SET count ("CYC 8") —
+         * stacking two "CYC ..." lines read as a duplicate (owner review round 2). */
+        lw = (uint32_t)text_w(&FONT_S, line);
+        cv_text((int32_t)((240 - (int32_t)lw) / 2), 0, &FONT_S, line, st_tok(ST_TEXT));
+        seg_w = 168u / tgt;                                  /* segmented progress bars */
+        for (i = 0; i < tgt; i++)
+            cv_rect((int32_t)(36 + i * seg_w), 20, (int32_t)(seg_w - (seg_w > 3u ? 2u : 0u)), 8,
+                    i < n ? st_mix(st_tok(ST_BG), st_tok(ST_MAGENTA), 65, 100) : st_tok(ST_RULE));
+    } else if (zone == Z_IMD) {
+        cv_text(10, 1, &FONT_S, "LO", st_tok(ST_MID));       /* the fixed 4:1 balance, visible */
+        cv_rect(36, 4, 168, 8, st_tok(ST_BG_DEEP));
+        st_box(36, 4, 168, 8, st_tok(ST_RULE));
+        cv_rect(37, 5, (166 * 80) / 100, 6, st_mix(st_tok(ST_BG), st_tok(ST_MAGENTA), 70, 100));
+        cv_text(10, 19, &FONT_S, "HI", st_tok(ST_MID));
+        cv_rect(36, 22, 168, 8, st_tok(ST_BG_DEEP));
+        st_box(36, 22, 168, 8, st_tok(ST_RULE));
+        cv_rect(37, 23, (166 * 20) / 100, 6, st_mix(st_tok(ST_BG), st_tok(ST_CYAN), 70, 100));
+    } else {
+        uint32_t pos;
+        const char *lo_s, *hi_s;
+        if (zone == Z_SINE)       { pos = (st_fx_now() - 200u) * 1000u / 1800u; lo_s = "20"; hi_s = "200"; }
+        else if (zone == Z_SWEEP) { pos = pub_sw;                                lo_s = "20"; hi_s = "200"; }
+        else                     { pos = k4 * 1000u / 127u;                     lo_s = "30"; hi_s = "3 kHz"; }
+        if (pos > 1000u)
+            pos = 1000u;
+        st_edge_label(lo_s, 8, 10);
+        st_edge_label(hi_s, 240 - (int32_t)text_w(&FONT_S, hi_s) - 8, 10);
+        st_gauge_bar(36, 14, 168, pos);
+        if (zone == Z_SINE) {                              /* musical landmarks 50 / 100 Hz */
+            cv_rect(36 + (int32_t)(300u * 168u / 1800u), 12, 2, 10, st_tok(ST_RULE));
+            cv_rect(36 + (int32_t)(800u * 168u / 1800u), 12, 2, 10, st_tok(ST_RULE));
         }
     }
     cv_blit(0, 170);
 }
-/* one editor row: selected = SURF bar + magenta tick + TEXT value; unselected = MID label +
- * DIM value; fixed rows wear their refusal as design ((FIXED) in the value, DIM2 ink). */
+
+/* ---- per-page contextual glyphs (owner review r1: editor pages wasted ~50 % of the canvas).
+ * One small procedural illustration under each page's note line — integer drawing only, no new
+ * baked data, house taxonomy colours (scope traces = CYAN, settings accent = MAGENTA/SUN).
+ * Every strip clears the footer ramp (y206) with room to spare. */
+static void st_glyph_tone(void)                  /* TONE: a fader mirror of the LEVEL row */
+{
+    uint32_t fw = KN[1] * 168u / 127u;
+    char db[12];
+    uint32_t dw;
+    cv_begin(240, 68, st_tok(ST_BG));
+    st_edge_label("-48", 10, 24);                            /* the track's own scale ends */
+    st_edge_label("0 dB", 196, 24);
+    cv_rect(36, 26, 168, 8, st_tok(ST_BG_DEEP));
+    st_box(36, 26, 168, 8, st_tok(ST_RULE));
+    if (fw > 1u) {
+        cv_rect(37, 27, (int32_t)fw - 1, 6, st_tok(ST_SEL));
+        cv_rect(36 + (int32_t)fw - 2, 26, 2, 8, st_tok(ST_TEXT));
+    }
+    fmt_dbx10(db, DBX10[KN[1]]);
+    scat(db, " dB");
+    dw = (uint32_t)text_w(&FONT_S, db);
+    cv_text((int32_t)((240 - (int32_t)dw) / 2), 44, &FONT_S, db, st_tok(ST_MID));
+    cv_blit(0, 124);                                          /* tucked under the note (r2: close
+                                                                 the gaps — sparse-band review) */
+}
+static void st_glyph_sweep(void)                 /* SWEEP: the log-trajectory curve + live dot */
+{
+    int32_t i, px = 0, py = 0, idx, gy;
+    cv_begin(240, 88, st_tok(ST_BG));
+    /* faint scope graticule first (r2 review: the rising curve leaves its upper-left triangle
+     * empty — reference lines give the void meaning, instrument-language not decoration) */
+    for (gy = 1; gy <= 3; gy++)
+        cv_line(30, 78 - gy * 16, 210, 78 - gy * 16, st_mix(st_tok(ST_BG), st_tok(ST_LINE), 45, 100));
+    cv_line(156, 14, 156, 78, st_mix(st_tok(ST_BG), st_tok(ST_LINE), 35, 100));   /* ~100 Hz */
+    for (i = 0; i < 128; i += 8) {                /* 16 chords across the engine's own ladder */
+        int32_t x = 30 + (int32_t)i * 180 / 127;
+        int32_t y = 78 - (int32_t)((LADDER[i] - 200u) * 64u / 1800u);
+        if (i)
+            cv_line(px, py, x, y, st_tok(ST_CYAN));
+        px = x; py = y;
+    }
+    idx = (int32_t)(pub_sw * 127u / 1000u);       /* the dot rides the curve exactly */
+    cv_rect(30 + (int32_t)idx * 180 / 127 - 1,
+            78 - (int32_t)((LADDER[idx] - 200u) * 64u / 1800u) - 1, 3, 3, st_tok(ST_SUN));
+    st_edge_label("20", 12, 70);
+    st_edge_label("200", 208, 8);
+    cv_blit(0, 96);
+}
+static void st_glyph_burst(void)                 /* BURST: live counter + chunky segmented bars */
+{
+    uint32_t tgt = burst_cycles(KN[3]), n = pub_bu > tgt ? tgt : pub_bu, i;
+    char line[8], tmp[6];
+    uint32_t lw, seg_w;
+    cv_begin(240, 88, st_tok(ST_BG));
+    line[0] = 0;                                   /* "n / N" centred — the LIVE count, riding
+                                                       pub_bu through the 100 ms menu poll: the
+                                                       page answers "what is happening NOW" even
+                                                       from inside the menu (review r2: hollow
+                                                       circles said nothing when idle) */
+    fmt_u(tmp, n); scat(line, tmp);
+    scat(line, " / "); fmt_u(tmp, tgt); scat(line, tmp);
+    lw = (uint32_t)text_w(&FONT_L, line);          /* FONT_L: the LIVE count is this page's
+                                                       primary numeral — the house typographic
+                                                       role allows exactly one big readout per
+                                                       screen, and an editor page has none
+                                                       otherwise (review r2: the S-size counter
+                                                       left the band reading hollow) */
+    cv_text((int32_t)((240 - (int32_t)lw) / 2), 4, &FONT_L, line, st_tok(ST_TEXT));
+    seg_w = 168u / tgt;                            /* chunky bars; UNLIT segments carry presence
+                                                       (LINE tint, not bare ground — r2) */
+    for (i = 0; i < tgt; i++)
+        cv_rect((int32_t)(36 + i * seg_w), 58, (int32_t)(seg_w - (seg_w > 3u ? 2u : 0u)), 12,
+                i < n ? st_mix(st_tok(ST_BG), st_tok(ST_MAGENTA), 65, 100)
+                      : st_mix(st_tok(ST_BG), st_tok(ST_LINE), 45, 100));
+    cv_line(60, 80, 204, 80, st_mix(st_tok(ST_BG), st_tok(ST_RULE), 60, 100));
+                                                       /* the quiet AFTER the count: a faint rule
+                                                          carrying the eye down to the footer (r2:
+                                                          content must reach the band's bottom like
+                                                          the TONE fader does, or the pool reads as
+                                                          under-use — measured twice now) */
+    cv_blit(0, 96);                                /* tucked under the note; leftover pools above
+                                                       the footer as margin, not a hole */
+}
+static void st_glyph_noise(void)                 /* NOISE: the tilt wedge + corner column */
+{
+    uint32_t k4 = KN[3];
+    int32_t mx = 30 + (int32_t)k4 * 180 / 127;
+    int32_t my = 16 + (int32_t)(k4 * 62 / 127);          /* the illustrative descent, same maths */
+    cv_begin(240, 88, st_tok(ST_BG));
+    cv_line(30, 78, 210, 78, st_tok(ST_RULE));           /* baseline */
+    cv_line(30, 16, 210, 78, st_tok(ST_CYAN));           /* one-pole tilt, illustrative */
+    cv_rect(mx, my, 2, 78 - my, st_tok(ST_SUN));         /* where the corner sits */
+    st_edge_label("30", 12, 70);
+    st_edge_label("3 kHz", 192, 10);
+    cv_blit(0, 96);
+}
+static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed */
+{
+    int32_t i, x;
+    uint32_t r;
+    cv_begin(240, 44, st_tok(ST_BG));
+    for (i = 0; i < 3; i++) {
+        x = 40 + i * 58;
+        if (i == 0) {                                    /* SUBTLE: plain ground */
+            cv_rect(x, 8, 44, 26, st_tok(ST_BG_DEEP));
+        } else if (i == 1) {                             /* GRID: horizon + rays */
+            cv_line(x, 21, x + 44, 21, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 40, 100));
+            cv_line(x + 22, 8, x, 34, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
+            cv_line(x + 22, 8, x + 44, 34, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
+        } else {                                         /* DUSK + SUN: gradient sliver + disc */
+            for (r = 0; r < 26; r += 2)
+                cv_rect(x, 8 + (int32_t)r, 44, 2,
+                        st_mix(st_tok(ST_PEACH), st_tok(ST_MAGENTA), r * 100 / 26, 100));
+            st_disc(x + 22, 18, 6, st_tok(ST_SUN));
+        }
+        st_box(x - 1, 7, 46, 28,
+               (uint32_t)i == ui_vals[1] ? st_tok(ST_MAGENTA) : st_tok(ST_RULE));
+    }
+    cv_blit(0, 158);
+}
+/* one editor row: selected = stronger magenta-tinted band (22 % — one step up from SURF's 12 %,
+ * owner review r1: the old band read too faint at arm's length) + magenta tick + TEXT value;
+ * unselected = MID label + MID value (lifted one gray step, r1); fixed rows wear their refusal
+ * as design ((FIXED) in the value, DIM2 ink — deliberately quieter than anything editable).
+ * Geometry: 26 px box on a 32 px pitch (r1: even out the rhythm, use the vertical canvas). */
 static void st_draw_row(uint32_t i, uint32_t y)
 {
     const st_page_t *pg = &PAGES[ui_page];
     const st_row_t *row = &pg->rows[i];
-    char val[20];
+    char val[24];
     uint32_t vw;
     st_row_value(row, val);
     vw = (uint32_t)text_w(&FONT_S, val);
-    cv_begin(240, 22, st_tok(ST_BG));
+    cv_begin(240, 26, st_tok(ST_BG));
     if (i == ui_cur) {
-        cv_rect(4, 0, 232, 22, st_tok(ST_SURF));
-        cv_rect(4, 0, 3, 22, st_tok(ST_MAGENTA));
+        cv_rect(4, 0, 232, 26, st_mix(st_tok(ST_BG), st_tok(ST_MAGENTA), 22, 100));
+        cv_rect(4, 0, 3, 26, st_tok(ST_MAGENTA));
     }
-    cv_text(12, 3, &FONT_S, row->label, i == ui_cur ? st_tok(ST_TEXT) : st_tok(ST_MID));
-    cv_text((int32_t)(228 - (int32_t)vw), 3, &FONT_S, val,
+    cv_text(12, 5, &FONT_S, row->label, i == ui_cur ? st_tok(ST_TEXT) : st_tok(ST_MID));
+    cv_text((int32_t)(228 - (int32_t)vw), 5, &FONT_S, val,
             row->kind == MRK_FIX ? st_tok(ST_DIM2)
-                                 : i == ui_cur ? st_tok(ST_TEXT) : st_tok(ST_DIM));
+                                 : i == ui_cur ? st_tok(ST_TEXT) : st_tok(ST_MID));
     cv_blit(0, (uint32_t)y);
 }
 /* the INFO card: about + the support identity. Built from direct lcd fills (the card ground and
@@ -2153,14 +2382,14 @@ static void st_draw_info(void)
     {
         const char *s = "BUILT ON SUBCORE";
         uint32_t sw = (uint32_t)text_w(&FONT_S, s);
-        cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_DIM));
+        cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));   /* lifted one gray step (r1) */
     }
     cv_blit(0, 120);
     cv_begin(240, 18, st_tok(ST_PANEL));
     {
         const char *s = "GPL-3.0 FREE SOFTWARE";
         uint32_t sw = (uint32_t)text_w(&FONT_S, s);
-        cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_DIM));
+        cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));   /* lifted one gray step (r1) */
     }
     cv_blit(0, 140);
     cv_begin(240, 18, st_tok(ST_PANEL));
@@ -2176,14 +2405,14 @@ static void st_draw_info(void)
     cv_blit(0, 166);
 }
 /* the MAIN body — shared by the play layer and menu page 1 (monitoring): readout, level, the
- * duo, context, tracks. Bands sit at fixed y so partial updates stay cheap. */
+ * duo, context, status rail. Bands sit at fixed y so partial updates stay cheap. */
 static void st_draw_main_body(void)
 {
     st_draw_readout();
     st_draw_level(KN[1]);
     st_draw_speakers();
     st_draw_context(pub_zone, KN[3], pub_semi, pub_state);
-    st_draw_tracks();
+    st_draw_status(pub_zone, KN[3]);
 }
 static void st_draw_menu_page(void)
 {
@@ -2201,17 +2430,26 @@ static void st_draw_menu_page(void)
         return;
     }
     for (i = 0; i < pg->n; i++)
-        st_draw_row(i, 34u + i * 24u);
+        st_draw_row(i, 34u + i * 32u);                  /* 32 px pitch (r1: even rhythm, full canvas) */
     if (pg->note) {
         cv_begin(240, 16, st_tok(ST_BG));
         {
             uint32_t nw = (uint32_t)text_w(&FONT_S, pg->note);
-            /* ST_DIM, not ST_DIM2: the note is describing text (the ratified secondary role,
-             * 9.7:1 on the house ground); DIM2 is reserved for the deliberately-muted refusal
-             * signal on fixed rows. Measured nudge: on the GREY palette DIM2-on-BG read faint. */
-            cv_text(st_center_x(nw), 0, &FONT_S, pg->note, st_tok(ST_DIM));
+            /* ST_MID: describing text lifted one house-gray step above DIM (owner review r1 —
+             * DIM-on-BG read faint at 240 px). DIM2 stays reserved for the deliberately-muted
+             * refusal signal on fixed rows. Sentence case with proper units (Hz/kHz/dB): the
+             * panel voice reads calmer than ALL-CAPS shout at this size. */
+            cv_text(st_center_x(nw), 0, &FONT_S, pg->note, st_tok(ST_MID));
         }
-        cv_blit(0, 34u + pg->n * 24u + 8u);
+        cv_blit(0, 34u + pg->n * 32u + 6u);
+    }
+    switch (ui_page) {                                  /* contextual glyphs (r1: fill the band) */
+    case PG_TONE:    st_glyph_tone();    break;         /* fader mirror @132..188   */
+    case PG_SWEEP:   st_glyph_sweep();   break;         /* log curve + live dot     */
+    case PG_BURST:   st_glyph_burst();   break;         /* beads + the quiet after  */
+    case PG_NOISE:   st_glyph_noise();   break;         /* tilt wedge + corner      */
+    case PG_DISPLAY: st_glyph_display(); break;         /* backdrop thumbnails      */
+    default: break;   /* IMD: four rows at 32 px pitch already fill the page        */
     }
     st_draw_foot("K1 ROW   K2 SET   K3/K4 PAGE");
 }
@@ -2270,9 +2508,8 @@ static void app_main(void)
 {
     uint32_t prev = 0, k;
     uint32_t drawn_zone = ~0u, drawn_state = ~0u, drawn_fx = ~0u, drawn_lvl = ~0u, drawn_ctx = ~0u,
-            drawn_page = ~0u;
-    uint32_t drawn_kn[NP] = {~0u, ~0u, ~0u, ~0u};
-    uint32_t t_freq = 0, t_lvl = 0, t_spk = 0, t_roll = 0, t_menu = 0;
+            drawn_page = ~0u, drawn_stq = ~0u;
+    uint32_t t_freq = 0, t_lvl = 0, t_spk = 0, t_roll = 0, t_menu = 0, t_status = 0, t_menu_poll = 0;
     uint32_t spk_sig = ~0u;
     int32_t e_;
 
@@ -2358,7 +2595,7 @@ static void app_main(void)
             ui_dirty = 0;
             drawn_zone = ~0u; drawn_state = ~0u; drawn_fx = ~0u; drawn_lvl = ~0u; drawn_ctx = ~0u;
             drawn_page = ~0u;
-            for (k = 0; k < NP; k++) drawn_kn[k] = ~0u;
+            drawn_stq = ~0u;
             spk_sig = ~0u;
             st_force_paint();
         }
@@ -2366,7 +2603,7 @@ static void app_main(void)
             t_spk = fm1_ms;
             st_speaker_tick();
             if (!menu_on || ui_page == PG_MAIN) {
-                uint32_t sig = (st_envv >> 4) | (st_breath_px() << 12) | (st_pulse_sig() << 16);
+                uint32_t sig = (st_env >> 3) | (st_breath_px() << 12) | (st_pulse_sig() << 16);
                 if (sig != spk_sig) {
                     spk_sig = sig;
                     st_draw_speakers();
@@ -2386,11 +2623,11 @@ static void app_main(void)
             drawn_zone = pub_zone; drawn_state = pub_state;
             st_draw_head(pub_zone, pub_state);
         }
-        /* the MAIN-body components (readout / level / context / tracks) exist ONLY on the play
-         * layer and menu page 1. Gating them here is what keeps an editor page clean — caught
-         * in vision-check: un-gated, these gates re-fired their strips onto the TONE and INFO
-         * pages right after a forced repaint reset the drawn-caches (stale components bled
-         * through the new page). Pixels follow the page, always. */
+        /* the MAIN-body components (readout / level / context / status rail) exist ONLY on the
+         * play layer and menu page 1. Gating them here is what keeps an editor page clean —
+         * caught in vision-check round 1: un-gated, these gates re-fired their strips onto the
+         * TONE and INFO pages right after a forced repaint reset the drawn-caches (stale
+         * components bled through the new page). Pixels follow the page, always. */
         if (!menu_on || ui_page == PG_MAIN) {
             uint32_t fx = st_fx_now();
             if (fx != drawn_fx && fm1_ms - t_freq >= 50u) {   /* >= 50 ms: readable, SPI-bounded */
@@ -2405,8 +2642,25 @@ static void app_main(void)
                 uint32_t ctx = (pub_zone << 24) | (KN[3] << 8) | (pub_semi & 0xFFu) | ((pub_state & 8u) ? 1u : 0u);
                 if (ctx != drawn_ctx) { drawn_ctx = ctx; st_draw_context(pub_zone, KN[3], pub_semi, pub_state); }
             }
-            for (k = 0; k < NP; k++)                       /* the mirrors follow the knobs */
-                if (KN[k] != drawn_kn[k]) { drawn_kn[k] = KN[k]; st_draw_tracks(); break; }
+            {   /* the status rail follows EVERY live source it can show: zone, k4, frequency
+                   (quantised 0.8 Hz — marker granularity exceeds any perceptible move), sweep
+                   progress and burst cycles (quantised; both change at event rate anyway).
+                   One tuple, one throttle: no strip ever redraws for nothing. */
+                uint32_t stq = (pub_zone << 28) | ((uint32_t)KN[3] << 20) | ((fx >> 3) << 8)
+                             | ((pub_sw >> 6) & 0xFu) | ((pub_bu & 0xFu) << 4);
+                if (stq != drawn_stq && fm1_ms - t_status >= 50u) {
+                    drawn_stq = stq; t_status = fm1_ms;
+                    st_draw_status(pub_zone, KN[3]);
+                }
+            }
+        }
+        /* slow live poll for the SWEEP/BURST menu glyphs (their counters ride pub_sw/pub_bu;
+         * a 100 ms cadence keeps the picture alive without SPI chatter — deterministic on the
+         * host because every gate derives from fm1_ms) */
+        if (menu_on && (ui_page == PG_SWEEP || ui_page == PG_BURST) &&
+            fm1_ms - t_menu_poll >= 100u) {
+            t_menu_poll = fm1_ms;
+            ui_dirty = 1;
         }
         if (menu_on && (ui_dirty || ui_page != drawn_page) && fm1_ms - t_menu >= 40u) {
             t_menu = fm1_ms;

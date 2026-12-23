@@ -9,7 +9,10 @@
 #   KNOB2 adjusts the selected row (one detent = one step); KNOB3 page forward / KNOB4 page
 #   back (wrap; cursor resets to the first row on every page change); fixed rows refuse edits.
 6000 btn 12           # PLAY: trigger SINE at the gentle defaults (60.5 Hz, -10.2 dB)
-6100 shot             # A: speaker attack — cones mid-lift (envelope still rising, /4 per tick)
+6400 shot             # A: speaker attack — cone lifting AND the rim glow IGNITING (the envelope
+                      # crosses the 250-milli glow tier within ~200 ms; retimed from 6100 in review
+                      # round 2: at +100 ms physics says the picture is still near-rest — the honest
+                      # transient frame is the ignition one, measured by probe dump)
 7000 shot             # B: sustained tone — deep swing at the default level
 7400 enc 3 12         # KNOB2 level up (+12 detents): louder => deeper excursion
 7900 shot             # C: louder — deeper swing, warmer cone colour

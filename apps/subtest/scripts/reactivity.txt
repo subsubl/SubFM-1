@@ -1,0 +1,24 @@
+# SUBTEST reactivity proof matrix — ONE scene, six legible states (owner review round 2)
+# Purpose: prove the speaker duo reads as REACTIVE without code — every successive frame must
+# differ visibly (expected per-pair pixel deltas are measured and recorded in TECHNICAL.md).
+# Determinism: every animation gate derives from fm1_ms wall-clock; double-run sha-equal.
+# Scenes ride one continuous session: silence -> defaults -> mid -> full -> burst punch x2.
+2600 shot                # react-1-rest:      silence; cones at rest (small dark discs, dim caps,
+                         #                    no rim glow; breathe phase may add <= 2 px)
+6000 btn 12              # PLAY at defaults: -10.2 dB tone (~308 milli smoothed envelope)
+6600 shot                # react-2-defaults:  moderate swing (disc ~11 px), FIRST EMBER on the
+                         #                    rim (glow tier starts at 250 milli), cap warming
+7400 enc 3 12            # KNOB2 up: -5.7 dB (~520 milli)
+8000 shot                # react-3-mid:       deeper disc (~13 px), BRIGHTER rim, hotter cap
+8600 enc 3 15            # KNOB2 to ceiling: 0 dB (~1000 milli; KN clamps at 127)
+9200 shot                # react-4-full:      MAX MASS (disc 18 px), full-bright 2 px rim,
+                         #                    HALO ring + thickened pass (halo tier starts 700)
+9600 btn 12              # stop: bounded release ramp — cones ease down (audio precedence safe)
+9900 enc 4 50            # KNOB3 -> BURST zone (while stopped: silent swap; 8-cycle burst armed)
+10300 btn 12             # fire the burst: the envelope's rising edge spawns the punch ring
+10380 shot               # react-5-pulse-young: ring age ~1 — THICK (two passes), pure SUN,
+                         #                       hugging the surround (radius ~28 px)
+10540 shot               # react-6-pulse-old:   ring age ~4-5 — EXPANDED ~+24 px (past the bezel),
+                         #                       faded toward BG, thin single pass; the burst has
+                         #                       already auto-stopped after its 8 cycles (~10460)
+11000 end

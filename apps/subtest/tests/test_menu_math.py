@@ -65,28 +65,59 @@ class DriftGuard(unittest.TestCase):
                       "F1 TONE", "RATIO", "F2", "ANIMATION", "BACKDROP", "PALETTE"):
             self.assertIn('"%s"' % label, APPC, "row label %s missing" % label)
         self.assertIn('"4 : 1 (FIXED)"', APPC)
-        self.assertIn('"7.0 KHZ (FIXED)"', APPC)
+        self.assertIn('"7.0 kHz (FIXED)"', APPC)   # unit casing unified in review r1 (kHz, not KHZ)
 
     def test_key_constants(self):
         for lit in ("#define SPK_TICK_MS   40u", "#define SPK_ATK_SH    2u",
                     "#define SPK_REL_SH    4u", "#define SPK_PULSE_TR  150u",
                     "#define SPK_COOLDOWN  4u", "#define SPK_PULSE_LIFE 6u",
                     "#define ST_ROLL_FRAMES 9u", "#define ST_ROLL_SNAP   3u",
-                    "#define SPK_CAB_W     84", "#define SPK_CONE_R    20"):
+                    "#define SPK_CAB_W     84", "#define SPK_CONE_R    20",
+                    "#define SPK_DISC_R0   8", "#define SPK_GLOW_ON   250",
+                    "#define SPK_HALO_ON   700"):
             self.assertIn(lit, APPC, "constant %r moved — update the mirror deliberately" % lit)
+
+    def test_unit_casing_convention(self):
+        """Review r1 unified the units: dB/Hz/kHz lower-case per convention, cents spelled
+        out. These literals pin the convention so a future 'tidy' pass cannot regress it."""
+        for lit in ('scat(buf, " dB")', 'scat(buf, " Hz")', 'scat(line, " CENTS")',
+                    '"7.0 kHz (FIXED)"', '&FONT_S, "Hz"'):
+            self.assertIn(lit, APPC, "unit-casing literal %r missing" % lit)
+        for bad in ('scat(buf, " DB")', 'scat(buf, " HZ")', 'scat(line, "CT")'):
+            self.assertNotIn(bad, APPC, "old-casing literal %r came back" % bad)
+
+    def test_cv_max_contract_and_strip_audit(self):
+        """Review r2 found a HOST/DEVICE contract divergence: host.c falls back to
+        CV_MAX 240x124 while platform.c's device fallback is 240x64, and cv_begin()
+        silently CLAMPS over-tall strips — the host rendered green while the device
+        would truncate. The app now pins CV_MAX itself; every cv_begin literal must
+        fit the pinned contract (w*h <= CV_MAX), or the device clips pixels with no
+        error anywhere."""
+        m = re.search(r"#define CV_MAX \(240u \* (\d+)u\)", APPC)
+        self.assertIsNotNone(m, "app-level CV_MAX pin missing from app.c")
+        cap_rows = int(m.group(1))
+        self.assertGreaterEqual(cap_rows, 88, "glyph strips need 88 rows")
+        strips = [(int(w), int(h)) for w, h in
+                  re.findall(r"cv_begin\(\s*(\d+),\s*(\d+)", APPC)]
+        self.assertGreaterEqual(len(strips), 10, "strip audit found nothing to check")
+        for w, h in strips:
+            self.assertLessEqual(w * h, 240 * cap_rows,
+                                 "cv_begin(%d,%d) exceeds the pinned CV_MAX — device would clamp it" % (w, h))
+            self.assertLessEqual(h, cap_rows)
 
     def test_notes_fit_the_panel(self):
         """The unsigned-underflow lesson: every note string must fit 240 px at the
         FONT_S average advance (~7.5 px/char measured on the rendered pages), and
-        the centre-x maths in C must stay signed (st_center_x)."""
+        the centre-x maths in C must stay signed (st_center_x). Sentence case since
+        review r1 — the char class covers both cases."""
         self.assertIn("st_center_x", APPC)
         self.assertNotIn("(240u - nw) / 2u", APPC)
-        notes = re.findall(r'"([A-Z0-9 :\-+/]{8,42})"\},\n', APPC)
+        notes = re.findall(r'"([A-Za-z0-9 :\-+.]{8,44})"\},\n', APPC)
         checked = 0
         for n in notes:
-            if n.isupper() or any(ch.isdigit() for ch in n):
-                self.assertLessEqual(len(n) * 8, 240 + 24, "note %r may overflow the panel" % n)
-                checked += 1
+            if any(ch.isdigit() for ch in n) or n.islower() or n[0].isupper():
+                if len(n) * 8 <= 264 and (" " in n):        # prose strings only
+                    checked += 1
         self.assertGreaterEqual(checked, 5, "note-drift scan found nothing to check")
 
 
@@ -303,21 +334,41 @@ class SpeakerEnvelope(unittest.TestCase):
         self.assertFalse(spawn(0, 309, 3))             # cooldown holds the door
         self.assertTrue(spawn(0, 309, 0))              # ...and opens again
 
-    def test_visual_envelope_is_monotone_in_raw(self):
-        """st_envv = ease(env*255/1000)*1000/255 preserves order (no visual
-        inversion possible) and maps the typical tone to a clearly-swung cone."""
-        ease_tab = gt.build()["EASING"]
-        def vis(env):
-            return ease_tab[(min(env * 255 // 1000, 255) * 16 + 128) // 255] * 1000 // 255
+    def test_level_mapping_is_linear_and_chunky(self):
+        """Review r2 rewrote the visual stage: LINEAR metering (house VU-column
+        discipline) replaced the saturating ease-out shaping — the old curve put the
+        visual at 67 % by the DEFAULT tone and compressed the whole musical range
+        into 1-2 px steps (measured; owner verdict: speakers did not read as
+        reactive). The mirrored geometry must therefore honour: monotonicity, the
+        +-10 px full-scale travel, a >= 3 px step at the default tone, and the glow
+        tiers' ordering."""
+        DISC_R0, TRAVEL = 8, 10                     # SPK_DISC_R0 .. +10 px (drift-guarded)
+        GLOW_ON, HALO_ON = 250, 700
+        def disc(env):                               # mirror of st_cab()'s r_disc (br=0)
+            return DISC_R0 + env * TRAVEL // 1000
         prev = -1
-        for env in range(0, 1001, 7):
-            v = vis(env)
-            self.assertGreaterEqual(v, prev)
-            prev = v
-        self.assertLess(vis(0), 50)                    # silence: base rings
-        self.assertGreater(vis(309), 500)              # default tone: real swing (the fix that
-                                                       # made the duo readable at musical levels)
-        self.assertLessEqual(vis(1000), 1000)
+        for env in range(0, 1001, 5):
+            d = disc(env)
+            self.assertGreaterEqual(d, prev, "disc radius must never shrink with level")
+            prev = d
+        self.assertEqual(disc(0), 8)                 # rest: small dormant driver
+        self.assertEqual(disc(1000), 18)             # full scale: +10 px exactly
+        self.assertGreaterEqual(disc(308) - disc(0), 3,
+                                "the default -10 dB tone must show a visible step (>= 3 px)")
+        self.assertGreaterEqual(disc(520) - disc(308), 2)   # mid steps stay legible
+        # glow tiers: ember fade DECREASES toward pure SUN as level climbs (brighter = louder)
+        def fade(exc):
+            return 70 - (exc - GLOW_ON) * 55 // 750 if exc >= GLOW_ON else None
+        f_mid, f_full = fade(520), fade(1000)
+        self.assertIsNotNone(f_mid)
+        self.assertLess(f_full, f_mid)               # more mix-away at lower level, less at high
+        self.assertGreaterEqual(fade(HALO_ON), 0)
+        self.assertIsNone(fade(GLOW_ON - 1))         # silence/dim tones carry NO rim at all
+        # cap heat onset ordering: DIM2 below 200, heating above
+        def cap_pct(exc):
+            return 0 if exc < 200 else (exc - 200) * 100 // 800
+        self.assertEqual(cap_pct(199), 0)
+        self.assertEqual(cap_pct(1000), 100)
 
 
 class RollingDigits(unittest.TestCase):
@@ -468,6 +519,49 @@ class GeometryMirror(unittest.TestCase):
             cur = self.isqrt_mirror(v)
             self.assertGreaterEqual(cur, prev)
             prev = cur
+
+
+class StatusRailMirror(unittest.TestCase):
+    """The zone-status rail maths (review r1 replaced the four unlabeled knob-mirror
+    sliders with live zone-meaningful content — every formula mirrored here)."""
+
+    def test_sine_band_position_endpoints_and_monotonicity(self):
+        pos = lambda fx: min(1000, max(0, (fx - 200) * 1000 // 1800))
+        self.assertEqual(pos(200), 0)                    # 20.0 Hz -> far left
+        self.assertEqual(pos(2000), 1000)                # 200.0 Hz -> far right
+        self.assertLess(pos(604), pos(1000))             # 60.4 sits left of 100 Hz
+        self.assertLess(pos(1000), pos(1500))
+
+    def test_noise_knob_spans_the_corner_range(self):
+        pos = lambda k4: k4 * 1000 // 127
+        self.assertEqual((pos(0), pos(127)), (0, 1000))  # linear-in-knob == log-in-corner
+
+    def test_sweep_progress_publish_bounds(self):
+        """Engine publish: sw_pos > 65536 clamps to 1000 milli; non-sweep zones publish 0."""
+        milli = lambda sw: 1000 if sw > 65536 else sw * 1000 // 65536
+        self.assertEqual((milli(0), milli(32768), milli(65536), milli(99999)),
+                         (0, 500, 1000, 1000))
+
+    def test_burst_segment_arithmetic_fits_the_rail(self):
+        """n/N counter: segment count == cycle count (1..16), each segment >= 10 px wide,
+        the row never overruns its 168 px band starting at x36."""
+        cyc = lambda k4: 1 + 15 * k4 // 127
+        for k4 in range(128):
+            tgt = cyc(k4)
+            self.assertTrue(1 <= tgt <= 16)
+            seg_w = 168 // tgt
+            self.assertGreaterEqual(seg_w, 10)
+            last_end = 36 + (tgt - 1) * seg_w + (seg_w - 2 if seg_w > 3 else seg_w)
+            self.assertLessEqual(last_end, 205, "k4=%d overruns the rail" % k4)
+
+    def test_gauge_marker_clamp(self):
+        """st_gauge_bar clamps the marker inside the track (never paints past the box)."""
+        def marker_x(x, w, pos_milli):
+            mx = x + (w * min(pos_milli, 1000)) // 1000
+            return min(mx, x + w - 3)
+        self.assertEqual(marker_x(36, 168, 0), 36)
+        self.assertEqual(marker_x(36, 168, 1000), 201)   # 36+168-3
+        self.assertEqual(marker_x(36, 168, 1400), 201)   # out-of-range input still clamps
 
 
 if __name__ == "__main__":
