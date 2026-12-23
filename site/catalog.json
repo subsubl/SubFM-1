@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-23T17:20:43Z",
+  "updated": "2026-12-23T19:28:07Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
   "firmwares": [
@@ -10,7 +10,7 @@
       "version": "0.2",
       "author": "Prometheus lab / subsubl",
       "license": "GPL-3.0-only",
-      "description": "Precision subwoofer/LF test instrument: calibrated sines, log sweeps, bursts, pink-ish noise and dual-tone IMD probes, with the numbers on screen and every parameter change riding a glide so nothing clicks.",
+      "description": "A precision test instrument for subwoofers: calibrated sines, sweeps, polarity bursts, noise and dual-tone distortion probes — with two speakers on screen that move with the sound. Find your sub's limits, check polarity, tune the room, hear its honest distortion.",
       "tags": [
         "tool",
         "test",
@@ -28,7 +28,7 @@
         "format": "fwsc"
       },
       "identity": "FM-1_652",
-      "min_subcore": "subcore-v0.1",
+      "min_subcore": "subcore-v0.3.1",
       "boards": [
         "fm1"
       ],
