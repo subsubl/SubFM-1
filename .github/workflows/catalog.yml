@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: MIT
+# catalog.yml (SPEC §7.1): regenerate site/catalog.json from GitHub Releases +
+# apps/*/app.json, validate it (frontend tools/validate_catalog.py when this branch
+# carries it, else the generator's built-in checker -- zero-hash rejection is
+# mandatory either way, AC-7/AC-18), and commit it to the repository's default
+# branch. Triggers: release published, daily cron (04:17 UTC reconcile), manual
+# dispatch. Token note for the owner (HANDOFF Q3): this uses the workflow's
+# GITHUB_TOKEN for the same-repo commit -- no PAT provisioning needed unless you
+# want commit attribution outside github-actions[bot]. Entries appear only when a
+# release exists; sha256 always comes from the release's own SHA256SUMS asset
+# (never hand-written, never guessed).
+name: Catalog
+
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    name: Regenerate + validate + commit catalog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate + validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tools/make_catalog.py --repo "${{ github.repository }}"
+          python3 tools/make_catalog.py --self-check site/catalog.json
+          if [ -f tools/validate_catalog.py ]; then
+            python3 tools/validate_catalog.py site/catalog.json
+            echo "::notice::validated by tools/validate_catalog.py (frontend schema walker)"
+          else
+            echo "::notice::tools/validate_catalog.py not on this branch yet (frontend PR pending); built-in validation applied"
+          fi
+      - name: Commit to the default branch (if changed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          db='${{ github.event.repository.default_branch }}'
+          tag='${{ github.event.release.tag_name }}'
+          git config user.name 'catalog-bot'
+          git config user.email 'catalog-bot@users.noreply.github.com'
+          if [ -z "$(git status --porcelain -- site/catalog.json)" ]; then
+            echo "catalog unchanged; nothing to commit"
+            exit 0
+          fi
+          git add site/catalog.json
+          git commit -qm "catalog: regenerate${tag:+ for $tag} [skip ci]"
+          # [skip ci]: pages redeploys ride the Catalog workflow_run trigger instead
+          # (avoids a push-event loop); token = GITHUB_TOKEN (see header note, Q3).
+          # Small race window vs concurrent default-branch pushes: a rejected push
+          # fails this job loudly and the next trigger retries. Deliberate simplicity.
+          git -c http.extraheader="AUTHORIZATION: bearer ***" push origin "HEAD:refs/heads/$db"
+          echo "::notice::site/catalog.json committed to $db"

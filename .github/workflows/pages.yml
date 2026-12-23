@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: MIT
+# pages.yml (SPEC §7.1/§8): deploy site/ to GitHub Pages (canonical URL
+# https://subsubl.github.io/SubFM-1/, owner decision 2026-12-23 -- no custom domain
+# yet). Before upload, mirror every catalog-listed package into site/fw/ with
+# sha256 re-verification against the catalog entry (abort on mismatch: the mirror
+# must be byte-identical to the attested release artifact). Triggers: push to main
+# touching site/**, completion of the Catalog workflow (so catalog regenerations
+# redeploy even under [skip ci]), manual dispatch. Requires Pages source =
+# GitHub Actions on the repo (configure-pages sets what it can; if the owner must
+# flip it manually: Settings -> Pages -> Build and deployment -> GitHub Actions).
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+  workflow_run:
+    workflows: ['Catalog']
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Mirror + deploy Pages
+    runs-on: ubuntu-latest
+    # workflow_run fires for every Catalog run anywhere; act only on successes
+    # (the deploy itself always checks out the DEFAULT branch, so a feature-branch
+    # Catalog run redeploying current default state is harmless, not wrong).
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Guard (site/ presence)
+        id: guard
+        run: |
+          if [ -d site ]; then
+            echo "has_site=true" >> "$GITHUB_OUTPUT"
+          else
+            # Perdix owns site/; until the frontend PR lands on the default branch
+            # there is nothing to deploy. Warn, skip -- do not fail the repo's CI.
+            echo "::warning::site/ not on the default branch yet (frontend PR pending); Pages deploy skipped"
+            echo "has_site=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Mirror release packages into site/fw (sha256-verified)
+        if: steps.guard.outputs.has_site == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f site/catalog.json ]; then
+            echo "::notice::no site/catalog.json yet; deploying site as-is (no packages to mirror)"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import hashlib, json, os, sys, urllib.request
+          cat = json.load(open('site/catalog.json'))
+          os.makedirs('site/fw', exist_ok=True)
+          tok = os.environ.get('GH_TOKEN')
+          home = 'https://subsubl.github.io/SubFM-1/fw/'
+          for e in cat.get('firmwares', []):
+              a = e['artifact']
+              url, sha = a['url'], a['sha256']
+              fn = url.rsplit('/', 1)[-1]
+              dest = f'site/fw/{fn}'
+              mirror = home + fn
+              src = next((u for u in reversed(a.get('urls') or [url]) if u != mirror), url)
+              if os.path.exists(dest):
+                  got = hashlib.sha256(open(dest, 'rb').read()).hexdigest()
+                  if got == sha:
+                      print(f'mirror ok (cached): {fn}')
+                      continue
+                  print(f'mirror stale for {fn}; re-downloading')
+                  os.remove(dest)
+              req = urllib.request.Request(src, headers={
+                  'User-Agent': 'SubFM-1 pages mirror',
+                  **({'Authorization': f'Bearer {tok}'} if tok else {})})
+              data = urllib.request.urlopen(req, timeout=300).read()
+              got = hashlib.sha256(data).hexdigest()
+              if got != sha:
+                  sys.exit(f'MIRROR MISMATCH {fn}: catalog says {sha}, download hashed {got} -- refusing to deploy')
+              with open(dest, 'wb') as f:
+                  f.write(data)
+              print(f'mirrored + verified: {fn} ({len(data)} B, sha256 {got[:16]}...)')
+          PY
+          # Pages must not Jekyll-process the mirror dir; frontend ships .nojekyll,
+          # defend in depth until it lands on this branch.
+          [ -f site/.nojekyll ] || { touch site/.nojekyll; echo "::notice::created site/.nojekyll"; }
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

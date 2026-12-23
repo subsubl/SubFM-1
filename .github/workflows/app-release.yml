@@ -1,0 +1,393 @@
+# SPDX-License-Identifier: MIT
+# SubFM-1 app release: tag <appid>-vX.Y[.Z][-suf] -> build through the shared
+# attested builder (zvenson/fm1-build@v1, pin recorded below + drift-alerted), publish
+# a DRAFT release (.fwsc + SHA256SUMS + firmware.json + host screens), verify
+# checksums and the provenance attestation, then publish. workflow_dispatch = dry run
+# (dev package artifact, no release). PR gate builds affected apps in dev mode + host
+# tests; no release side effects. The identity collision gate (SPEC §11 / R5,
+# docs/IDENTITIES.md) covers EVERY declared family on every event and fails closed.
+# Channel honesty: releases carry app.json's channel -- beta (prerelease) until
+# bench-verified, owner decision 2026-12-23; the notes say so explicitly.
+name: App release
+
+on:
+  push:
+    tags: ['*-v*']            # twoop-v0.1, myapp-v1.2.3-rc1 ...
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'App id under apps/'
+        required: true
+        default: 'twoop'
+        type: string
+      version:
+        description: 'Release version X.Y[.Z][-suf] (empty = dev build, no release)'
+        required: false
+        default: ''
+        type: string
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'firmware/**'
+      - 'tools/**'
+      - '.github/workflows/app-release.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Vendor pin (docs/BUILDING.md): zvenson/fm1-build reviewed tag v1, resolved
+  # 2026-12-23 to 5ba8c359b1744cc53c4530b15eff52d0d5c1255b. The hub recognises
+  # attestations from this reviewed tag (consumers h1 / AMB-1 / X0X reference @v1);
+  # the builderpin job below shouts if the tag ever moves off this SHA.
+  FMBUILD_PIN: 5ba8c359b1744cc53c4530b15eff52d0d5c1255b
+
+jobs:
+  # ------------------------------------------------------------------ resolve ----
+  resolve:
+    name: Resolve app + version
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.r.outputs.app }}
+      version: ${{ steps.r.outputs.version }}
+      is_tag: ${{ steps.r.outputs.is_tag }}
+    steps:
+      - id: r
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          IN_APP: ${{ inputs.app }}
+          IN_VER: ${{ inputs.version }}
+          EVT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVT" = push ]; then
+            app="${REF_NAME%-v*}"; ver="${REF_NAME##*-v}"; is_tag=true
+          elif [ "$EVT" = workflow_dispatch ]; then
+            app="$IN_APP"; ver="$IN_VER"; is_tag=false
+          else
+            # pull_request: pr-gate derives the app list from the diff itself
+            app=""; ver=""; is_tag=false
+          fi
+          if [ -n "$app" ]; then
+            printf '%s' "$app" | grep -Eq '^[a-z0-9][a-z0-9-]{1,30}$' \
+              || { echo "::error::bad app id '$app'"; exit 1; }
+          fi
+          if [ -n "$ver" ]; then
+            printf '%s' "$ver" | grep -Eq '^[0-9]\.[0-9](\.[0-9])?(-[A-Za-z0-9]+)?$' \
+              || { echo "::error::version '$ver' must be X.Y[.Z][-suf], one digit each (the FM-1 identity has room for one minor digit)"; exit 1; }
+          fi
+          {
+            echo "app=$app"
+            echo "version=$ver"
+            echo "is_tag=$is_tag"
+          } >> "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------- identity collision ----
+  # Course-correction #1 enforced in CI: scripted probe of EVERY shippable minor of
+  # EVERY declared family against the LIVE hub catalog + reserved list. Exit 1 on any
+  # hard block => stop. Hub-catalog fetches are date-cached (once-per-day etiquette).
+  identities:
+    name: Identity collision gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore hub-catalog cache (dated)
+        uses: actions/cache@v4
+        with:
+          path: build/cache
+          key: hub-catalog-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: hub-catalog-${{ runner.os }}-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Collision-check every declared family
+        run: |
+          set -euo pipefail
+          cands=""
+          for j in apps/*/app.json; do
+            bp=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['board_prefix'])" "$j")
+            for i in 0 1 2 3 4 5 6 7 8 9; do cands="$cands $bp$i"; done
+          done
+          [ -n "${cands// /}" ] || { echo "::error::no apps/*/app.json declare a board_prefix"; exit 1; }
+          python3 tools/make_catalog.py --check-identities $cands
+          echo "::notice::all declared identity families cleared against the live hub catalog (ledger: docs/IDENTITIES.md)"
+
+  # ------------------------------------------------------------ builder pin -------
+  builderpin:
+    name: Builder pin drift check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare zvenson/fm1-build v1 against the recorded pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          got=$(gh api repos/zvenson/fm1-build/git/ref/tags/v1 --jq .object.sha 2>/dev/null || echo UNRESOLVED)
+          if [ "$got" = "$FMBUILD_PIN" ]; then
+            echo "builder pin matches: v1 = $FMBUILD_PIN"
+          elif [ "$got" = UNRESOLVED ]; then
+            echo "::warning::could not resolve fm1-build v1 (rate limit?); proceeding on the documented pin"
+          else
+            echo "::warning::zvenson/fm1-build v1 MOVED: pinned $FMBUILD_PIN, now $got -- review the upstream diff before trusting new attestations, then update the pin (docs/BUILDING.md vendor-reference rule)"
+          fi
+
+  # ---------------------------------------------------------- source reach -------
+  # T1b: confirm the two upstream sources are reachable FROM A GITHUB RUNNER --
+  # pkgman.jieliapp.com (the toolchain portal SubCore's get_toolchain.sh uses) and
+  # gitee.com (the AC79 SDK host). gitee drops connections intermittently, hence
+  # 3x retries; a hard failure here means the network path is down, not a blip.
+  reachability:
+    name: Upstream source reachability (T1b)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe pkgman.jieliapp.com + gitee.com from the runner
+        run: |
+          set -uo pipefail
+          pk=$(curl -sL -o /dev/null -w '%{http_code} %{url_effective}' --retry 3 --max-time 90 \
+               https://pkgman.jieliapp.com/s/linux-toolchain || echo "000 CURL-FAIL")
+          echo "pkgman.jieliapp.com/s/linux-toolchain -> $pk"
+          gt=FAIL
+          for i in 1 2 3; do
+            if git ls-remote --heads https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git \
+                 AC79NN_SDK_V1.2.1_2023-12-13 2>/dev/null | grep -q .; then gt=OK; break; fi
+            sleep 10
+          done
+          echo "gitee SDK tag AC79NN_SDK_V1.2.1_2023-12-13 -> $gt"
+          if [ "${pk%% *}" = 000 ] || [ "$gt" != OK ]; then
+            echo "::error::upstream source unreachable from this runner (pkgman=$pk, gitee=$gt)"
+            exit 1
+          fi
+          echo "::notice::T1b confirmed from runner: pkgman HTTP ${pk%% *} (final URL: ${pk#* }), gitee tag $gt"
+
+  # ------------------------------------------------------------- PR gate ---------
+  pr-gate:
+    name: PR gate (dev build + host tests)
+    if: github.event_name == 'pull_request'
+    needs: [resolve, identities]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # three-dot diff against the base needs history
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python deps
+        run: python3 -m pip install --upgrade pip Pillow
+      # Toolchain cache (SPEC §7.1 step 3): key on the submodule's own fetch script.
+      - name: Restore JieLi toolchain cache
+        id: tc-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.jieli
+          key: jieli-tc-${{ hashFiles('firmware/subcore/tools/get_toolchain.sh') }}-v1
+      - name: Fetch toolchain on cache miss
+        if: steps.tc-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sh firmware/subcore/tools/get_toolchain.sh
+          test -x "$HOME/.jieli/toolchain/pi32v2/bin/clang" \
+            || { echo "::error::toolchain clang missing after fetch"; exit 1; }
+      # SDK cache (SPEC §7.1 step 4): gitee x3 retries, then the commit assertion.
+      - name: Restore AC79 SDK cache
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/fw-AC79_AIoT_SDK
+          key: ac79-sdk-AC79NN_SDK_V1.2.1_2023-12-13-v1
+      - name: Clone AC79 SDK on cache miss (gitee, 3x retry)
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          ok=0
+          for i in 1 2 3; do
+            git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
+              https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git ~/fw-AC79_AIoT_SDK && { ok=1; break; }
+            rm -rf ~/fw-AC79_AIoT_SDK; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "::error::gitee SDK clone failed 3x"; exit 1; }
+          test "$(git -C ~/fw-AC79_AIoT_SDK rev-parse HEAD)" = d179b4484759423312073f5fbb232501aa491047 \
+            || { echo "::error::SDK tag is not at the expected commit d179b448"; exit 1; }
+      - name: Affected apps (diff-derived; fallback = all)
+        id: apps
+        run: |
+          set -euo pipefail
+          base='${{ github.event.pull_request.base.sha }}'
+          # tokens are filtered through the app-id regex: a crafted path like
+          # "apps/foo;rm -rf/x" must never reach the shell below (fork PRs).
+          changed=$(git diff --name-only "$base"...HEAD -- apps/ | cut -d/ -f2 | sort -u \
+                    | grep -E '^[a-z0-9][a-z0-9-]{0,30}$' || true)
+          if [ -z "$changed" ]; then
+            changed=$(ls -d apps/*/ | xargs -n1 basename | grep -E '^[a-z0-9][a-z0-9-]{0,30}$' | tr '\n' ' ')
+          fi
+          echo "list=$changed" >> "$GITHUB_OUTPUT"
+          echo "gating: $changed"
+      - name: Prerequisite check + dev build + host tests (each affected app)
+        run: |
+          set -euo pipefail
+          for app in ${{ steps.apps.outputs.list }}; do
+            [ -d "apps/$app" ] || continue
+            echo "::group::$app"
+            python3 tools/build_app.py "$app" --check
+            python3 tools/build_app.py "$app" --host-tests
+            echo "::endgroup::"
+          done
+      - name: Upload host renders (PR evidence)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-renders-pr${{ github.event.pull_request.number }}
+          path: build/host/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ------------------------------------------------------------- prepare ----------
+  # Script-level tag guard (NOT job-level if:) so dispatch runs still chain through
+  # to firmware; a skipped job would otherwise propagate the skip downstream.
+  prepare:
+    name: Prepare draft release (tags only)
+    if: github.event_name != 'pull_request'
+    needs: [resolve, identities]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            apps/${{ needs.resolve.outputs.app }}/app.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Version triple-guard + draft release (tags only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP: ${{ needs.resolve.outputs.app }}
+          TAG: ${{ github.ref_name }}
+          IS_TAG: ${{ needs.resolve.outputs.is_tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_TAG" != true ]; then
+            echo "not a tag event; no release prepared (dry run)"
+            exit 0
+          fi
+          ver="${TAG#${APP}-v}"
+          jv=$(python3 -c "import json;print(json.load(open('apps/$APP/app.json'))['version'])")
+          if [ "${ver%%-*}" != "$jv" ]; then
+            echo "::error::tag version '$ver' != app.json version '$jv' (single source of truth, SPEC §11)"; exit 1
+          fi
+          chan=$(python3 -c "import json;print(json.load(open('apps/$APP/app.json')).get('channel','stable'))")
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::Refusing to rebuild a public release (immutability guarantee, SPEC §11)"; exit 1
+            fi
+            echo "existing draft found; continuing"
+          else
+            pre=false
+            case "$ver" in *-*) pre=true;; esac
+            # owner decision 2026-12-23: channel beta stays a prerelease until bench-verified
+            if [ "$chan" = beta ]; then pre=true; fi
+            flags=(--verify-tag --draft)
+            if [ "$pre" = true ]; then flags+=(--prerelease); else flags+=(--latest); fi
+            title=$(python3 -c "import json;print(json.load(open('apps/$APP/app.json'))['name'])")
+            body=$(printf '%s\n' \
+              "Built by CI from tag \`$TAG\` (commit \`$SHA\`)." \
+              "" \
+              "**Test level:** host-render tested in CI; channel \`$chan\` -- NOT yet bench-verified on real hardware (HANDOFF Q1 owner window)." \
+              "" \
+              "Complete corresponding source (GPL-3.0-only): this repo at the tag, plus the pinned SubCore submodule (\`git submodule status\`). Packages: \`.fwsc\` + \`SHA256SUMS\` + \`firmware.json\` + host screens. Attested via zvenson/fm1-build@v1 (pin \`$FMBUILD_PIN\`) for the hub built-from-source badge.")
+            gh release create "$TAG" --title "$title $ver" --notes "$body" "${flags[@]}"
+          fi
+
+  # ------------------------------------------------------------- firmware --------
+  # Reusable-workflow call (JOB-level uses:, per fm1-build's own README example).
+  firmware:
+    name: Build + attest (zvenson/fm1-build@v1)
+    if: github.event_name != 'pull_request'
+    needs: [resolve, identities, builderpin, reachability, prepare]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    with:
+      sdk: true
+      tests-block: true
+      build: |
+        set -euo pipefail
+        app='${{ needs.resolve.outputs.app }}'
+        ver='${{ needs.resolve.outputs.version }}'
+        # the builder checks out WITHOUT submodules (documented fm1-build behavior):
+        git submodule update --init --recursive
+        mkdir -p build/release-assets
+        if [ -n "$ver" ]; then
+          python3 tools/build_app.py "$app" --release "$ver" --host-tests
+          cp "build/$app-$ver.fwsc" build/release-assets/
+        else
+          python3 tools/build_app.py "$app" --host-tests
+          cp "build/$app.fwsc" build/release-assets/
+        fi
+        cp "build/$app/firmware.json" build/release-assets/firmware.json
+        cp build/host/"$app"/*.png build/release-assets/ 2>/dev/null || true
+        ls -la build/release-assets/
+      test: |
+        set -euo pipefail
+        app='${{ needs.resolve.outputs.app }}'
+        ver='${{ needs.resolve.outputs.version }}'
+        # SubCore-equivalent verification on the built artifact: prerequisite +
+        # pinned-hash check, then the vendored installer's own parser endorsing
+        # the EXACT package we are about to ship (identity, loader mark, CRCs).
+        python3 tools/build_app.py "$app" --check
+        if [ -n "$ver" ]; then pkg="build/$app-$ver.fwsc"; else pkg="build/$app.fwsc"; fi
+        python3 -c "import sys; sys.path.insert(0,'tools'); import fm1_install as I; p=sys.argv[1]; raw=open(p,'rb').read(); prod=I.product_of(raw); assert I.LOADER_MARK in raw, p+': loader mark missing'; img,_=I.deinterleave(raw); bad=I.package_damage(img); assert not bad, p+': damaged '+str(bad); print('endorsed', p, '| identity', prod, '| logical image', len(img), 'B | CRCs clean')" "$pkg"
+      packages: build/release-assets/*
+
+  # -------------------------------------------------------------- verify ---------
+  verify:
+    name: Verify checksums + attestation, publish (tags only)
+    if: github.event_name != 'pull_request'
+    needs: [resolve, firmware]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: release
+      - name: Checksums + signed source provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IS_TAG: ${{ needs.resolve.outputs.is_tag }}
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum --check SHA256SUMS
+          if [ "$IS_TAG" != true ]; then
+            echo "dry run: checksums verified; attestation publication gate applies to tags only"
+            exit 0
+          fi
+          for f in *.fwsc firmware.json; do
+            [ -e "$f" ] || continue
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow zvenson/fm1-build/.github/workflows/build.yml \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          done
+          echo "::notice::all packages verified against the attested checksums + provenance"
+      - name: Publish the verified draft (tags only)
+        if: needs.resolve.outputs.is_tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false
