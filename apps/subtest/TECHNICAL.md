@@ -8,9 +8,11 @@ bug-class forensics, attribution and identity governance. Voice-split rule for t
 `app.json`'s description/tagline** (those two fields feed `catalog.json` → site cards +
 play-page copy on the next catalog regeneration — flagged, not edited here).
 
-Status of this branch (`feat/subtest-gui`): GUI wave complete, all host proofs green,
-device channel still `beta` pending owner-bench V5. No tag/release/publish act was
-performed from this branch (§12).
+Status of this branch (`feat/subtest-gui`): GUI wave complete AND owner review round 2
+complete — the reactive-speaker CRITICAL verdict is fixed with a measured proof matrix (§15),
+the polish list delivered (§16), and the CV_MAX host/device contract divergence caught and
+pinned (G10). All host proofs green; device channel still `beta` pending owner-bench V5.
+No tag/release/publish act was performed from this branch (§12).
 
 ---
 
@@ -82,6 +84,30 @@ ISR drains — unchanged v0.1 discipline): SEL toggles `menu_on` + snaps the rol
 EV_CLRF/EV_CLRL when they touch frequency/level (panel-touch wins over MIDI overrides —
 same semantics as play-layer touches).
 
+### 2a. The zone-status rail (replaces the v0.1 knob mirrors)
+
+Review round 1 called the four unlabeled position-mirror sliders "placeholders — they read
+as decoration, not information". Replaced by ONE gauge family with five zone meanings, each
+answering "what is happening NOW" for the voice playing (owner-suggested content realised):
+
+| Zone | Rail content | Live source |
+|---|---|---|
+| SINE | band-position gauge 20..200 Hz (linear scale) + landmark ticks at 50/100 Hz | `pub_inc` via the display inverse |
+| SWEEP | sweep-progress gauge through the decade | `pub_sw` (new ISR publish: `sw_pos` normalised 0..1000 milli) |
+| BURST | `n / N` counter + segmented bars (1..16 segments, exact widths ≥ 10 px) | `pub_bu` (new ISR publish: the engine's phase-wrap counter as-is) |
+| NOISE | corner-position gauge across the 100× span — linear-in-knob IS log-in-corner because NBW is log-spaced | `KN[3]` |
+| IMD | the probe's fixed 4:1 balance drawn as LO 80 % / HI 20 % bars ("a measurement you can't see is a measurement you can't trust") | constant by design |
+
+Both new publishes are **stores-only** (two integer ops per half beside `pub_amp`; zero
+sample-path arithmetic touched) — proven by the WAV sha continuity check re-running green
+through the official device-toolchain build (§5). Redraw gating extends the page-aware
+MAIN-body gate: one tuple (zone / k4 / fx÷8 / pub_sw÷64 / pub_bu), one 50 ms throttle — no
+strip ever redraws for nothing. Editor pages carry their own live context instead: per-page
+glyph strips (TONE fader mirror, SWEEP log-curve with a dot riding the engine's LADDER via
+`pub_sw`, BURST FONT_L live counter + chunky segments via `pub_bu` under a 100 ms menu poll,
+NOISE tilt-wedge with the corner column, DISPLAY backdrop thumbnails with the active one
+framed) — all procedural integer drawing, zero new baked data (§10 ledger unchanged).
+
 ## 3. Two reactive speakers — architecture & audio precedence
 
 ### 3.1 Signal path (numbers up, pixels never)
@@ -93,7 +119,8 @@ loop alone smooths, eases and draws — kit law 1 ("THE ISR NEVER DRAWS") and la
 precedence) honoured by construction: every pixel path hangs off `fm1_ms` wall-clock gates
 in `app_main()`, and every tick is droppable (a skipped tick slows a picture, never sound).
 
-Envelope chain (main loop, ≤25 fps cadence, `SPK_TICK_MS 40`):
+Envelope chain (main loop, ≤25 fps cadence, `SPK_TICK_MS 40`) — **linear metering since
+review round 2** (house VU-column discipline: meters are linear, entrances ease):
 
 ```
 pub_amp ──► target (milli, 0..1000)
@@ -104,28 +131,42 @@ pub_amp ──► target (milli, 0..1000)
               │  the engine's own glide machinery proved it in v0.1; mirrored + property-
               │  tested in test_menu_math.py::SpeakerEnvelope)
               ▼
-          st_env (raw, milli) ──► breathe gate (< 80 milli), pulse threshold (rising edge)
-              │
-              │  visual shaping: st_envv = EASE(st_env·255/1000)·1000/255  (house cubic
-              │  ease-out, motion law c.1: entrances settle fast, never overshoot)
-              ▼
-          st_envv ──► ring radii (11..20 / 7..12), cap radius (4..9), colour warmth
-                      (LINE→MAGENTA ≤ 60 %), cap heat (DIM2→SUN above 250)
+          st_env (raw milli) ── drives GEOMETRY, COLOUR and LIGHT directly:
+                                disc radius   8 .. 18 px   (+-10 at full scale — chunky
+                                                            integer steps ARE the cue)
+                                fill          LINE -> MAGENTA, up to 55 %
+                                cap radius    3 .. 10 px; cap heat DIM2 -> SUN above 200
+                                rim glow      tiers: ember ring >= 250 (~ -15 dB), brightening
+                                              toward pure SUN (fade 70 % -> 15 %); halo ring +
+                                              thickened rim >= 700 (~ -3 dB)
+                                breathe gate  < 80 milli; pulse trigger: rising edge >= 150
 ```
 
-Why the eased visual stage exists (measured, not aesthetic): at the default −10.2 dB tone
-the raw envelope sits near 310 milli; unmapped, that moves the mid ring ~1 px — invisible.
-Through the house ease curve it reads as a real swing (>500 visual milli at that level).
-Raw stays the truth for the breathe/pulse gates so physics never lies about levels.
+Why LINEAR (measured, owner-reviewed — this was the round-1 CRITICAL defect): the first
+build shaped the visual stage through the house cubic ease-out (motion law c.1). The curve
+SATURATED: by the default −10 dB tone (~310 milli raw) the visual envelope was already at
+67 %, so the entire musical range −10..0 dB compressed into 1–2 px of ring-radius travel
+(probe-measured: sustain r_mid 17 vs loud 18). Compounding it, the "cone" was drawn as
+1-px midpoint-circle OUTLINES on a flat dark face — no mass change for the eye to track —
+and no level-scaled luminance channel existed at all. Owner verdict on the committed
+frames: *"speakers do NOT read as reactive … mapping broken or driven at near-zero depth."*
+The pipeline itself was proven healthy first (probe dumps: pub_amp reached the draw routine
+with usable magnitude at every shot timestamp — 16089 LSB at −5.7 dB, envelope tracked,
+radii computed); the fault was mapping curve + chosen channel, not plumbing. Round 2
+replacement: filled-disc mass scaling ±10 px, two-stage colour journey, tiered orange rim
+glow, chunkier punch rings (8 px/tick, two-pass thickness while young, fade 12 %/tick).
+Neutral-judgement vision re-checks then read rest as *"flat and static"* and full scale as
+*"vivid, fully lit … clearly a higher-energy state than a quiet idle"* — the gradient is
+now legible without code (proof matrix: §15). EASING remains the roll filmstrip's curve
+(its proper home); the speaker stage no longer uses it.
 
 - **Punch rings**: rising edge across `SPK_PULSE_TR 150` milli (≈ −16 dB: a real hit at any
   musical level crosses it; a quiet room tone does not — calibrated against the default
   tone's measured 310) with `SPK_COOLDOWN 4` ticks between spawns; 3 slots, `SPK_PULSE_LIFE
-  6` ticks; radius grows 6 px/tick past the surround, two-pass thickness, fades 10 %/tick
-  toward BG. A burst's first cycle lifts the envelope clean over the threshold between
-  ticks, so the ring lands with the hit. First build shipped a 1 px ring fading 14 %/tick:
-  measured invisible at age 3 (vision-checked) — thickness + slower fade are the fix, with
-  the failure recorded in the comment.
+  6` ticks; radius grows **8 px/tick** past the surround, **two passes thick while age ≤ 2**
+  (young = hot), fades 12 %/tick toward BG. First build shipped a 1 px ring at 6 px/tick
+  fading 14 %/tick: measured invisible across consecutive frames (owner review round 2);
+  thickness + slower expansion + slower fade are the fix, recorded in the code comment.
 - **Idle breathe**: triangle-wave phase (0..63) advancing only while `st_env < 80`; amplitude
   ≤ 2 px added to the inner rings/cap; frozen-phase on re-entry hidden by the same gate.
 - **Reduced motion**: `ANIMATION OFF` (DISPLAY row 0) ⇒ envelope snaps to target instantly,
@@ -208,37 +249,50 @@ GREY palette DIM2-on-BG read faint in vision-check).
 Asset-budget ledger: **0 SUBCORE-ASSET markers** (gate reports `total 0.0/64 KiB`). Baked
 data inventory (hand-authored/generated consts, not img2subcore output — same posture as the
 kit's own 244 B precedent): `ST_PAL_TABLE` 4×20×2 B = 160 B, `EASING` 17 B, plus RAM-side
-roll/speaker/menu state (§3.3). FONT_L_DATA (24,576 B) was already referenced by the v0.1
-screens and lands in the image identically before/after this wave. New assets would require
-licence-class markers per the converter/gate contract — none were created.
+roll/speaker/menu state (§3.3). Review round 2 added **zero** new baked data (the status
+rail and every glyph strip are procedural drawing; the two new ISR publishes are scalars).
+FONT_L_DATA (24,576 B) was already referenced by the v0.1 screens and lands in the image
+identically before/after this wave. New assets would require licence-class markers per the
+converter/gate contract — none were created.
+
+**Migration path to shared kit_ui.h (board-tracked):** when the next SubCore tag ships
+`kit_ui.h` + `docs/DESIGN-LANGUAGE.md` (the PR#6 merge that no current tag contains), this
+app's HOUSE LOOK section migrates to `#include "kit_ui.h"` — token names, recipes and the
+frozen palette literals already match the kit spec verbatim, so the migration is near-zero
+churn. Tracked as a coordination item, NOT done from an app branch (a pin bump carrying the
+header is a coordinated-wave act; see §7).
 
 ## 5. Engine continuity proof (the audio path is UNTOUCHED — verified, not asserted)
 
-The GUI wave added exactly one thing inside `app_audio()`: the per-half `pub_amp` maximum
-(two integer ops/sample) + its publication beside the existing UI-rate volatiles. Every
-sample-level arithmetic path, envelope, glide, dip, fade and table is byte-identical to the
-v0.1/v0.2 engine. Proof: **the host-render WAV sha256 is unchanged across the whole wave** —
-`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` — reproduced by the
-official builder on BOTH pins (scratch iteration builds and the final v0.3.1 build alike).
-Consequence: every prior audio measurement (spectral 21/21, detector profile, polarity
-reference, noise RMS calibration, IMD ratios) carries over BYTE-FOR-BYTE; they were re-run
-anyway this wave (§8) because "re-prove" is the standard.
+The GUI waves added exactly three things inside `app_audio()`: the per-half `pub_amp`
+maximum (two integer ops/sample) and — review round 2, for the zone-status rail — the
+`pub_sw` sweep-progress normalisation and the `pub_bu` phase-wrap counter passthrough. All
+three are **UI-rate numeric stores beside the existing volatiles**; no sample arithmetic,
+no envelope, glide, dip, fade or table was touched. Proof: **the host-render WAV sha256 is
+unchanged across every wave and iteration** — `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a`
+— reproduced by the official device-toolchain builder on BOTH pins, in round 1 AND in both
+round-2 runs (§8.1 determinism double-run carries the same sha). Consequence: every prior
+audio measurement (spectral 21/21, detector profiles, polarity reference, noise RMS
+calibration, IMD ratios) carries over BYTE-FOR-BYTE; they were re-run anyway this wave
+because "re-prove" is the standard.
 
 ## 6. Budget math — before/after the pin bump + GUI wave (real build-log lines)
 
-| Quantity | Ceiling | Before (v0.1 pin, pre-GUI) | After (v0.3.1 pin, post-GUI) | Δ / headroom |
-|---|---|---|---|---|
-| XIP image | 581,564 B | 62,940 B | **70,552 B** | +7,612 B (GUI wave); 12.1 % of ceiling |
-| RAM .data+.bss | 98,304 B | 12,320 B | **14,480 B** | +2,160 B; 14.7 % of ceiling |
-| Canvas pool | 344,064 B | 30,720 B | **30,720 B** | unchanged (static cv_px allocation; largest new strip 240×60 fits) |
-| Loader image | (base-side) | 10,096 B | 10,552 B | +456 B — v0.3.1's ldr_screen.c, NOT app growth |
-| Package (.fwsc) | — | 611,892 B | **612,263 B** | sha256 `a4641725f1287d271048ebd464b51cde24f20321e22b020b22ee9a122033a270` |
-| Asset gate | 64 KiB total | 0 markers | **0 markers** | 0.0 KiB used; palette/EASING consts documented §4 |
-| Stack | 24 KiB | (link-clean) | (link-clean) | deepest new chain app_main→menu page→row→value ≈ « 1 KiB frames |
+| Quantity | Ceiling | Pre-wave (v0.1 pin) | Round 1 (v0.3.1) | Round 2 FINAL (pinned CV_MAX) | Headroom |
+|---|---|---|---|---|---|
+| XIP image | 581,564 B | 62,940 B | 70,552 B | **72,512 B** | +9,572 total; 12.5 % used |
+| RAM .data+.bss | 98,304 B | 12,320 B | 14,480 B | **14,496 B** | +2,176; 14.7 % (r2: pub_sw/pub_bu + locals = +16 B) |
+| Canvas pool | 344,064 B | 30,720 B | 30,720 B | **42,240 B** | r2 pins `CV_MAX (240u*88u)` app-side (§9 G10: device fallback was 64 rows and cv_begin CLAMPS silently — the pin makes host/device one contract); 12.3 % used |
+| Loader image | (base-side) | 10,096 B | 10,552 B | 10,552 B | +456 B — v0.3.1's ldr_screen.c, NOT app growth |
+| Package (.fwsc) | — | 611,892 B | 612,263 B (`a4641725…`) | **612,263 B (`ed9ac920…`)** | same size; bytes differ (pool section grew inside fixed layout) |
+| Asset gate | 64 KiB total | 0 markers | 0 markers | **0 markers** | palette/EASING consts documented §4; r2 added zero baked data |
+| Stack | 24 KiB | (link-clean) | (link-clean) | (link-clean) | deepest new chain app_main→menu page→row→value ≈ « 1 KiB frames |
 
-Kit-style adoption grows code (+7.6 KB text) — the ceilings do not bind anywhere near; no
-optimisation pressure this wave. Guard lines verbatim from the final build:
-`ok  image 70552 B of 581564; RAM .data+.bss 14480 B of 98304; pool 30720 B of 344064`.
+Final-build guard lines verbatim:
+`ok  image 72512 B of 581564; RAM .data+.bss 14496 B of 98304; pool 42240 B of 344064`.
+
+Kit-style adoption + the review rounds grow code (+9.6 KB text total) — the ceilings do not
+bind anywhere near; no optimisation pressure this wave.
 
 ## 7. Pin bump & generation coexistence
 
@@ -270,10 +324,12 @@ build/host steps; clean system python 3.13 (numpy 2.5.2) for analysis; host comp
 `-DDINGHY_HOST` (the Dinghy-lineage spelling — `-DDINGTY_HOST` silently takes the device
 branch and dies in csync assembler errors; recorded again for the next child).
 
-1. **Build guards (new pin)** — GREEN: `ok  image 70552 B of 581564; RAM .data+.bss 14480 B
-   of 98304; pool 30720 B of 344064`; loader image 10,552 B; register-access check clean.
+1. **Build guards (final, pinned-CV_MAX build)** — GREEN: `ok  image 72512 B of 581564;
+   RAM .data+.bss 14496 B of 98304; pool 42240 B of 344064`; loader image 10,552 B;
+   register-access check clean (`hal/ only`).
 2. **Package identity** — `build_app: verified identity 'FM-1_650' decoded from the package
-   bytes; loader mark present` (dev identity mechanics §12).
+   bytes; loader mark present` (dev identity mechanics §12); final package sha256
+   `ed9ac920848f0fe9456148576f122d8143685a246bfc17a5d6614052af7594d6`, 612,263 B.
 3. **Audio continuity** — WAV sha256 `0c3bee8e…` identical pre/post wave (§5).
 4. **Spectral checker** — `spectral_check: 21 pass, 0 fail` on the final artifact (W1 sine
    purity/crest/DC, W3 sweep trajectory + endpoint, W4 burst polarity/count/exact-stop,
@@ -300,22 +356,29 @@ branch and dies in csync assembler errors; recorded again for the next child).
    (21 < the 16-floor's intent scale), amplitude-tracks the fade curve, appears exactly ONCE
    per 32.6 s render, and the acceptance-matrix wav (same engine, different fade timing)
    shows zero such runs — timing luck, not state. Verdict: accepted, physics on record.
-7. **Renderer determinism** — double-run sha equality at BOTH levels: (a) two independent
-   official builder runs → identical wav + all 12 hello PNGs byte-equal (package sha
-   `a4641725…` reproduced); (b) two tour renders of the final binary → all 24 artifacts
-   (23 PPM/PNG + wav) byte-equal. All animation clocks derive from `fm1_ms` wall-gates, so
-   host renders are frame-exact reproducible.
-8. **Unit suites** — `apps/subtest/tests`: **46/46 OK** (14 engine-mirror tests unchanged +
-   32 new GUI-wave mirror tests: drift guards, menu navigation rules, row-value maths incl.
-   the two-ruler duration lesson, envelope smoother convergence/dead-zone/bounded-settle/
-   pulse rules/ease monotonicity, rolling-digit stagger/snap/last-frame==static, palette↔site
-   CSS sync + ratified derived literals + four-palette completeness, isqrt exactness).
-   Repo-root suite: **85/85 OK** (baseline held; md/play node suites unaffected — no
-   tools/, docs/ shared files touched). `gen_tables.py --check` green (EASING extension
-   gated by 4 new invariants: endpoints, monotone, bounded, quarter-over-halfway).
-9. **Vision checks (character-level, per house practice)** — every committed screen read
-   back digit-by-digit; seven real defects caught this way (§9). Screens rendered at 2×
-   NEAREST from the host pipeline (convention: run_host.sh PPM→PNG).
+7. **Renderer determinism** — double-run sha equality at BOTH levels, re-proven after the
+   CV_MAX pin: (a) two independent official builder runs → identical wav + all 12 hello PNGs
+   byte-equal (final package sha `ed9ac920…` reproduced); (b) two scratch renders of the
+   final binary (tour + reactivity scripts) → all 38 artifacts (PPMs + wavs) byte-equal.
+   Post-pin committed-screen spot check: re-converted hero/menu-tone PNGs are byte-equal to
+   the committed files (the pin never fired on host — clamps were already headroom there).
+   Every animation clock derives from `fm1_ms` wall-gates ⇒ frame-exact reproducible hosts.
+8. **Unit suites** — `apps/subtest/tests`: **53/53 OK** (14 engine-mirror tests unchanged +
+   39 GUI-wave mirror tests: drift guards incl. the CV_MAX strip audit + unit-casing pins,
+   menu navigation rules, row-value maths incl. the two-ruler duration lesson, envelope
+   smoother convergence/dead-zone/bounded-settle/pulse rules + the LINEAR level mapping (§3),
+   rolling-digit stagger/snap/last-frame==static, palette↔site CSS sync + ratified derived
+   literals + four-palette completeness, status-rail formulas, isqrt exactness). Repo-root
+   suite: **85/85 OK** (baseline held; md/play node suites unaffected — no tools/, docs/
+   shared files touched). `gen_tables.py --check` green (EASING extension gated by its
+   invariants; round 2 added no tables).
+9. **Vision checks** — round 1 used LEADING questions ("is the ring larger?") and over-rated
+   the frames; round 2 re-checked every committed screen under NEUTRAL descriptions ("what do
+   you see, what state does this appear to be in?") plus pixel-ground-truth probes wherever
+   vision disagreed with arithmetic (the BURST segment count: vision said 7, objective
+   pixel-run measurement says 8 — eight 19-px blocks at 21-px pitch won the argument). The
+   reactivity proof matrix (§15) is this round's CRITICAL-verdict deliverable; screens render
+   at 2× NEAREST from the host pipeline (run_host.sh PPM→PNG convention).
 
 ## 9. GUI-wave forensics — bugs measurement caught (symptom → detection → root cause → fix → cover)
 
@@ -329,6 +392,8 @@ branch and dies in csync assembler errors; recorded again for the next child).
 | G6 | Striped sun read as a rectangular column | vision zoom | sun R20 centred in a 20 px cabinet gap — limbs occluded by cabinets; visible sliver had no silhouette | cabinets narrowed 92→84 (30 px gap), sun R13 fits fully inside; geometry comment records the measured fit | vision re-check: "round sun disc … clearly visible" |
 | G7 | Sun still invisible after fitting | vision zoom | self-camouflage: the sun's own peach→sun→magenta ramp matched the dusk sky behind it hue-for-hue | dark rim (BG_DEEP, two circle passes) before the fill — sticker technique, reads on any sky | vision re-check clean |
 | G8 | Footer hint missing on wide strings | vision ("no footer text") | width-refusal path fired (string > 224 px well allowance) — graceful but silent | hints shortened to fit; refusal kept as the safety net | vision re-check: hints legible on play + menu footers |
+| G9 | **CRITICAL (owner r2): reactive speakers did not READ as reactive** — committed loud/attack frames showed flush cones, static rings, no glow, no perceptible delta vs idle | owner eyes-on review of committed screens; then probe dumps + neutral-vision re-judgement | THREE compounding causes, all measured: (1) ease-out visual stage SATURATED — raw 308 milli (−10 dB default) mapped to envv 674/1000, so −10..0 dB compressed into 1–2 px radius travel (probe: sustain r_mid 17 vs loud 18); (2) wrong channel — "cone" was 1-px midpoint-circle OUTLINES on a flat face: no mass change for the eye; (3) no level-scaled luminance channel at all | LINEAR metering (VU-column discipline) + filled-disc mass 8..18 px (±10 full-scale) + two-stage colour journey + tiered orange rim glow (ember ≥250 → bright 2-px → halo+thickness ≥700) + chunkier punch rings (8 px/tick, thick while young); attack shot retimed 6100→6400 to the glow-IGNITION moment (+100 ms is near-rest BY PHYSICS — probe-measured) | §15 proof matrix (measured per-pair deltas); neutral-vision verdicts flipped: rest *"flat and static"*, full *"vivid, fully lit … clearly higher-energy"*; `test_level_mapping_is_linear_and_chunky` |
+| G10 | Device-side truncation lurking behind green host renders | budget-table refresh arithmetic (pool 30,720 B = exactly 240×64×2 exposed it) | HOST/DEVICE contract divergence: tests/host.c falls back to CV_MAX 240×124 (host builds include it first), platform.c's device fallback is 240×64, and gfx.c's cv_begin() SILENTLY CLAMPS over-tall strips (h = CV_MAX/w) — r2's 240×88 glyph strips rendered whole on host but would truncate off the bottom on device | app pins `#define CV_MAX (240u*88u)` before platform.c (one contract, both targets; pool 30,720→42,240 B = 12.3 % of ceiling); committed screens verified byte-identical post-pin (host clamp never fired) | `DriftGuard.test_cv_max_contract_and_strip_audit` parses every cv_begin literal against the pinned define — this class can't recur silently |
 | P1 | Tour script aimed at SWEEP instead of BURST (+26 detents copied from hello.txt's sweep demo; zones are five 25.6-detent bands) | F-shot vision ("chip says SWEEP") | script-authoring error, not firmware: detent 36 lands in SWEEP's band | tour corrected to +50 (detent 60 ∈ BURST); band table documented in-script | detector/probe traces confirmed engine zone logic correct throughout |
 
 Process lesson carried from v0.1 and re-applied: tolerance-free, exact-count assertions plus
@@ -348,14 +413,17 @@ generator's emission order places EASING after NOTE_INC; regeneration verified b
 
 ## 11. Screens & gallery material
 
-`docs/screens/*.png` (12 files, 126,280 B total) — host-rendered by the established
-pipeline (run_host.sh PPM → 2× NEAREST PNG), from the FINAL binary of this branch
-(tour script `scripts/menu_tour.txt`, whose 24 artifacts are sha-deterministic §8.7).
-Per-file sha256 prefixes recorded at commit time in the bench-card history below; these
-double as site-gallery material later (kit precedent: one render, two consumers). Committed
-set: hero-main, speakers-attack, speakers-loud, roll-midflight, burst-pulse,
-settled-breath, menu-tone, menu-imd, menu-display, anim-off, backdrop-dusk-sun, menu-info.
-`screen.png` (app-root representative render, catalog convention) = hero-main.
+`docs/screens/*.png` (**20 files, 213,454 B total**) — host-rendered by the established
+pipeline (run_host.sh PPM → 2× NEAREST PNG), from the FINAL pinned-CV_MAX binary of this
+branch (tour script `scripts/menu_tour.txt` + proof script `scripts/reactivity.txt`; both
+sha-deterministic, §8.7 double-run). Per-file sha256 prefixes are recorded in the commit
+history. These double as site-gallery material later (one render, two consumers — kit
+precedent). Committed set: hero-main, speakers-attack (retimed to glow ignition),
+speakers-loud, roll-midflight, burst-pulse, settled-breath, menu-tone, menu-imd,
+menu-display, menu-info, anim-off, backdrop-dusk-sun, backdrop-grid, palette-grey, and the
+six-frame reactivity proof sequence react-1-rest … react-6-pulse-old (§15).
+`screen.png` (app-root representative render, catalog convention) = hero-main. README embeds
+ten of them with relative refs that render on GitHub and points at the full gallery.
 
 ## 12. Identity governance (read before any tag — carries forward from v0.1 §3)
 
@@ -405,3 +473,70 @@ laundering guardrail honoured: no copied arrays, curves or coordinates from
 Skiff/Felucca/kit art — vocabulary and technique only, each row cited. See repo-root
 LICENSING.md for the full matrix. Not affiliated with M-VAVE; "FM-1" refers to compatible
 hardware; trademarks belong to their owners.
+
+## 15. Reactivity proof matrix (owner review round 2 — the CRITICAL deliverable)
+
+ONE scene (`scripts/reactivity.txt`, sha-recorded in app.json provenance), SIX committed
+frames (`docs/screens/react-*.png`), every successive pair measurably different without
+reading code — the gradient must be visible on the eyes alone. Measured on the COMMITTED
+PNGs (speaker strip y176..296 of the 480×480 renders; "hot px" = luma > 110; "orange px" =
+SUN-family r>150 ∧ r>b+40 ∧ g>b; pair delta = sampled 2-px-grid count of |Δluma| > 15):
+
+| Pair | Δ px | What changed (mechanism → pixels) |
+|---|---|---|
+| rest → defaults | **1056** | disc 8→11 px, fill warms off LINE, cap heats past 200; ember rim exists at 308 milli but stays under the STRICT orange gate (metric is a conservative floor — neutral vision reads the brown-orange rim on hero/defaults frames) |
+| defaults → mid (−5.7 dB) | **1056** | disc 11→13 px; ember brightens (fade 66 %→51 %): 0 → 904 orange px |
+| mid → full (0 dB) | **2482** | disc 13→18 px; HALO tier (≥700) ignites: bright 2-px rim + halo ring + thickened pass → 4872 orange px; hot-px 2312 → 6472 |
+| full → pulse-young | **3122** | burst onset: thick (two-pass) pure-SUN ring hugs the surround and spills past the bezels; RUN lamp solid |
+| pulse-young → pulse-old | **616** | ring expanded ~+24 px (8 px/tick × ages), faded ~half toward BG, thin single pass; burst auto-stopped after its 8 cycles (~10460 ms) — the sound ended, the light keeps telling |
+
+Frame states: react-1-rest (silence, pre-trigger), react-2-defaults (−10.2 dB tone),
+react-3-mid (−5.7 dB), react-4-full (0 dB), react-5-pulse-young (burst t+80 ms),
+react-6-pulse-old (burst t+240 ms). Hot-px ladder across the six: 832 → 1928 → 2312 →
+6472 → 4616 → 2664 (monotone through the level run; the pulse pair trades disc heat for
+ring light — the narrative hand-off is the point).
+
+**ANIM OFF equivalence**: contract unchanged (DISPLAY row 0 snaps envelope = target, no
+rings, no breathe, rolls snap); `anim-off.png` re-committed from the final binary and
+neutral-re-checked: *"no expanding punch rings, no partial arcs, no half-drawn or clipped
+geometry … nothing looks broken or mid-animation."*
+
+**Segment-count lesson** (methodology, recorded in §8.9): neutral vision twice counted
+SEVEN BURST rail segments; objective pixel-run measurement found EIGHT 19-px blocks at
+21-px pitch. When vision and arithmetic disagree, measure the framebuffer — and note WHY
+vision erred: unlit segments at LINE-45 % tint on near-black are genuinely hard to count
+at 2× zoom, which is itself why the rail uses tinted-unlit (not bare ground) segments.
+
+## 16. Review-round decisions log (owner-directed; r1 polish + r2 fixes)
+
+**Round 1 (polish list):** (1) four unlabeled slider mirrors read as placeholders → replaced
+by the zone-status rail (§2a) + per-page contextual glyphs; (2) "FINE +0CT" ambiguous →
+"FINE +0 CENTS" spelled out — font-metric reality check recorded at the emission site
+(FONT_S covers ASCII 32..126, so spelling the unit beats recasing it; ±glyph is NOT in the
+font and stays out); (3) editor pages wasted ~50 % vertical canvas → 32-px row pitch on
+26-px boxes, note tucked under the rows, glyph strips filling the free band, scope graticule
+behind the sweep curve (reference lines give the empty triangle instrument-meaning);
+(4) secondary-text contrast failed at 240 px → notes/values/INFO lines lifted ONE house-gray
+step (DIM2/DIM → MID); fixed rows deliberately stay DIM2 — the refusal signal must read
+quieter than anything editable; footer hint untouched (its DIM-on-BG_DEEP well pair is a
+ratified measured combination); (5) selected-row band strengthened one step (SURF's 12 % →
+22 % magenta mix — a COMPONENT choice; the frozen token table is not touched); (6) unit
+casing unified (dB/Hz/kHz, sentence-case notes) and PINNED by
+`DriftGuard.test_unit_casing_convention` so a future tidy-pass cannot regress it. Row
+rhythm evened by the uniform pitch.
+
+**Round 2 (beyond the G9 CRITICAL fix):** RUN/SWAP lamp → SOLID-FILL cue language (the old
+1-px "lit inner row" read as an *unchecked checkbox* in neutral judgement; a filled block
+reads LIT at a glance; STOP stays an unlit outline; the word beside the lamp still carries
+the meaning — colour is never the only cue, house law). BURST context/rail de-duplication
+(the setting "CYC 8" lives in the context line; the rail shows the bare live "n / N").
+BURST page counter promoted to FONT_L — the page's primary numeral (house typography allows
+exactly one big readout per screen; an editor page had none). TONE fader widened with its
+own scale-end labels (−48 / 0 dB). Attack frame retimed to glow ignition (physics: +100 ms
+after trigger IS near-rest — probe-measured; the honest transient frame is the ignition one).
+kit_ui.h migration path recorded as board-tracked coordination (§4). CV_MAX contract pinned
+app-side after G10 exposed the host/device divergence (§9).
+
+House design-language stayed intact throughout: tokens frozen, recipes ratified, palette
+sync-tested against the site SSOT, attribution cited per component — nothing copied,
+everything adapted.

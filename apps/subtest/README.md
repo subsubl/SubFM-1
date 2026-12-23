@@ -90,6 +90,21 @@ The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, 
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
 the identity string to quote when you ask for help).
 
+Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
+with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the
+sweep has travelled (SWEEP), how many cycles of the burst have gone by (BURST), where
+the noise corner sits between 30 Hz and 3 kHz (NOISE) — or the probe's fixed 4:1 balance
+drawn as two bars, because a measurement you can't see is a measurement you can't trust
+(IMD). One gauge, always answering *what is happening right now*.
+
+Backdrops and colours are taste settings, made on the DISPLAY page: subtle by default,
+with an opt-in dusk sky and the round sun with its widening bands behind the duo (or a
+grid horizon), plus three accessibility palettes (grey / mono / paper) for different eyes
+and rooms:
+
+![Backdrops are opt-in: the dusk sky with the round sun and its widening bands behind the
+duo, chosen in the DISPLAY menu](docs/screens/backdrop-dusk-sun.png)
+
 ![The IMD page: F1 follows the frequency knob, fine trim beneath, and two rows that are
 fixed by design — the probe's ratio and partner tone](docs/screens/menu-imd.png)
 
@@ -104,29 +119,46 @@ Two things worth knowing about the menu:
 
 ## The two little speakers
 
-They're not decoration — they're a picture of the sound. The cones follow the signal that
-is *really* playing:
+They're not decoration — they're a picture of the sound, drawn in three languages at once
+(size, colour and light), so you can read the energy from across the room:
 
-- Louder, deeper low end → the cones swing wider and warm toward magenta, and the centre
-  cap heats up.
-- A burst hits → a ring pulses outward past the cabinet edges. That flash *is* the onset.
+- **Mass**: the cone disc itself grows with level — small and dormant at silence, filling
+  the cabinet at full out. Louder means visibly bigger cone.
+- **Colour**: the disc warms toward magenta and the centre cap heats toward orange as the
+  level climbs; at rest everything cools back to grey-lavender.
+- **Light**: an orange rim ignites around the driver above a moderate level and brightens
+  further when you push it — a glow you can see without looking away from your bass.
+
+The same scene at three levels of drive (silence → moderate → full):
+
+![Rest: small dark cones, cool caps, no rim light — the instrument waiting](docs/screens/react-1-rest.png)
+
+![Moderate (-5.7 dB): deeper disc, warmed magenta fill, first orange rim, heating cap](docs/screens/react-3-mid.png)
+
+![Full (0 dB): maximum disc mass, saturated fill, bright rim + halo — unambiguous energy](docs/screens/react-4-full.png)
+
+Two more things they do:
+
+- A burst hits → a thick ring punches outward past the cabinet edges and fades as it
+  expands. That flash *is* the onset, and the expansion-you-see is the decay of the hit.
 - Silence → the cones settle, and keep a slow, barely-there breathe so the pair never
   looks dead.
-
-![After a fade-out: cones fully settled at rest, the readout back at the untrimmed
-default, ready for the next test](docs/screens/settled-breath.png)
 
 Prefer still pictures? The DISPLAY menu has an **ANIMATION** switch — turning it off
 freezes every movement into a complete, static composition (same information, no motion).
 Accessibility palettes (grey / mono / paper) live on the same page.
 
-![Backdrops are opt-in: the dusk sky with the round sun and its widening bands behind the
-duo, chosen in the DISPLAY menu](docs/screens/backdrop-dusk-sun.png)
+![After a fade-out: cones fully settled at rest, the readout back at the untrimmed
+default, ready for the next test](docs/screens/settled-breath.png)
 
 And the big frequency readout is alive too: when you nudge the pitch, the digits roll like
 an airport flip-board and land together. Mid-flight and landed:
 
 ![Rolling digits caught mid-roll — places staggered, old digits exiting upward](docs/screens/roll-midflight.png)
+
+*(The full gallery lives in [`docs/screens/`](docs/screens/) — twenty renders covering
+every menu page, both opt-in backdrops, the accessibility palette, the animation-off
+equivalence and the six-frame speaker proof sequence above.)*
 
 ## An honest few notes
 
