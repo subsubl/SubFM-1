@@ -148,6 +148,67 @@ against the ceilings above. The enforcement lives in `tools/build_app.py`:
 Preview renders of your screens (for PRs and the future site gallery) follow
 [`docs/PREVIEW-LOOP.md`](PREVIEW-LOOP.md).
 
+## Declarative manifest fields (M2 slice — borrowed from fm1-base's fm1.toml shape)
+
+`apps/<id>/app.json` is our carrier config. The M2 wave borrows the *structure*
+of charlesvestal/fm1-base's declarative `fm1.toml` (one commented config per app
+drives build + hub manifest generation; dossier: ecosystem-recon §4.2,
+`research/deep/{h1,amb}_fm1.toml`) **without** adding a second config file and
+**without** touching the build anchors (BEST-BASE-MEMO M2 item 2: "borrowed
+convention, our implementation"). Tooling lives in `tools/app_manifest.py`:
+
+    python3 tools/app_manifest.py validate <app_id>     # audit required+optional fields
+    python3 tools/app_manifest.py normalize <app_id> [--out F] [--check]   # canonical form
+    python3 tools/app_manifest.py emit-manifest <app_id> [--out F]         # interop subset
+
+Additive-only rule holds: every field below is OPTIONAL — absent means default
+behaviour and existing consumers (`make_catalog.py`, `build_app.py`, hub) never
+see them; malformed values are refused loudly, never silently repaired.
+
+- `boards` (existing field, now validated): each entry must be one of the board
+  ids in the LIVE enum of `docs/catalog.schema.json` (`fm1`, `smk37-pro`,
+  `smk37-elite`, `mke-p37`) — single source of truth, no drifted copy. This is
+  our answer to fm1-base's closed hardware matrix.
+- `features` (existing field, convention added): open vocabulary for hub-facing
+  descriptors (e.g. `host-render-tested`, `usb-audio-out`). fm1-base's CLOSED
+  feature enum is deliberately NOT adopted — it would refuse existing apps.
+  Convention enforced by `validate`: lowercase kebab-case tokens.
+- `screenshots` (NEW, optional): repo-relative PNG paths (`docs/*.png` style),
+  rules mirrored from fm1-base's `docs/FIRMWARE-JSON.md`: no leading `/`, no
+  `..`, letters/digits/`.`/`_`/`-` segments, must end `.png`, file must exist.
+  Feeds candidate site-gallery ingestion ([`PREVIEW-LOOP.md`](PREVIEW-LOOP.md));
+  catalog surfacing is a flagged `make_catalog.py` emitter-alignment item, not
+  wired here (house rule: make_catalog stays hands-off until alignment lands).
+- `assets` (NEW, optional): the declared asset ledger —
+  `[{"name": ..., "class": ..., "bytes": ..., "license_class": ...}, ...]`.
+  Opt-in strictness: when ABSENT, nothing is checked (legacy apps keep the
+  advisory marker path of the budget gate); when PRESENT, `validate` cross-checks
+  BOTH directions against the tree using the SAME scanner as the budget gate
+  (`build_app.scan_asset_markers` — one implementation, zero drift): every
+  declared asset must have a matching `SUBCORE-ASSET` marker with equal bytes and
+  licence class, and every marker in the tree must be declared. Once you declare,
+  the ledger IS the single source of truth for what the app ships.
+- Exit-code families (distinct, loud): 0 ok; 2 validation/shape/path problems
+  (including unknown boards, bad feature casing, screenshot traversal, malformed
+  asset declarations); 3 assets-ledger disagreements with the measured tree;
+  4 `emit-manifest` interop-contract violations. Never confused with each other
+  or with `build_app.py`'s families (6 = size ceiling, 7 = licence class).
+- `normalize` writes deterministic canonical JSON (known key order first, unknown
+  keys sorted after) so diffs stay honest; `--check` refuses non-canonical files
+  (exit 2) for CI use. It does NOT rewrite anything unless asked.
+- `emit-manifest` produces an fm1-base-schema-compatible **interop subset**
+  (schema 1, `hardware.models` mapped from board ids, https-only URLs, unique
+  tags, description ≤ 600 chars single line) to `build/<id>/firmware.interop.json`
+  — deliberately NOT `firmware.json`, which remains build_app.py's attested
+  manifest contract. Hub/consumer tooling that speaks fm1-base can read our
+  exports without us forking their schema.
+
+Unit proof: `tests/test_app_manifest.py` (28 tests: acceptance, refusal paths in
+each exit family, ledger cross-check both directions, determinism, additive
+rule on live apps twoop/subtest) with obviously-fake fixtures under
+`tests/fixtures/app_manifest/`. Borrow map for the whole M2 wave:
+[`docs/M2-BORROW-MAP.md`](M2-BORROW-MAP.md).
+
 ## Hardware bench (owner window, HANDOFF Q1)
 
 Install on a real FM-1 via the web flasher or `tools/fm1_install.py`, record the

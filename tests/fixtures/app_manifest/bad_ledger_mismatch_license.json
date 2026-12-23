@@ -1,0 +1,44 @@
+{
+  "id": "manifestprobe",
+  "name": "MANIFESTPROBE",
+  "version": "0.1",
+  "author": "test fixture (Prometheus lab)",
+  "license": "GPL-3.0-only",
+  "description": "Obviously synthetic fixture app for app_manifest.py unit tests.",
+  "tagline": "fixture",
+  "tags": [
+    "tool",
+    "test"
+  ],
+  "min_subcore": "subcore-v0.1",
+  "channel": "dev",
+  "product": "ZZ-1_990",
+  "board_prefix": "ZZ-1_99",
+  "data_family": "TEST",
+  "screen_name": "FIXTURE",
+  "screen_colour": "0xBEEF",
+  "screen_colour2": "0xCAFE",
+  "store_magic": "0xDEADBEEF",
+  "package_stem": "manifestprobe",
+  "boards": [
+    "fm1",
+    "smk37-pro"
+  ],
+  "source": "",
+  "homepage": "",
+  "credits": "",
+  "features": [
+    "host-render-tested"
+  ],
+  "screenshots": [
+    "docs/screen-fixture.png"
+  ],
+  "assets": [
+    {
+      "name": "FIX_BG_A",
+      "class": "backdrop",
+      "bytes": 2048,
+      "license_class": "CC0"
+    }
+  ]
+}
