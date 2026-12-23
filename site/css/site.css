@@ -124,10 +124,11 @@ code {
     radial-gradient(1px 1px at 71% 62%, rgba(103, 232, 249, 0.40), transparent),
     radial-gradient(420px 130px at 4% 130%, rgba(255, 110, 199, 0.14), transparent 70%);
 }
-/* sunset divider rule under the header */
+/* sunset divider rule under the header (+ soft neon halo, round-2) */
 .site-header::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
-  background: var(--ramp); opacity: 0.85; border-radius: 2px;
+  background: var(--ramp); opacity: 0.95; border-radius: 2px;
+  box-shadow: 0 0 12px -2px rgba(255, 110, 199, 0.45), 0 0 18px -4px rgba(103, 232, 249, 0.30);
 }
 .brand {
   margin: 0; font-weight: 800; font-size: 1.05rem;
@@ -195,7 +196,7 @@ code {
   margin: 0 0 0.35rem; font-size: 0.75rem; font-weight: 700;
   text-transform: uppercase; letter-spacing: 0.22em; color: var(--dim);
 }
-.eyebrow .spark { color: var(--accent); }
+.eyebrow .spark { color: var(--accent); text-shadow: 0 0 10px var(--glow-mag); }
 
 /* carrier+modulator motif (two overlapping circles) — original geometry echoing
    LICENSING.md signet rules (own marks, MIT); decorative, hidden from AT. */
@@ -247,7 +248,10 @@ code {
 .note.ok { color: var(--ok); }
 .note.error { color: var(--bad); }
 
-/* ---- buttons — sunset ramp, chrome top bevel, hover glow (opacity/transform) ---- */
+/* ---- buttons — sunset ramp, chrome top bevel, layered neon bloom ----
+   Round-2: glows were 'nearly absent'; bloom is now layered (tight core +
+   ambient falloff) on every primary surface. All glow lives BEHIND/AROUND
+   type — declared fg/bg pairs are untouched by box-shadow/filter. */
 .button, .card .install {
   display: inline-block;
   background: linear-gradient(100deg, var(--accent), var(--sun) 78%, var(--peach));
@@ -257,12 +261,20 @@ code {
   border: 0; border-radius: 8px;
   padding: 0.5rem 1.05rem;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 12px -4px var(--glow-mag);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.40),
+    0 0 16px -4px var(--glow-mag),
+    0 4px 20px -6px rgba(251, 146, 60, 0.55),
+    0 8px 34px -10px var(--glow-cyan);
   transition: filter 0.15s ease, box-shadow 0.15s ease;
 }
 .button:hover, .card .install:hover {
   filter: brightness(1.09); text-decoration: none;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 22px -4px var(--glow-mag), 0 0 30px -8px var(--glow-cyan);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.40),
+    0 0 22px -4px var(--glow-mag),
+    0 6px 28px -6px rgba(251, 146, 60, 0.65),
+    0 10px 44px -10px var(--glow-cyan);
 }
 .button[aria-disabled="true"], .card .install[aria-disabled="true"] {
   background: var(--line); color: var(--dim); cursor: not-allowed;
@@ -304,14 +316,16 @@ code {
   box-shadow: inset 0 1px 0 rgba(237, 234, 252, 0.06), 0 12px 32px -24px rgba(0, 0, 0, 0.9);
   transition: transform 0.2s ease;
 }
-/* pre-rendered glow layer faded in on hover/focus — opacity-only transitions */
+/* pre-rendered glow layer faded in on hover/focus — opacity-only transitions;
+   round-2: stronger ambient bloom so the hover state actually reads */
 .card::before {
   content: ""; position: absolute; inset: -1px; z-index: -1; pointer-events: none;
   border-radius: calc(var(--radius) + 1px);
   opacity: 0; transition: opacity 0.25s ease;
-  box-shadow: 0 0 0 1px rgba(255, 110, 199, 0.35),
-              0 8px 30px -10px var(--glow-mag),
-              0 0 36px -12px var(--glow-cyan);
+  box-shadow: 0 0 0 1px rgba(255, 110, 199, 0.50),
+              0 0 24px -6px var(--glow-mag),
+              0 10px 38px -10px var(--glow-mag),
+              0 0 48px -14px var(--glow-cyan);
 }
 .card:hover::before, .card:focus-within::before { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
@@ -345,12 +359,15 @@ code {
 }
 .badge.license {
   color: var(--ok); border-color: rgba(94, 234, 212, 0.55); background: rgba(94, 234, 212, 0.08);
+  box-shadow: 0 0 10px -3px rgba(94, 234, 212, 0.50);
 }
 .badge.channel-beta {
   color: var(--accent); border-color: rgba(255, 110, 199, 0.55); background: rgba(255, 110, 199, 0.09);
+  box-shadow: 0 0 10px -3px rgba(255, 110, 199, 0.55);
 }
 .badge.channel-dev {
   color: var(--peach); border-color: rgba(251, 146, 60, 0.55); background: rgba(251, 146, 60, 0.09);
+  box-shadow: 0 0 10px -3px rgba(251, 146, 60, 0.50);
 }
 .card .actions { margin-top: auto; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .card .install { font-size: 0.85rem; padding: 0.42rem 0.9rem; }
@@ -358,7 +375,10 @@ code {
   display: inline-block; font-size: 0.85rem; font-weight: 700; text-decoration: none;
   color: #052b23; background: linear-gradient(100deg, var(--ok), #34d399);
   border-radius: 8px; padding: 0.42rem 0.9rem;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 2px 12px -5px rgba(94, 234, 212, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    0 0 14px -4px rgba(94, 234, 212, 0.60),
+    0 5px 22px -8px rgba(94, 234, 212, 0.45);
   transition: filter 0.15s ease;
 }
 .card .play:hover { filter: brightness(1.08); text-decoration: none; }
@@ -380,12 +400,13 @@ code {
 }
 .site-footer::before {
   content: ""; position: absolute; top: -1px; left: 0; width: 100%; height: 2px;
-  background: var(--ramp); opacity: 0.75; border-radius: 2px;
+  background: var(--ramp); opacity: 0.85; border-radius: 2px;
+  box-shadow: 0 0 12px -2px rgba(255, 110, 199, 0.40), 0 0 18px -4px rgba(103, 232, 249, 0.25);
 }
 .site-footer p { margin: 0.4rem 0; }
 .site-footer .disclaimer { color: var(--text); }
 .site-footer .wink { margin-top: 0.9rem; letter-spacing: 0.04em; }
-.site-footer .wink .spark { color: var(--accent); }
+.site-footer .wink .spark { color: var(--accent); text-shadow: 0 0 10px var(--glow-mag); }
 
 /* bare blockquotes (rescue page quotes upstream limits) — magenta spine */
 main blockquote {
@@ -444,6 +465,7 @@ main blockquote {
   font-size: 0.85rem; color: var(--cyan); text-transform: none; letter-spacing: 0;
   background: var(--bg-deep); border: 1px solid rgba(103, 232, 249, 0.40);
   border-radius: 999px; padding: 0.12rem 0.6rem;
+  box-shadow: 0 0 10px -3px rgba(103, 232, 249, 0.50);
 }
 .tagline { color: var(--dim); margin: 0 0 0.75rem; }
 .maker-card { margin: 0 0 0.75rem; }
