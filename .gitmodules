@@ -1,0 +1,3 @@
+[submodule "firmware/subcore"]
+	path = firmware/subcore
+	url = https://github.com/subsubl/fm-1-subcore.git
