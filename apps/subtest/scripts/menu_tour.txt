@@ -37,7 +37,7 @@
 13200 shot            # H: settled — trim reset (frequency back to the untrimmed default),
                       # cones at rest, idle breathe phase (slow triangle)
 13600 btn 3           # SEL: open the menu on its MAIN monitoring page (sound stays stopped)
-14100 shot            # I: menu MAIN page — page chip 1/8, MENU chip, duo still present
+14100 shot            # I: menu MAIN page — page chip 1/12, MENU chip, duo still present
 14500 enc 4 1         # KNOB3: page forward -> TONE (cursor lands on LEVEL)
 15000 shot            # J: TONE page — LEVEL + FINE TRIM rows
 15400 enc 4 1         # -> SWEEP
@@ -77,7 +77,18 @@
 29900 shot            # S: PALETTE GREY live on the DISPLAY page itself
 30300 enc 3 -1        # PALETTE -> HOUSE (back to the site's own colours)
 30700 enc 4 1         # -> INFO
-31200 shot            # T: INFO card — name/version, built-on line, license line, support ID
-31600 btn 3           # SEL: close the menu — back to the play layer
-32100 shot            # U: final play page — house MAIN screen, restored defaults
-32600 end
+31200 shot            # T: INFO card — name/version, merged attribution + duty advisory lines,
+                      #    support ID, recall status (P1 R9 respace)
+31600 enc 4 1         # -> POLARITY (the P1 wave guides begin; engine stays stopped — these
+                      #    shots are the static compositions, like J..O before them)
+32000 shot            # V: POLARITY page — TONE AT linked row, METHOD, the ONE invert control, TEST
+32400 enc 4 1         # -> PHASE
+32800 shot            # W: PHASE page — shared INVERT state (one mailbox, two views), A/B rule
+33200 enc 4 1         # -> CALIB
+33600 shot            # X: CALIB page — mains-first procedure steps + the delay-math cheat-sheet
+34000 enc 4 1         # -> CRAWL
+34400 shot            # Y: CRAWL page — sub-placement crawl procedure ("you are the mic tonight")
+34800 enc 4 1         # -> MAIN (wrap — the table is twelve pages now)
+35200 btn 3           # SEL: close the menu — back to the play layer
+35700 shot            # U: final play page — house MAIN screen, restored defaults
+36200 end

@@ -1987,8 +1987,14 @@ static void fmt_dbx10(char *b, int32_t v10)        /* "-12.3" / "0.0" style, fro
        refuse edits (visible "(FIXED)" — refusal is a designed state, not a bug).
      - No SOURCE/zone row: KNOB3 remains the single canonical zone control (one control, one job;
        the menu tunes, the play layer chooses what to tune). */
-enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2 };          /* row kinds */
-enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX };
+enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
+       MRK_FLAG = 3 };        /* P1: engine-setup rows owning a mailbox (aux 0 = polarity
+                                 flg_pol max 1 | aux 1 = band flg_band max 3). Writes are
+                                 main-loop-only; the ISR consumes mailboxes at block rate with
+                                 glide mediation (C5), so nothing here touches audio state. */
+enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX,
+       MFMT_INV, MFMT_BAND };   /* P1 additions appended (existing values unchanged): polarity
+                                   degrees / noise-band preset name */
 typedef struct {
     const char *label;
     uint8_t kind;
@@ -2014,6 +2020,8 @@ static const st_row_t ROWS_BURST[] = {
     {"CYCLES", MRK_KNOB, 3, MFMT_CYC, 0},
 };
 static const st_row_t ROWS_NOISE[] = {
+    {"BAND",      MRK_FLAG, 1, MFMT_BAND, 0},     /* R5: presets weave the researched edges INTO
+                                                     the page; BANDWIDTH below stays live to trim */
     {"BANDWIDTH", MRK_KNOB, 3, MFMT_BW, 0},
 };
 static const st_row_t ROWS_IMD[] = {
@@ -2027,7 +2035,39 @@ static const st_row_t ROWS_DISPLAY[] = {
     {"BACKDROP",  MRK_UI, 1, MFMT_BDP, 0},
     {"PALETTE",   MRK_UI, 2, MFMT_PAL, 0},
 };
-enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, PG_INFO, NPAGES };
+/* ---- P1 wave-guide pages (R1/R2/R3+R8/R7). APPENDED after INFO on purpose: persisted
+ * ui_page values 0..7 keep their meaning across the upgrade (append-only ordering doctrine,
+ * same reason DISPLAY precedes INFO in v0.3). Row geometry: label left at x=12, value
+ * right-aligned ending at 228; every literal here is width-audited against FONT_S advance
+ * (~7.5 px/char measured) so label and value can never collide or overflow the panel. ---- */
+static const st_row_t ROWS_POLARITY[] = {
+    {"TONE AT",  MRK_KNOB, 0,   MFMT_FQ,  0},   /* linked to the frequency knob: one canonical
+                                                   position, no divergence (IMD F1 precedent) */
+    {"METHOD",   MRK_FIX, 255, MFMT_FIX, "SINE AT CROSSOVER"},
+    {"POLARITY", MRK_FLAG, 0,   MFMT_INV,  0},  /* THE one control (R1): 0 / 180 degrees */
+    {"TEST",     MRK_FIX, 255, MFMT_FIX, "LOUDER SIDE WINS"},
+};
+static const st_row_t ROWS_PHASE[] = {
+    {"TONE AT", MRK_KNOB, 0,   MFMT_FQ,  0},
+    {"INVERT",  MRK_FLAG, 0,   MFMT_INV,  0},   /* same mailbox as the POLARITY page: one
+                                                   canonical state, two views, no divergence */
+    {"THEN",    MRK_FIX, 255, MFMT_FIX, "A/B WHILE PLAYING"},
+    {"RULE",    MRK_FIX, 255, MFMT_FIX, "FULLEST SOUND WINS"},
+};
+static const st_row_t ROWS_CALIB[] = {
+    {"1 MAINS", MRK_FIX, 255, MFMT_FIX, "80 dB C-SLOW"},     /* mains-first level target */
+    {"2 SEAT",  MRK_FIX, 255, MFMT_FIX, "MEASURE AT SEAT"},  /* listening position, phone meter */
+    {"3 SUB",   MRK_FIX, 255, MFMT_FIX, "MATCH THEN TRIM"},  /* sub trim relative to matched mains */
+    {"4 MATH",  MRK_FIX, 255, MFMT_FIX, "0.5 MS = 17 CM"},   /* R8 cheat-sheet: sound ≈ 343 m/s */
+};
+static const st_row_t ROWS_CRAWL[] = {
+    {"1 PLACE", MRK_FIX, 255, MFMT_FIX, "SUB AT YOUR SEAT"},
+    {"2 MUSIC", MRK_FIX, 255, MFMT_FIX, "BASS YOU KNOW WELL"},
+    {"3 CRAWL", MRK_FIX, 255, MFMT_FIX, "FLOOR NEAR THE SUB"},
+    {"4 KEEP",  MRK_FIX, 255, MFMT_FIX, "MOVE SUB THERE"},
+};
+enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, PG_INFO,
+       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, NPAGES };
 static const st_page_t PAGES[NPAGES] = {
     {"MAIN",      0,             0, 0},
     {"TONE",      ROWS_TONE,     (uint8_t)(sizeof ROWS_TONE / sizeof ROWS_TONE[0]),
@@ -2037,12 +2077,20 @@ static const st_page_t PAGES[NPAGES] = {
     {"BURST",     ROWS_BURST,    (uint8_t)(sizeof ROWS_BURST / sizeof ROWS_BURST[0]),
                                      "Stops after the count"},
     {"NOISE",     ROWS_NOISE,    (uint8_t)(sizeof ROWS_NOISE / sizeof ROWS_NOISE[0]),
-                                     "Corner 30 Hz - 3 kHz"},
+                                     "Presets set edges; trim stays"},
     {"IMD",       ROWS_IMD,      (uint8_t)(sizeof ROWS_IMD / sizeof ROWS_IMD[0]),
                                      "What you hear is your sub"},
     {"DISPLAY",   ROWS_DISPLAY,  (uint8_t)(sizeof ROWS_DISPLAY / sizeof ROWS_DISPLAY[0]),
                                      "Off draws still pictures"},
     {"INFO",      0,             0, 0},
+    {"POLARITY",  ROWS_POLARITY, (uint8_t)(sizeof ROWS_POLARITY / sizeof ROWS_POLARITY[0]),
+                                     "A one-minute wire check"},
+    {"PHASE",     ROWS_PHASE,    (uint8_t)(sizeof ROWS_PHASE / sizeof ROWS_PHASE[0]),
+                                     "Crossover first, then A/B it"},
+    {"CALIB",     ROWS_CALIB,    (uint8_t)(sizeof ROWS_CALIB / sizeof ROWS_CALIB[0]),
+                                     "We make sound; phone measures"},
+    {"CRAWL",     ROWS_CRAWL,    (uint8_t)(sizeof ROWS_CRAWL / sizeof ROWS_CRAWL[0]),
+                                     "You are the mic tonight"},
 };
 
 static uint8_t menu_on, ui_page, ui_cur;
@@ -2167,6 +2215,15 @@ static void st_row_value(const st_row_t *row, char *buf)
         fmt_fx10(buf, fx);
         scat(buf, " Hz");
         break;
+    case MFMT_INV:                                    /* R1: the ONE control, in degrees */
+        scat(buf, flg_pol ? "180 DEG" : "0 DEG");
+        break;
+    case MFMT_BAND: {                                 /* R3/R5: preset names (edges documented
+                                                         in the page note + TECHNICAL/README) */
+        static const char *const band_names[4] = {"FULL", "WOOFER", "DEEP", "XOVER"};
+        scat(buf, band_names[flg_band & 3u]);
+        break;
+    }
     case MFMT_MOV:
         scat(buf, ui_vals[0] ? "ON" : "OFF");
         break;
@@ -2219,6 +2276,27 @@ static void ui_adjust(int32_t delta)
                     st_pal_set(ui_vals[2]);                  /* the whole page follows for free */
                 force_repaint = 1;                           /* palette/backdrop/motion repaint all */
             }
+        }
+    } else if (row->kind == MRK_FLAG) {
+        /* P1 wave-setup rows: main-loop-owned mailboxes. The engine consumes them at block
+         * rate with glide mediation (C5 strict); this branch never touches audio state.
+         * Band selection ALSO snaps the context knob to the preset's top edge -- glide-mediated
+         * like any knob write (upper-register-anchor precedent), so the preset lands BOTH
+         * researched edges; trimming KNOB4 afterwards stays live. Preset FULL leaves the
+         * user's corner untouched (no yank back). */
+        uint32_t cur = row->aux == 0 ? flg_pol : flg_band;
+        uint32_t mx  = row->aux == 0 ? 1u : 3u;
+        int32_t v = (int32_t)cur + delta;
+        if (v < 0) v = 0;
+        if (v > (int32_t)mx) v = (int32_t)mx;
+        if ((uint32_t)v != cur) {
+            if (row->aux == 0) {
+                flg_pol = (uint32_t)v;
+            } else {
+                flg_band = (uint32_t)v;
+                if (v) { KN[3] = (uint8_t)BAND_SNAP[v - 1u]; P[3] = (uint32_t)BAND_SNAP[v - 1u]; }
+            }
+            ui_dirty = 1;
         }
     }
     /* MRK_FIX: refusal is the designed behaviour (nothing to do) */
@@ -2531,12 +2609,24 @@ static void st_draw_status(uint32_t zone, uint32_t k4)
  * One small procedural illustration under each page's note line — integer drawing only, no new
  * baked data, house taxonomy colours (scope traces = CYAN, settings accent = MAGENTA/SUN).
  * Every strip clears the footer ramp (y206) with room to spare. */
-static void st_glyph_tone(void)                  /* TONE: a fader mirror of the LEVEL row */
+/* R6 mode-hunting guidance, keyed to the band actually being sounded (st_fx_now reads the
+ * engine's published increment, so trim/MIDI/pattern changes move it too). Human placement
+ * and blending advice only — NEVER a measurement claim (voice-split law; research digest:
+ * deep-end placement sensitivity, the 40-90 Hz narrow-boom hunting zone, mid-bass seat
+ * distance, localizable upper bass must be blended, not heard). */
+static const char *st_advice_for(uint32_t fx)      /* fx in 0.1 Hz units */
+{
+    if (fx < 350u)  return "Deep end: small moves count";
+    if (fx < 900u)  return "Boom zone: try a new spot";
+    if (fx < 1400u) return "Check your seat distance";
+    return "Localizable: blend it in";
+}
+static void st_glyph_tone(void)                  /* TONE: fader mirror + the band-keyed advice */
 {
     uint32_t fw = KN[1] * 168u / 127u;
     char db[12];
     uint32_t dw;
-    cv_begin(240, 68, st_tok(ST_BG));
+    cv_begin(240, 80, st_tok(ST_BG));            /* P1: +12 px band under the dB line for R6 */
     st_edge_label("-48", 10, 24);                            /* the track's own scale ends */
     st_edge_label("0 dB", 196, 24);
     cv_rect(36, 26, 168, 8, st_tok(ST_BG_DEEP));
@@ -2549,6 +2639,11 @@ static void st_glyph_tone(void)                  /* TONE: a fader mirror of the 
     scat(db, " dB");
     dw = (uint32_t)text_w(&FONT_S, db);
     cv_text((int32_t)((240 - (int32_t)dw) / 2), 44, &FONT_S, db, st_tok(ST_MID));
+    {
+        const char *adv = st_advice_for(st_fx_now());
+        uint32_t aw = (uint32_t)text_w(&FONT_S, adv);
+        cv_text((int32_t)((240 - (int32_t)aw) / 2), 60, &FONT_S, adv, st_tok(ST_MID));
+    }
     cv_blit(0, 124);                                          /* tucked under the note (r2: close
                                                                  the gaps — sparse-band review) */
 }
@@ -2612,16 +2707,19 @@ static void st_glyph_burst(void)                 /* BURST: live counter + chunky
 }
 static void st_glyph_noise(void)                 /* NOISE: the tilt wedge + corner column */
 {
+    /* P1 respace: the BAND row pushed the note to y104..120, so the old 88-tall wedge at
+     * y96 painted over it. Same illustrative maths, compressed span (baseline 78 -> 58),
+     * blitted at y124: clears the note above and the footer ramp (y206) below. */
     uint32_t k4 = KN[3];
     int32_t mx = 30 + (int32_t)k4 * 180 / 127;
-    int32_t my = 16 + (int32_t)(k4 * 62 / 127);          /* the illustrative descent, same maths */
-    cv_begin(240, 88, st_tok(ST_BG));
-    cv_line(30, 78, 210, 78, st_tok(ST_RULE));           /* baseline */
-    cv_line(30, 16, 210, 78, st_tok(ST_CYAN));           /* one-pole tilt, illustrative */
-    cv_rect(mx, my, 2, 78 - my, st_tok(ST_SUN));         /* where the corner sits */
-    st_edge_label("30", 12, 70);
-    st_edge_label("3 kHz", 192, 10);
-    cv_blit(0, 96);
+    int32_t my = 12 + (int32_t)(k4 * 46 / 127);          /* the illustrative descent, same maths */
+    cv_begin(240, 64, st_tok(ST_BG));
+    cv_line(30, 58, 210, 58, st_tok(ST_RULE));           /* baseline */
+    cv_line(30, 12, 210, 58, st_tok(ST_CYAN));           /* one-pole tilt, illustrative */
+    cv_rect(mx, my, 2, 58 - my, st_tok(ST_SUN));         /* where the corner sits */
+    st_edge_label("30", 12, 50);
+    st_edge_label("3 kHz", 192, 4);
+    cv_blit(0, 124);
 }
 static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed */
 {
@@ -2704,18 +2802,29 @@ static void st_draw_info(void)
         cv_text(st_center_x(vw), 1, &FONT_S, APP_VER, ST_T_INFO);
     }
     cv_blit(0, 96);
+    /* P1 R9 protection honesty: the two attribution strips merge into one (both facts kept:
+     * SubCore credit + GPL-3.0 licence; LICENSING.md carries the full detail) to free a band
+     * for the duty advisory. Width-audited: 20 chars at FONT_S keeps clear of the card bezel
+     * with room to spare -- verified on the rendered frame, not assumed. */
     cv_begin(240, 18, st_tok(ST_PANEL));
     {
-        const char *s = "BUILT ON SUBCORE";
+        const char *s = "ON SUBCORE - GPL-3.0";
         uint32_t sw = (uint32_t)text_w(&FONT_S, s);
         cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));   /* lifted one gray step (r1) */
     }
     cv_blit(0, 120);
     cv_begin(240, 18, st_tok(ST_PANEL));
     {
-        const char *s = "GPL-3.0 FREE SOFTWARE";
+        /* R9 duty advisory: sustained tones and noise are operator-monitored BY DESIGN (this
+         * is a test instrument -- calibration listening legitimately runs minutes); the timed
+         * voices carry hard caps already (sweep <= 19.07 s by construction, burst auto-stops
+         * after <= 16 cycles). This line states the thermal responsibility plainly; the full
+         * policy lives in README (musician voice) + TECHNICAL.md §protection. Advisory register:
+         * ST_MID like the other standing lines -- the WARN token stays reserved for abnormal
+         * states (REFUSED recall), proportionate culture. */
+        const char *s = "GIVE DRIVERS A REST";
         uint32_t sw = (uint32_t)text_w(&FONT_S, s);
-        cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));   /* lifted one gray step (r1) */
+        cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));
     }
     cv_blit(0, 140);
     cv_begin(240, 18, st_tok(ST_PANEL));
@@ -2727,7 +2836,7 @@ static void st_draw_info(void)
         uint32_t sw = (uint32_t)text_w(&FONT_S, s);
         cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));
     }
-    cv_blit(0, 166);
+    cv_blit(0, 162);
     cv_begin(240, 16, st_tok(ST_PANEL));
     {
         /* Workstream C: the honest setup-recall outcome, reported distinctly so an absent or
@@ -3213,8 +3322,12 @@ static void app_main(void)
         }
         /* slow live poll for the SWEEP/BURST menu glyphs (their counters ride pub_sw/pub_bu;
          * a 100 ms cadence keeps the picture alive without SPI chatter — deterministic on the
-         * host because every gate derives from fm1_ms) */
-        if (menu_on && (ui_page == PG_SWEEP || ui_page == PG_BURST) &&
+         * host because every gate derives from fm1_ms). P1: the TONE page joins the cadence
+         * WHILE A TONE RUNS — its R6 advice line keys to the sounding frequency, and trim /
+         * MIDI / anchor changes do not dirty the UI themselves, so the poll keeps the guidance
+         * honest against what the owner actually hears. */
+        if (menu_on && (ui_page == PG_SWEEP || ui_page == PG_BURST ||
+                        (ui_page == PG_TONE && (pub_state & 1u))) &&
             fm1_ms - t_menu_poll >= 100u) {
             t_menu_poll = fm1_ms;
             ui_dirty = 1;

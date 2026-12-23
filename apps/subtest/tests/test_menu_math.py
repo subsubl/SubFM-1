@@ -55,17 +55,30 @@ class DriftGuard(unittest.TestCase):
     """The C side stays declarative; these literals must not move silently."""
 
     def test_page_table_literals(self):
-        for name in ("MAIN", "TONE", "SWEEP", "BURST", "NOISE", "IMD", "DISPLAY", "INFO"):
+        for name in ("MAIN", "TONE", "SWEEP", "BURST", "NOISE", "IMD", "DISPLAY", "INFO",
+                     "POLARITY", "PHASE", "CALIB", "CRAWL"):     # P1 wave guides appended (8..11)
             self.assertIn('"%s"' % name, APPC, "page name %s missing from the PAGES table" % name)
         self.assertIn("NPAGES", APPC)          # the enum closes the page count
         self.assertIn("PG_INFO", APPC)
+        self.assertIn("PG_CRAWL", APPC)        # the appended tail closes the enum too
 
     def test_row_labels_and_kinds(self):
-        for label in ("LEVEL", "FINE TRIM", "DURATION", "CYCLES", "BANDWIDTH",
-                      "F1 TONE", "RATIO", "F2", "ANIMATION", "BACKDROP", "PALETTE"):
+        for label in ("LEVEL", "FINE TRIM", "DURATION", "CYCLES", "BANDWIDTH", "BAND",
+                      "F1 TONE", "RATIO", "F2", "ANIMATION", "BACKDROP", "PALETTE",
+                      "TONE AT", "METHOD", "POLARITY", "TEST", "INVERT", "THEN", "RULE",
+                      "1 MAINS", "2 SEAT", "3 SUB", "4 MATH",
+                      "1 PLACE", "2 MUSIC", "3 CRAWL", "4 KEEP"):
             self.assertIn('"%s"' % label, APPC, "row label %s missing" % label)
         self.assertIn('"4 : 1 (FIXED)"', APPC)
         self.assertIn('"7.0 kHz (FIXED)"', APPC)   # unit casing unified in review r1 (kHz, not KHZ)
+        # P1: the guide-page fixed facts + the flag-row machinery must stay declarative
+        for lit in ('"SINE AT CROSSOVER"', '"LOUDER SIDE WINS"', '"A/B WHILE PLAYING"',
+                    '"FULLEST SOUND WINS"', '"80 dB C-SLOW"', '"MEASURE AT SEAT"',
+                    '"MATCH THEN TRIM"', '"0.5 MS = 17 CM"', '"SUB AT YOUR SEAT"',
+                    '"BASS YOU KNOW WELL"', '"FLOOR NEAR THE SUB"', '"MOVE SUB THERE"',
+                    "MRK_FLAG = 3", "MFMT_INV", "MFMT_BAND",
+                    '{"FULL", "WOOFER", "DEEP", "XOVER"}'):
+            self.assertIn(lit, APPC, "P1 literal %r missing — update the mirror deliberately" % lit)
 
     def test_key_constants(self):
         for lit in ("#define SPK_TICK_MS   40u", "#define SPK_ATK_SH    2u",
@@ -133,8 +146,11 @@ class DriftGuard(unittest.TestCase):
 class MenuNavigation(unittest.TestCase):
     """Mirrors ui_nav()/ui_adjust() rules exactly (one detent = one intention)."""
 
-    NPAGES = 8
-    ROWS = {0: 0, 1: 2, 2: 1, 3: 1, 4: 1, 5: 4, 6: 3, 7: 0}   # per-page row counts (PAGES table)
+    # P1: twelve pages — the four wave guides APPEND after INFO so persisted ui_page
+    # values 0..7 keep their meaning across the upgrade (append-only ordering doctrine).
+    NPAGES = 12
+    ROWS = {0: 0, 1: 2, 2: 1, 3: 1, 4: 2, 5: 4, 6: 3, 7: 0,
+            8: 4, 9: 4, 10: 4, 11: 4}   # per-page row counts (PAGES table; NOISE gained BAND)
 
     def nav(self, page, cur, knob, delta):
         """Return (page, cur, changed) after one detent event, C rules."""
@@ -151,9 +167,10 @@ class MenuNavigation(unittest.TestCase):
         return (page - 1) % self.NPAGES, 0, True        # KNOB4: page back (wrap)
 
     def test_page_wrap_both_directions(self):
-        self.assertEqual(self.nav(7, 0, 2, 1)[0], 0)    # INFO -> MAIN (wrap forward)
-        self.assertEqual(self.nav(0, 0, 3, -1)[0], 7)   # MAIN -> INFO (wrap back)
-        self.assertEqual(self.nav(4, 0, 2, 1)[0], 5)    # NOISE -> IMD
+        self.assertEqual(self.nav(11, 0, 2, 1)[0], 0)   # CRAWL -> MAIN (wrap forward at the NEW tail)
+        self.assertEqual(self.nav(0, 0, 3, -1)[0], 11)  # MAIN -> CRAWL (wrap back)
+        self.assertEqual(self.nav(7, 0, 2, 1)[0], 8)    # INFO -> POLARITY (guides follow INFO)
+        self.assertEqual(self.nav(4, 0, 2, 1)[0], 5)    # NOISE -> IMD (0..7 order UNCHANGED)
 
     def test_cursor_clamps_at_ends_never_wraps(self):
         self.assertEqual(self.nav(5, 0, 0, -1)[1], 0)   # IMD row 0 stays put going up
