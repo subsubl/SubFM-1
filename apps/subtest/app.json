@@ -1,7 +1,7 @@
 {
   "id": "subtest",
   "name": "SUBTEST",
-  "version": "0.2",
+  "version": "0.3",
   "author": "Prometheus lab / subsubl",
   "license": "GPL-3.0-only",
   "description": "A precision test instrument for subwoofers: calibrated sines, sweeps, polarity bursts, noise and dual-tone distortion probes — with two speakers on screen that move with the sound. Find your sub's limits, check polarity, tune the room, hear its honest distortion.",

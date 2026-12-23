@@ -657,3 +657,12 @@ everything adapted.
 - Frozen surfaces honoured: menu IA, generators, AUDIO PATH (wav sha `0c3bee8e…` invariant
   through every r3 iteration — all changes are main-loop drawing), budgets discipline,
   ANIM-OFF equivalence (re-proved), voice-split zero-hit rule (re-audited after this wave).
+
+## Identity-probe archive
+
+### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)
+- Command: `tools/make_catalog.py --check-identities FM-1_653` (live hub catalog fetch)
+- Verdict: **FM-1_653: FREE** — rc=0; 0 blocked, 0 soft-flagged
+- Catalog stats at probe: 1122 specific claims, 22 generic-placeholder claims (catch-alls
+  like `FM-1_\d{3,8}` are non-exclusive — they neither grant nor block a claim), 7 reserved entries.
+- If the hub ever enforces catch-alls exclusively, re-run with hub maintainers before reuse.

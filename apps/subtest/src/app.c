@@ -2510,11 +2510,10 @@ static void st_draw_info(void)
     cv_blit(0, 140);
     cv_begin(240, 18, st_tok(ST_PANEL));
     {
-        /* the identity string for support conversations: the DEV package identity (board_prefix
-         * + 0). Release choreography stamps FM-1_652 at --release 0.2 and a future 0.3 would stamp
-         * FM-1_653 (docs/IDENTITIES.md minor-digit rule) — re-point this string WITH the release
-         * act, never silently (flagged in TECHNICAL.md §identity). */
-        const char *s = "SUPPORT ID FM-1_650";
+        /* the identity string for support conversations: stamped WITH the release act, never
+         * silently (docs/IDENTITIES.md minor-digit rule; duty flagged in TECHNICAL.md §identity).
+         * v0.2 shipped FM-1_652; this act re-points to FM-1_653 at tag subtest-v0.3. */
+        const char *s = "SUPPORT ID FM-1_653";
         uint32_t sw = (uint32_t)text_w(&FONT_S, s);
         cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));
     }

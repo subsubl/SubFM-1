@@ -118,8 +118,9 @@ registry identity at tag time — probe output archived in the app README bench-
 | App | Released version | Identity | Status |
 | --- | --- | --- | --- |
 | twoop | 0.1 | FM-1_651 | shipped (twoop-v0.1, prerelease/beta) |
-| subtest | 0.2 | FM-1_652 | pending first release (probe: FREE 2026-12-23, archived in apps/subtest/README.md §7) |
-| (future apps) | — | FM-1_653… | register here BEFORE any tag |
+| subtest | 0.2 | FM-1_652 | shipped (subtest-v0.2 tag, prerelease/beta channel, 2026-12-23) |
+| subtest | 0.3 | FM-1_653 | released at tag subtest-v0.3 (prerelease/beta until hardware bench EXP-1; probe FREE rc=0 2026-12-23T20:38:26Z, output archived in apps/subtest/TECHNICAL.md identity-probe-archive) |
+| (future apps) | — | FM-1_654… | register here BEFORE any tag |
 
 Notes: dev builds share prefix-derived dev product (both apps decode FM-1_650-family dev marks locally;
 dev identity is never published). SMK boards keep their own verified-free 99x families. New apps: add a
