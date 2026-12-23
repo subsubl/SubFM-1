@@ -568,6 +568,12 @@ const catalogDetails = $("catalog-details");
 const catalogInstallButton = $("catalog-install");
 const catalogStatusLine = $("catalog-status");
 let catalogEntries = [];
+// NEW-1 fix (Talos final audit 2026-12-23): the ?fw=<id> deep-link message is
+// held here so refreshCatalogButtons() can COMPOSE it with the gate/ready state
+// instead of letting one message replace the other on every re-render. Set only
+// by initCatalog(); cleared when the user changes the picker manually. Rendered
+// exclusively through catalogHint()'s textContent assignment (XSS-safe).
+let deepLinkNote = null; // { text, kind } | null
 
 function catalogHint(text, kind = "") {
   catalogStatusLine.textContent = text;
@@ -618,8 +624,14 @@ function refreshCatalogButtons() {
   // to blank it on every upstream render()).
   if (!hasSelection && catalogEntries.length) catalogHint("");
   else if (!hasSelection) { /* keep the empty-catalog message */ }
-  else if (!gate.ok) catalogHint(gate.why, "warn");
-  else catalogHint(gate.path === "loader"
+  else if (!gate.ok) {
+    // NEW-1 fix (Talos final audit 2026-12-23): when a ?fw=<id> deep link
+    // preselected an entry, its confirmation is COMPOSED with the gate warning
+    // (both messages, one line) instead of being replaced by it. The note is
+    // cleared on manual picker change; textContent rendering keeps it XSS-safe.
+    const why = deepLinkNote ? `${deepLinkNote.text} ${gate.why}` : gate.why;
+    catalogHint(why, (deepLinkNote && deepLinkNote.kind) || "warn");
+  } else catalogHint(gate.path === "loader"
     ? "Ready: the package will be sent through the update loader. That mode cannot read the flash, so no backup is possible from here — the confirm dialog says so."
     : "Ready: the package will be verified again, planned against this unit’s flash, and written only after you confirm — with a backup saved first.", "");
 }
@@ -644,6 +656,8 @@ async function installFromCatalog() {
 }
 
 catalogSelect.onchange = () => {
+  // A manual picker change supersedes any deep-link context (NEW-1 fix).
+  deepLinkNote = null;
   showCatalogEntry(catalogEntries.find((e) => e.id === catalogSelect.value) ?? null);
   refreshCatalogButtons();
 };
@@ -681,9 +695,13 @@ async function initCatalog() {
       catalogSelect.value = wanted;
       showCatalogEntry(entry);
       catalogSelect.scrollIntoView({ block: "nearest" });
-      catalogHint(`Deep link: ${entry.name} v${entry.version} preselected. Connect the unit, then install.`, "");
+      // NEW-1 fix: store the confirmation so refreshCatalogButtons() composes it
+      // with the install-gate warning instead of the gate replacing it (the old
+      // direct catalogHint() here was overwritten by the call below when no
+      // device was connected — Talos final audit 2026-12-23).
+      deepLinkNote = { text: `Deep link: ${entry.name} v${entry.version} preselected.`, kind: "" };
     } else {
-      catalogHint(`The ?fw=${wanted} deep link names no catalog entry; pick one manually.`, "warn");
+      deepLinkNote = { text: `The ?fw=${wanted} deep link names no catalog entry; pick one manually.`, kind: "warn" };
     }
   } else {
     catalogSelect.value = catalogEntries[0].id;

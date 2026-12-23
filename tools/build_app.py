@@ -280,7 +280,43 @@ def host_tests(app_id, meta, release):
     return host_dir
 
 
-def emit_firmware_json(app_id, meta, ident, out, sha, host_dir):
+def release_screenshot_url(app_id, release, png_name):
+    """Absolute release-asset URL for a host-test screen render -- but ONLY
+    when every element is provably exact (AC-18: never invent a URL that may
+    not exist). Requirements, all fail-closed:
+
+      * this is a --release build (a version tag <appid>-v<X.Y> is the only
+        thing app-release.yml publishes releases from),
+      * the build runs inside GitHub Actions on a tag ref (GITHUB_REF starts
+        with refs/tags/), and
+      * the ambient tag equals <appid>-v<release> exactly.
+
+    The URL itself uses the same canonical repo/host constants as the
+    install/site/source fields above (immune to any cross-repo reusable-
+    workflow context ambiguity; a fork gets the identical treatment as
+    those fields). Asset naming is exact because app-release.yml copies the
+    host renders FLAT into the release (build/host/<id>/*.png ->
+    release-assets/), beside firmware.json itself. No workflow or pin changes:
+    ambient env is only READ as a context gate -- the fm1-build@v1 pin and its
+    build:/test: channel stay byte-untouched (M4 invariant). Fixes Talos
+    final-audit cosmetic C1-residual: the old "./host/<id>/..." path was
+    build-relative and meaningless once firmware.json ships as a release asset.
+    Any doubt -> None, and the caller omits the field with a printed note."""
+    if not release:
+        return None
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return None
+    ref = os.environ.get("GITHUB_REF", "")
+    if not ref.startswith("refs/tags/"):
+        return None
+    tag = os.environ.get("GITHUB_REF_NAME") or ref[len("refs/tags/"):]
+    if tag != f"{app_id}-v{release}":
+        return None
+    return (f"https://github.com/subsubl/SubFM-1"
+            f"/releases/download/{tag}/{png_name}")
+
+
+def emit_firmware_json(app_id, meta, ident, out, sha, host_dir, release=None):
     fw = {
         "schema": 1,
         "id": app_id,
@@ -305,9 +341,21 @@ def emit_firmware_json(app_id, meta, ident, out, sha, host_dir):
     if meta.get("screenshot"):
         fw["screenshot"] = meta["screenshot"]
     elif host_dir:
+        # Cosmetic C1-residual fix (Talos final audit 2026-12-23): emit an
+        # absolute, resolvable release-asset URL when (and only when) this is
+        # the tag-release build context; otherwise OMIT the field rather than
+        # ship the old build-relative "./host/<id>/..." path, which resolves
+        # nowhere once firmware.json is served as a release asset (AC-18:
+        # no plausible-but-unverifiable data). The release carries the screens
+        # flat beside this manifest, so the URL above is exact.
         pngs = sorted(host_dir.glob(f"{app_id}-screen-*.png"))
         if pngs:
-            fw["screenshot"] = f"./host/{app_id}/{pngs[0].name}"
+            url = release_screenshot_url(app_id, release, pngs[0].name)
+            if url:
+                fw["screenshot"] = url
+            else:
+                print(f"build_app: note: not an exact tag-release context; screenshot "
+                      f"field omitted from firmware.json (local renders stay in {host_dir}/)")
     d = BUILD / app_id
     d.mkdir(parents=True, exist_ok=True)
     p = d / "firmware.json"
@@ -408,7 +456,7 @@ def main():
         fail(f"build log claims identity {logged!r} but the package bytes carry {ident!r}")
     host_dir = host_tests(a.app_id, meta, a.release) if a.host_tests else None
     if not a.no_firmware_json:
-        emit_firmware_json(a.app_id, meta, ident, out, sha, host_dir)
+        emit_firmware_json(a.app_id, meta, ident, out, sha, host_dir, a.release)
     if not a.keep_ws:
         shutil.rmtree(ws, ignore_errors=True)
     kb = out.stat().st_size / 1024

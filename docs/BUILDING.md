@@ -68,7 +68,12 @@ checks the `FELUCCA-LOADER-1` mark — the build log's claim, the bytes, and
 `tests/run_host.sh` on the overlaid engine (native `cc`; WAV + screen PNGs into
 `build/host/<id>/`, which feed the site cards and hub submission). Every build also
 emits `build/<id>/firmware.json` (fm1-base-schema manifest, interop with h1/AMB-1
-hub submissions; `--no-firmware-json` to skip).
+hub submissions; `--no-firmware-json` to skip). Its optional `screenshot` field is
+an absolute release-asset URL, emitted only when the build is an exact tag-release
+context (`<appid>-v<X.Y>` ref inside Actions); otherwise the field is omitted
+rather than guessed (AC-18). It must be set at emit time: `SHA256SUMS` and the
+provenance attestation cover `firmware.json`'s digest, so any later rewrite would
+break verification (Talos final-audit cosmetic C1-residual, fixed 2026-12-23).
 
 Verified locally 2026-12-23: `twoop.fwsc` = 611,892 B, identity `FM-1_650`,
 sha256 `a4ac7a71ec0c169ee40249325b2a9a5efcb3e7153ff75ba3728e313d95136eeb`;

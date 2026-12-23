@@ -58,6 +58,17 @@ below:
    saving and confirm dialogs all still apply unchanged. A `MutationObserver` on `#action-list`
    keeps the catalog button’s enabled state in sync with upstream `render()`; no upstream function
    was edited, wrapped or overridden.
+   - **NEW-1 fix (Talos final audit 2026-12-23, cosmetic):** the `?fw=<id>` deep-link
+     confirmation used to be written straight to `#catalog-status` by `initCatalog()` and then
+     overwritten by the trailing `refreshCatalogButtons()` call ("Connect the unit first." when
+     no device is connected). The confirmation is now stored in a module-local `deepLinkNote`
+     and *composed* with the gate warning inside `refreshCatalogButtons()` (both messages, one
+     line), surviving every re-render until the user changes the picker manually (which clears
+     it) or the gate opens. Rendering stays `textContent`-only (XSS-safe); the install gate,
+     button-disable logic and all upstream guards are untouched. Verified in headless Chromium
+     against a local copy of this directory: `?fw=twoop` with no MIDI device now reads
+     "Deep link: TWOOP v0.1 preselected. Connect the unit first."; plain `/flasher/` behaviour
+     unchanged; `node --test test/*.test.mjs` still 21 pass / 0 fail / 11 skipped.
 
 ### `index.html` — additive sections + one replaced paragraph
 
