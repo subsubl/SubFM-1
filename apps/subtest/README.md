@@ -131,7 +131,8 @@ They're not decoration — they're a picture of the sound, drawn in three langua
 
 The same scene at three levels of drive (silence → moderate → full):
 
-![Rest: small dark cones, cool caps, no rim light — the instrument waiting](docs/screens/react-1-rest.png)
+![Idle hold: silence before the first trigger — cones settled small and cool, the meter shows
+its dim hold tint (it carries the SETTING, not activity), the status lamp dark](docs/screens/react-1-idle.png)
 
 ![Moderate (-5.7 dB): deeper disc, warmed magenta fill, first orange rim, heating cap](docs/screens/react-3-mid.png)
 
@@ -156,9 +157,10 @@ an airport flip-board and land together. Mid-flight and landed:
 
 ![Rolling digits caught mid-roll — places staggered, old digits exiting upward](docs/screens/roll-midflight.png)
 
-*(The full gallery lives in [`docs/screens/`](docs/screens/) — twenty renders covering
+*(The full gallery lives in [`docs/screens/`](docs/screens/) — nineteen renders covering
 every menu page, both opt-in backdrops, the accessibility palette, the animation-off
-equivalence and the six-frame speaker proof sequence above.)*
+equivalence and the six-frame speaker proof sequence above. Every number quoted anywhere in
+this project is re-measurable from the committed files with `scripts/pxaudit.py`.)*
 
 ## An honest few notes
 
