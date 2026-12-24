@@ -605,7 +605,12 @@ def emit_c(t):
         " * stage breaks COMPN's closed form; nc_tgt = (COMPN[k4]*BAND_ADJ[b]+2048)>>12 holds",
         " * the same NOISE_RMS_Q15 level target at every band — simulated RMS gated 7700..8600). */",
         "",
-        fmt_array("SPEC_LOBE", "uint8_t", t["SPEC_LOBE"], per_line=10),
+        # uint16 NOT uint8: the Q8 peak weight is 256 -- one past uint8_t's range. The first
+        # P1 edition emitted uint8 and the compiler silently truncated 256 -> 0 (warning-only;
+        # --check could not see it because both sides agreed on the INTENDED value): every
+        # centre bar rendered at zero height and the SUN peak never lit (vision reviews caught
+        # what arithmetic gates missed). Range-audited by tests/test_p1_features.py.
+        fmt_array("SPEC_LOBE", "uint16_t", t["SPEC_LOBE"], per_line=10),
         "/* F1 display lobe: Q8 weight per bin-distance d=0..9 around a pure tone's spectral line",
         " * — an ILLUSTRATIVE resolution skirt (display convention, not a measurement): monotone",
         " * non-increasing, zero from d=9, invariant-gated. Disclosed on-panel as 'what we send -",

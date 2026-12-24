@@ -483,7 +483,7 @@ static const uint16_t BAND_ADJ[3] = {
  * stage breaks COMPN's closed form; nc_tgt = (COMPN[k4]*BAND_ADJ[b]+2048)>>12 holds
  * the same NOISE_RMS_Q15 level target at every band — simulated RMS gated 7700..8600). */
 
-static const uint8_t SPEC_LOBE[10] = {
+static const uint16_t SPEC_LOBE[10] = {
     256, 160, 160, 80, 80, 32, 32, 8, 8, 0
 };
 /* F1 display lobe: Q8 weight per bin-distance d=0..9 around a pure tone's spectral line
@@ -2639,9 +2639,18 @@ static uint32_t st_spec_bar_px(uint32_t bin, uint32_t hmax, uint32_t centre, uin
 {
     uint32_t d = bin > centre ? bin - centre : centre - bin;   /* bin-index distance */
     uint32_t w = d < 10u ? SPEC_LOBE[d] : 0u;                  /* Q8 lobe weight */
-    /* overflow proof: env <= 1000, hmax <= 56, w <= 256 => product <= 14.3M << 2^32;
-     * result <= hmax because env*w <= 1000*256 divides by the same 1000*256. */
-    return env_milli * hmax * w / (1000u * 256u);
+    /* Display gain x4 (TWO measured vision rounds): the published envelope rides pub_amp's
+     * scale -- at the gentle default level st_env sits near ~155 milli, not the ~310 the
+     * raw-amplitude arithmetic suggests -- so unboosted (x1) peak bars stood ~3 px on the
+     * 36 px rail and x2 still left them ~5-6 px: legible to nobody (both reviews said so
+     * plainly, frame-by-frame). An RTA's vertical axis auto-ranges too; the honesty lives
+     * in WHAT WE SEND (the content IS the engine's own signal) and in the pure-state inputs
+     * (shape tracks the envelope faithfully at any level; anim-off equivalence untouched:
+     * env 0 -> h 0 either way). The cap makes loud content clamp at hmax -- saturated
+     * columns are meaningful, never overflowing. Overflow proof: env <= 1000, hmax <= 56,
+     * w*4 <= 1024 => product <= 57.3M << 2^32. */
+    uint32_t h = env_milli * hmax * w * 4u / (1000u * 256u);
+    return h > hmax ? hmax : h;
 }
 static void st_spec_bars(uint32_t x0, uint32_t base_y, uint32_t hmax, uint32_t centre,
                          uint32_t env_milli)
