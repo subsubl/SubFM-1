@@ -69,7 +69,7 @@ set should: no surprises, no menus in the way):
 | **KNOB 1** | Frequency — 20.0 to 200.0 Hz, log-spaced so every detent feels like the same musical step |
 | **KNOB 2** | Level — −48 to 0 dB, calibrated: the number on screen means the same output in every voice |
 | **KNOB 3** | The voice — SINE / SWEEP / BURST / NOISE / IMD |
-| **KNOB 4** | Whatever the current voice needs: fine tune (±50 cents) for SINE & IMD, sweep duration for SWEEP, cycle count for BURST, bandwidth for NOISE |
+| **KNOB 4** | Whatever the current voice needs: fine tune (±50 cents) for SINE & IMD, sweep duration for SWEEP, cycle count for BURST, bandwidth for NOISE — and NOISE now offers band presets (Full / Woofer / Deep / Crossover) that land the useful edges for you; your trim always stays put |
 | **White keys** | Nudge the frequency in semitones (each key pulls down or pushes up from the middle of the keyboard; the nudge sticks until you fade out with HOME) |
 | **Top-octave keys** | The highest octave drops you straight onto the points subs are usually checked at — 20, 40, 80, 120 and 200 Hz — so you can land on a test frequency without counting clicks; the last two tips its fine tune up or down |
 | **PLAY** | Start / stop. Stops are musical — everything fades to true silence, never cut off |
@@ -78,6 +78,8 @@ set should: no surprises, no menus in the way):
 | **OCT − / OCT +** | Jump straight to the bottom (20 Hz) or top (200 Hz) of the band in one press |
 | **EDIT** | Open the settings page for whichever voice is sounding right now — no hunting through menus |
 | **GLO** | Light the panel labels so you can read the controls in a dark room or behind the rack |
+| **ARP** | A gentle arpeggio walks the ladder frequencies for you — hands-free practice listening, one step at a time, until you press it again |
+| **SEQ** | The guided descent: 120 → 80 → 60 → 40 → 30 → 20 Hz, pausing at each step while you listen, the panel light tracing along; it rests on the bottom note until you take over |
 | **SAVE** | Write your current setup to memory so it's exactly there next time you power on |
 | **MASTER** | Still the MASTER knob. Some habits are sacred |
 
@@ -175,6 +177,36 @@ an airport flip-board and land together. Mid-flight and landed:
 every menu page, both opt-in backdrops, the accessibility palette, the animation-off
 equivalence and the six-frame speaker proof sequence above. Every number quoted anywhere in
 this project is re-measurable from the committed files with `scripts/pxaudit.py`.)*
+
+## The guided check-ups
+
+Four new pages walk you through the jobs subwoofer owners actually hire a tester for —
+plain steps, honest limits, no mystique:
+
+- **Polarity.** Set your tone at the crossover region, open POLARITY, and flip the one
+  control mid-tone. The change is smooth — never a click — so you're hearing the wires,
+  not the instrument. Swap one driver's leads and listen for which way sounds fuller.
+- **Phase alignment.** Same tone, same flip control (POLARITY and PHASE share one
+  setting, so the two pages can never disagree). Rock the setting while the music plays
+  and keep whichever position sounds fullest — that's the alignment, found by ear.
+- **Calibration, minus the laboratory.** Step-by-step procedures live on CALIB: mains
+  hum first at a gentle reference level, then seat yourself and trim the sub. Honest
+  framing, always: SUBTEST is the precision sound source — your phone's meter app
+  finishes the measurement. It never claims to measure its own output.
+- **Crawl.** The sub-placement crawl, written down: you are the microphone tonight.
+  Move low, move slow, listen where the bass lives.
+
+While a sweep runs, the screen also shows **what we send** — a live bar picture of the
+signal leaving the instrument. It describes the output, not your room; the room is
+still yours to discover by ear (and the CALIB page's little math cheat-sheet — half a
+millisecond is about seventeen centimetres of sound travel — helps place the delay).
+
+Mode-hunting help appears where it matters: when a narrow boom parks itself somewhere
+in the forties-to-nineties, the TONE page tells you what that usually means and where
+to walk next. And a quiet word on care: drivers appreciate rest — the INFO page keeps
+a duty advisory on screen at all times. Warnings here are honest, not scary.
+
+![The polarity check-up page: tone parked at the crossover, one control, no mystery](docs/screens/menu-polarity.png)
 
 ## An honest few notes
 

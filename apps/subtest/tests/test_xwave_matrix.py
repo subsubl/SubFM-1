@@ -34,8 +34,11 @@ META = json.loads((APP / "app.json").read_text(encoding="utf-8"))
 
 # --- shared constants mirrored from the firmware -------------------------------------------
 NP = 4                                     # knobs: freq / level / pattern / context
-NPAGES = 8                                 # MAIN TONE SWEEP BURST NOISE IMD DISPLAY INFO
-PAGE_ROWS = {0: 0, 1: 2, 2: 1, 3: 1, 4: 1, 5: 4, 6: 3, 7: 0}   # PAGES[].n in order
+# P1 appended four wave-guide pages AFTER INFO (persisted ui_page 0..7 keep their meaning):
+# MAIN TONE SWEEP BURST NOISE IMD DISPLAY INFO | POLARITY PHASE CALIB CRAWL
+NPAGES = 12
+PAGE_ROWS = {0: 0, 1: 2, 2: 1, 3: 1, 4: 2, 5: 4, 6: 3, 7: 0,
+             8: 4, 9: 4, 10: 4, 11: 4}   # PAGES[].n in order (NOISE gained the BAND row)
 ST_PERSIST_EPOCH = 1
 ST_PERSIST_SETTLE_MS = 2000
 
@@ -167,9 +170,9 @@ class PersistenceContract(unittest.TestCase):
     """
 
     def _rec(self, epoch=ST_PERSIST_EPOCH, kn=(61, 100, 10, 64), ui_page=0, ui_cur=0,
-             ui_vals=(1, 0, 0)):
+             ui_vals=(1, 0, 0), flags=0):
         return {"epoch": epoch, "kn": list(kn), "ui_page": ui_page, "ui_cur": ui_cur,
-                "ui_vals": list(ui_vals)}
+                "ui_vals": list(ui_vals), "flags": flags}
 
     def _valid(self, r):
         """Mirror of st_persist_valid() -- the refusal truth table."""
@@ -192,6 +195,8 @@ class PersistenceContract(unittest.TestCase):
         if r["ui_vals"][1] > 2:
             return False
         if r["ui_vals"][2] > 3:
+            return False
+        if r.get("flags", 0) > 0x07:      # P1: bits 3-7 must be zero (band <= 3, pol <= 1)
             return False
         return True
 
@@ -226,10 +231,27 @@ class PersistenceContract(unittest.TestCase):
         self.assertFalse(self._valid(self._rec(ui_vals=(0, 0, 4))))    # palette > 3
         self.assertTrue(self._valid(self._rec(ui_vals=(0, 2, 3))))     # all at max
 
+    def test_p1_flags_bounds_and_legacy_compat(self):
+        """The reserved byte became the wave-setup flags (bit0 polarity invert, bits1-2 band
+        preset). EPOCH stays 1 ON PURPOSE: a v0.3 record reads back flags=0 = normal polarity
+        + FULL band = exactly its legacy behaviour, so upgrading never wipes an owner's saved
+        setup; garbage beyond bit 2 refuses like any out-of-band field. The decode mirror pins
+        the pack-side formula (pol & 1) | ((band & 3) << 1) over every legal combination."""
+        self.assertTrue(self._valid(self._rec(flags=0)))        # legacy record / factory default
+        self.assertTrue(self._valid(self._rec(flags=0x07)))    # all defined bits set: inverted + XOVER
+        self.assertFalse(self._valid(self._rec(flags=0x08)))   # bit 3 must be zero
+        self.assertFalse(self._valid(self._rec(flags=0xFF)))
+        for pol in (0, 1):
+            for band in (0, 1, 2, 3):
+                f = pol | (band << 1)
+                self.assertEqual(f & 1, pol)                    # decode: polarity bit
+                self.assertEqual((f >> 1) & 3, band)            # decode: band field
+                self.assertLessEqual(f, 0x07)                   # nothing spills into future bits
+
     def test_record_fits_sector_payload(self):
         """14 defined bytes (16 with struct alignment) << SECTOR_MAX (4084): persistence never
         approaches the sector limit."""
-        size = 4 + NP + 1 + 1 + 3 + 1                                # epoch,kn,page,cur,vals,reserved
+        size = 4 + NP + 1 + 1 + 3 + 1                                # epoch,kn,page,cur,vals,flags
         self.assertEqual(size, 14)
         self.assertLess(size, 4096 - 12)
 

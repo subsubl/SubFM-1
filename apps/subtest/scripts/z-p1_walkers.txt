@@ -1,0 +1,41 @@
+# SUBTEST P1b walker proofs — BTN_SEQ drop-ladder descent + BTN_ARP figure cycle + the
+# takeover laws. Panels only (the experimental MIDI path is never exercised here, same
+# guard as hello.txt). Audio precedence law: every frequency change the walkers make rides
+# KN[0]/P[0] through the SAME glide-mediated channel the band anchors use — each rung
+# transition is an INC_SLEW portamento, nothing is ever stepped into the audio path.
+# The detector (glitch_detect) must therefore find ZERO defect classes across the whole
+# render; any JUMP/STEP finding here is a regression, not a style note.
+# Timing facts: SEQ dwell = 800 ms/rung (6 rungs: 120.4/79.3/60.4/39.8/29.8/20.0 Hz —
+# LAD_RUNG landed on the committed ladder, each within 1.5%); ARP step = 150 ms over the
+# 14-step octave/fifth figure (ARP_PAT). Arming from STOP posts EV_PLAY exactly once (it
+# is never posted while running, so it cannot stop a sounding engine). SEQ is ONE-SHOT:
+# the descent ends HOLDING the bottom rung until the owner acts (P4 taste — nothing cut).
+# Buttons: BTN_SEQ = 11, BTN_ARP = 10, BTN_HOME = 8. Encoders: KNOB1 = 2 (freq), in-menu
+# KNOB1 = cursor. Shots are candidate gallery frames; the AUDIO is the primary evidence.
+6000 btn 11          # SEQ arm from STOP: auto-trigger + rung 1 (120 Hz, detent 99) lands
+6400 shot            # W1: rung-1 dwell (readout ~120.4 Hz; chase lane claimed by the walk)
+7200 shot            # W2: rung 2 (~79.3 Hz) — dwell boundaries at 800 ms, transitions glided
+8000 shot            # W3: rung 3 (~60.4 Hz)
+8800 shot            # W4: rung 4 (~39.8 Hz)
+9600 shot            # W5: rung 5 (~29.8 Hz)
+10400 shot           # W6: rung 6 = 20.0 Hz (the bottom; its full dwell is running)
+11200 shot           # W7: descent COMPLETE -> auto-disarm; the tone HOLDS at 20 Hz
+12000 btn 11         # re-arm SEQ from the hold: the ladder restarts at 120 Hz (glide up)
+12800 enc 2 3        # HAND BEATS MACHINE: a freq-knob turn mid-walk disarms it...
+13200 shot           # W8: ...and the owner's own edit applies on top (readout = 64 detents)
+14400 shot           # W9: same readout 1.2 s later => NO further rung writes (walk is dead)
+15000 btn 11         # arm once more (engine still running: no EV_PLAY posted, ladder only)
+15800 btn 8          # HOME mid-walk: the global silence law kills the walk WITH the fade
+16600 shot           # W10: mid-fade — state word FADE, cones easing out
+17800 shot           # W11: settled STOP — trim reset, chase released, keys dark
+19000 btn 10         # ARP arm from STOP: auto-trigger + the figure starts (20 Hz rung)
+19400 shot           # A1: figure step in progress (150 ms/step; shots catch new rungs)
+20000 shot           # A2: cycling
+20600 shot           # A3: cycling
+21200 shot           # A4: cycling (the palindrome wraps: up-and-down figure, no dupe neighbours)
+21800 shot           # A5: cycling
+22400 btn 10         # re-press ARP: toggle OFF — the walk disarms, the tone HOLDS the last
+                     #     figure note (nothing is ever cut; the owner decides the ending)
+23000 shot           # A6: RUN held at the last note — readout steady across the next shot
+24000 btn 8          # HOME: cleanup fade (global law, as always)
+25000 end
