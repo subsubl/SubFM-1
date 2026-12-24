@@ -51,29 +51,58 @@
 19000 enc 4 1         # -> DISPLAY
 19500 shot            # O: DISPLAY defaults — ANIMATION ON / BACKDROP SUBTLE / PALETTE HOUSE
 19900 enc 3 -1        # KNOB2: ANIMATION -> OFF (row 0; reduced-motion equivalence kicks in)
-20300 enc 4 1         # -> INFO
-20700 enc 4 1         # -> MAIN (wrap) — the whole UI now renders its static compositions
+20300 enc 4 1         # -> INFO (7). THE WRAP LAW: page math is modulo NPAGES -- twelve pages
+                      #    since P1 -- so "one more hop from INFO" lands on POLARITY (8), NOT on
+                      #    MAIN. Every multi-page move below is an explicit sequence of
+                      #    single-detent hops (fold law: one detent = one intention; magnitude
+                      #    never stacks). Comments carry the arithmetic so the next child audits it.
+20500 enc 4 1         # -> POLARITY (8)  [hop 1/5 toward MAIN]
+20650 enc 4 1         # -> PHASE (9)     [2/5]
+20800 enc 4 1         # -> CALIB (10)    [3/5]
+20950 enc 4 1         # -> CRAWL (11)    [4/5]
+21080 enc 4 1         # -> MAIN (0)      [5/5 -- wrap]
 21200 shot            # P: ANIM OFF on MAIN — snap readout, settled cones, no breathe
-21600 enc 5 1         # KNOB4: page back -> INFO
-22000 enc 5 1         # -> DISPLAY (cursor resets to row 0)
-22400 enc 3 1         # ANIMATION -> ON again
-22800 enc 2 1         # KNOB1: cursor -> BACKDROP row
+                      #    (animation was switched OFF at 19900; the setting persists across pages)
+21400 enc 4 1         # leg to DISPLAY: (1/6) TONE
+21560 enc 4 1         # (2/6) SWEEP
+21720 enc 4 1         # (3/6) BURST
+21880 enc 4 1         # (4/6) NOISE
+22040 enc 4 1         # (5/6) IMD
+22200 enc 4 1         # (6/6) DISPLAY — cursor resets to row 0 (ANIMATION)
+22400 enc 3 1         # ANIMATION -> ON again (row 0; motion restored for the backdrop scenes)
+22800 enc 2 1         # KNOB1: cursor -> BACKDROP row (row 1)
 23200 enc 3 1         # BACKDROP -> GRID
 23600 enc 3 1         # BACKDROP -> DUSK + SUN (the opt-in hero motif, q3)
-24000 enc 4 1         # -> INFO
-24400 enc 4 1         # -> MAIN — the duo strip now carries the dusk sky + striped sun
+23800 enc 4 1         # leg to MAIN: (1/6) INFO ... six hops, arriving wrapped at MAIN
+23960 enc 4 1         # (2/6) POLARITY
+24120 enc 4 1         # (3/6) PHASE
+24280 enc 4 1         # (4/6) CALIB
+24440 enc 4 1         # (5/6) CRAWL
+24600 enc 4 1         # (6/6) MAIN (0) — the duo strip now carries the dusk sky + striped sun
 24900 shot            # Q: backdrop DUSK + SUN behind the cabinets (scanlines per q2)
-25300 enc 5 1         # -> INFO
-25700 enc 5 1         # -> DISPLAY
-26100 enc 2 1         # cursor -> BACKDROP
-26500 enc 3 -1        # BACKDROP -> GRID
-26900 enc 4 1         # -> INFO
-27300 enc 4 1         # -> MAIN
+25100 enc 4 1         # leg to DISPLAY: (1/6) TONE ... back for the GRID toggle
+25260 enc 4 1         # (2/6) SWEEP
+25420 enc 4 1         # (3/6) BURST
+25580 enc 4 1         # (4/6) NOISE
+25740 enc 4 1         # (5/6) IMD
+25900 enc 4 1         # (6/6) DISPLAY
+26100 enc 2 1         # cursor -> BACKDROP row (row 1)
+26300 enc 3 -1        # BACKDROP -> GRID (one step back down the cycle: DUSK -> GRID)
+26500 enc 4 1         # leg to MAIN: (1/6) INFO ... six hops home
+26660 enc 4 1         # (2/6) POLARITY
+26820 enc 4 1         # (3/6) PHASE
+26980 enc 4 1         # (4/6) CALIB
+27140 enc 4 1         # (5/6) CRAWL
+27300 enc 4 1         # (6/6) MAIN (0)
 27800 shot            # R: backdrop GRID — horizon rays + perspective rungs + scanlines
-28200 enc 5 1         # -> INFO
-28600 enc 5 1         # -> DISPLAY
-29000 enc 2 2         # KNOB1: cursor clamps down to the PALETTE row (row 2 of 3)
-29400 enc 3 1         # PALETTE -> GREY (the WCAG-gated accessibility palette, q4)
+27900 enc 4 1         # leg to DISPLAY: (1/6) TONE ... the palette work lives on DISPLAY
+28060 enc 4 1         # (2/6) SWEEP
+28220 enc 4 1         # (3/6) BURST
+28380 enc 4 1         # (4/6) NOISE
+28540 enc 4 1         # (5/6) IMD
+28700 enc 4 1         # (6/6) DISPLAY
+28900 enc 2 2         # KNOB1: cursor -> PALETTE row (row 2 of 3; cursor deltas take magnitude)
+29100 enc 3 1         # PALETTE -> GREY (the WCAG-gated accessibility palette, q4)
 29900 shot            # S: PALETTE GREY live on the DISPLAY page itself
 30300 enc 3 -1        # PALETTE -> HOUSE (back to the site's own colours)
 30700 enc 4 1         # -> INFO
