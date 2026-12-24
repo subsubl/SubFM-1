@@ -1737,6 +1737,82 @@ Proof ladder (verbatim-condensed, final binary sha256 4f8467a436b91f5b8c5e70fa4e
   cues are LCD palette colours + text, no LED writes anywhere in the act).
 
 
+### Wave-end coherence pass — tour-navigation re-derivation + gallery coherence (ADOPTION WAVE; DONE)
+
+**Incident (found at wave end, fixed before delivery).** The adoption wave appended four
+tail pages (A6 ROOM, A7 SUB, A4 CTA, A3 ALIGN — append-only law intact; persisted
+ui_page 0..11 keep meaning), growing NPAGES 12 -> 16. `menu_tour.txt`'s multi-hop legs
+were derived under modulo-twelve arithmetic: every "leg home" assumed CRAWL(11)+1 wraps
+to MAIN(0). Under sixteen pages those legs silently land in the new tail — the navigation
+simulation over the committed script proved **9 of 25 shots on wrong pages** (P->ROOM not
+MAIN, Q->POLARITY, R->NOISE, S->CALIB, T->CRAWL, V->ROOM, W->SUB, X->CTA, Y->ALIGN) and
+six middle-section KNOB2 adjusts firing off the DISPLAY page they assume. The
+`TourNavigation` guard could not see it: its `NPAGES = 12` constant was frozen at write
+time while its sibling test in the same class pinned the NEW sixteen-page enum tail — the
+classic false-green pair. Detected only by the wave-end numpy pixel-diff (guide/backdrop
+frames differing far beyond their head-chip denominator), never by the suite.
+
+**Fixes.** (1) Every tour leg re-derived under modulo-sixteen: the DISPLAY->MAIN returns
+are now six KNOB4 BACKWARD hops (6-6=0), and the closing wrap walks FORWARD through
+ROOM/SUB/CTA/ALIGN (11+5=16=0 mod 16) so the tour itself exercises the new tail; every
+hop comment carries its arithmetic; fold law unchanged (one detent = one hop; magnitude
+never stacks). (2) `TourNavigation.NPAGES` now PARSES the live PG_* enum out of `app.c`
+(`re.search("enum \{ PG_MAIN = 0,(.*?)NPAGES \}")`, token count + 1) — any future
+tail-append fails the guard BEFORE any renderer runs. Navigation simulation over the
+re-derived script: **0 drifted shots, 0 page violations under NPAGES=16**; suites subtest
+**203 OK** / repo **113 OK**.
+
+**Gallery coherence (house numpy-diff method).** All seven script families rendered on the
+delivered binary (menu_tour 27 shots, reactivity 8, z-p1_walkers 19, z-p1_spectrum 12,
+hello 12, xwave_controls 13, panel_probe 18) and every committed frame matched to its
+CANONICAL SEMANTIC SOURCE — not to the numerically nearest render (blind best-match
+falsely pairs proof-script frames with splash screens; the source map is ground truth).
+Result: **13 frames PIXEL-IDENTICAL and KEPT** — including `seq-descent` <- z-p1_walkers
+dinghy-8000 (maxdiff 0: Item-0's log-scale rail survived the whole wave untouched) and
+`spectrum-rail` <- z-p1_spectrum dinghy-9200 (maxdiff 0) — and **14 legitimately MOVED,
+REGENERATED**: twelve head-band-only (page-counter chip `n/12` -> `n/16`), `menu-tone`
+BODY mover (A5's `CEILING ... OFF` row inserted between FINE TRIM and the hint; slider
+glyph displaced down accordingly — vision-verified: fill ~79% for -10.2 dB on the -48..0
+scale, handle at the fill boundary, zero clipping/overlap), `noise-bands` BODY mover (A8's
+honest-method caption `COLOUR  WHITE-ISH (ONE-POLE)` added above the band-edge glyph —
+vision-verified coherent, no collisions; the right-aligned `3 kHz` corner readout predates
+this pass and is accepted as-is, not a regression). Canonical sources: tour frames <-
+menu_tour shots J/N/O/T/V/W/X/Y/P/Q/R/S; `sweep-glyph-live` <- z-p1_spectrum dinghy-13600
+(S7 glyph LIVE); `noise-bands` <- z-p1_polarity dinghy-20200 (P10 BAND=WOOFER live).
+Regeneration used the house conversion verbatim (PPM -> 480x480 NEAREST -> PNG,
+run_host.sh line-for-line). **Post-regen re-diff: 27/27 IDENTICAL, 0 movers.** The set is
+now **27 files / 323,917 B** (was 321,014 B; moved-set delta +2,903 B). Vision
+self-assessments of the regenerated bodies: `menu-tone` PASS (rows `LEVEL -10.2 dB`
+selected / `FINE TRIM +0 CENTS` / `CEILING OFF`; captions "Fine trim acts on SINE and
+IMD" and "Boom zone: try a new spot"; footer `K1 ROW K2 SET K3/K4 PAGE`), `noise-bands`
+PASS with the accepted nit above. Earlier-in-wave A3 visual proofs (ALIGN page frames
+dinghy-12900/19500 incl. the right-edge label clip found-and-fixed) stand as registered
+in the A3 entry.
+
+**Frozen-contract restatement (post-pass).** No engine file was touched by this pass
+(`src/app.c` unchanged since the A3 commit) — audio bytes provably unaffected; re-render
+of `hello.txt` on the delivered binary reproduces sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**. The
+eight-suite adoption battery re-ran green on the delivered binary: a5 6/6, a1 5/5, a2
+6/6, a8 6/6, a6 1/1, a7 11/11, a4 9/9, a3 6/6 (probe counts per suite register). pxaudit
+react ladder reproduces the register exactly (3076 -> 4132 **+34.3%** -> 6180 **+49.6%**
+-> 10188 **+64.9%** -> 6948 -> 6948, monotonic rise then plateau). `gen_tables --check`
+OK. Voice-split grep on public surfaces: zero mechanism terms in README (musician
+language only); `app.json` untouched through the whole wave.
+
+**A9 status (conditional item — queued, NOT simulated).** Gate condition SATISFIED: A3
+landed cleanly (commit 237ae48; probes 6/6 including the bitwise-delay witness
+max|R[n]-L[n-441]|=0 LSB; frozen audit 11/11 IDENTICAL; suites green). Implementation
+DEFERRED to the next builder window under the owner's scope-pressure clause ("if scope
+pressure hits, CORE SHIPS and adopted-item status is reported honestly per item"): a
+compliant A9 needs the full integer-coefficient pipeline (gen_tables family designing
+LR12/LR24/BW12 across the 40-200 Hz corner range, Q-format mirror-proved), dual-state
+filter engine paths with dip-gated corner mailboxes, a dedicated probe suite measuring
+actual rendered magnitude/phase response, and fresh budget attribution — none of which
+can be rushed to house standard without risking the delivered contracts. Zero impact on
+shipped core; the §18.6 design sketch remains the build spec.
+
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)
