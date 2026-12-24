@@ -1369,6 +1369,75 @@ colours paragraph (no mechanism names — voice-split grep clean: "(the Voss met
 caught and removed pre-commit).
 
 
+### A6 — room-mode calculator page (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: dial L×W×H via encoders (fixed-point/integers, mirror-tested)
+→ axial modes f=c/2L for all three dims, wavelengths λ, quarter-wave cancellation distances,
+highlight the closest existing band anchor/key to tap. c = 343 m/s STATED ON-PAGE (note
+strip "Sound speed 343 m/s"). Pure offline/UI page: **ZERO audio-path contact** — frozen-contract
+neutrality by construction, proven empirically below.
+
+* Engine surface: new row kind `MRK_CELL` (enum APPEND — existing values unchanged), session-only
+  dimension cells `st_room_cm[3]` in centimetres (range 200..1000 = 2.00..10.00 m, step 5 cm per
+  detent, clamp both ends). NOT persisted — documented choice at the ui_adjust branch: dims are
+  session input, the flags byte is schema-saturated (A8), and keeping them out of the record means
+  EPOCH stays 1 and no owner setup is ever touched. Integer mode math in committed helpers:
+  `st_room_f_x10(cm) = (2*171500 + cm)/(2*cm)` (round-to-half-up of c/(2L); overflow audit
+  344000 << INT32_MAX, no division by zero by clamp), `ST_ANCHOR_X10[5] = {200,400,800,1200,2000}`
+  (the upper-register keys), `st_room_anchor_if_close_x10()` = nearest key within max(10% of
+  anchor, 0.5 Hz), ties toward lower. Glyph columns: dim | metres (TWO decimals — 5 cm steps
+  deserve honest precision) | mode Hz | λ (=2L identity, displayed for trust) | quarter-wave
+  (=L/2), with a SOLID SUN chip + amber-tinted numbers when a key lands close (non-RGB doctrine:
+  single amber fill, word-free chip backed by the on-page note — colour never the only cue).
+* UI: PG_ROOM appended at the TAIL of the page enum and PAGES table (append-only law: persisted
+  ui_page 0..12 keep their meaning; head chip now reads n/13). Row dispatch generalised: the
+  MRK_FLAG chain now carries five mailboxes, MRK_CELL rides its own branch. Matrix diff: KNOB1
+  walks three rows, KNOB2 dials the selected dimension (one step per event, magnitude folds),
+  KNOB3/4 page — every physical control keeps or gains a job; nothing lost.
+
+Proof ladder (verbatim-condensed): mirror tests re-derive EVERY digit over the FULL legal range
+— `A6RoomModes::test_mode_math_mirror` checks the engine formula against closed-form physics
+f=343000/(2L) at ALL 801 legal dimensions (worst deviation EXACTLY 0.5 x10Hz where the true
+value lands on a half-tick — disclosed boundary case, rounding half-up matches physics within
+the bound); `test_lambda_and_qw_identities` proves λ=c/f recovers 2L within 0.5% rel everywhere
+and qw=L/2 exactly; `test_anchor_highlight_rule` spot-truths 430 cm→400 Hz window ON, 260 cm OFF,
+1000 cm OFF (17.15 Hz is 2.85 Hz from the 20 Hz key > its 2.0 Hz window), 860 cm→ON, plus an
+exhaustive rule-consistency sweep; `test_cell_clamp_and_step` proves floor/ceiling refusal and
+the 5 cm lattice; source guards pin append-only ordering, session-only choice (cells absent from
+the persist record region), ZERO engine-symbol contact in glyph+branch bodies, the MFMT_MTR
+formatter truth-table, and the on-page sound-speed statement. Render proofs: z-a6_room.txt
+(731,904 frames) drives the full page walk incl. BOTH clamps (twelve single-step-down events pin
+HEIGHT at 2.00 m floor, one past-floor event refused) — probe suite `a6` asserts max|sample|
+across BOTH channels over the WHOLE session == 0 EXACTLY (boot-silence contract holds verbatim;
+the engine never learned this page existed). Determinism double-run byte-equal: sha256
+`cdd7732dc09c9bc350a5ed05287f4cabb38649e7ca584c6b3633ff33b3300650`. Frozen-contract audit
+BEHAVIOURAL after the app.c change: hello / z-p1_walkers / z-p1_spectrum / z-p1_polarity /
+z-a1_freeze / z-a2_pulse / z-a5_ceiling / z-a8_pink re-rendered — ALL EIGHT WAV SHAs IDENTICAL
+to recorded baselines; frozen hello.wav sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**. Suites:
+subtest **173 OK** (+10 A6 tests incl. two earlier pins deliberately updated for the new tail:
+`test_enum_tail_is_thirteen_pages`, MenuNavigation NPAGES=13/ROWS+wrap assertions) / repo
+**113 OK**. Budgets vs a6fab18 baseline: image **79740 B** of 581564 (A6 delta +848 vs post-A8
+78892: page table + formatter + glyph + helpers), RAM .data+.bss **18816 B** of 98304 (+32 B =
+st_room_cm[3] + anchor table padding — attributed), pool **42240 B** ±0. `gen_tables --check`
+OK (A6 needs NO generated constants — pure integer arithmetic stated in-source). Gallery: ROOM
+frames rendered from the final binary (dinghy-11200/12400/13600/15400/15800.png) — committed
+set regeneration deferred to the wave-end gallery pass (only moved frames regenerate). TWO bugs
+caught during the act are recorded honestly: (1) the first-draft zero-pad formatter lines printed
+double digits ("4.0005 M") — removed, digits are single-valued; (2) VISION REVIEW of the rendered
+frame caught the deeper `fmt_u` overwrite bug (bare fmt_u after scat erases prior writes → rows
+rendered "0 M"); fixed with the house append idiom `fmt_u(dst + slen(dst), v)` at all five sites
+and pinned permanently by `test_fmt_u_append_idiom_no_overwrite_sites`. Vision self-assessment
+(post-fix, dinghy-12400/15400): LENGTH 4.30 M / WIDTH 5.00 M / HEIGHT 2.60 M rows legible;
+glyph grid LEN 4.30 M·39.9 HZ(amber)+chip · 8.6M · 2.1M, WID 5.00·34.3·10.0·2.5, HGT 2.60·66.0·
+5.2·1.3 — every number matches the mirror-test derivations (39.9≈343/8.6, 34.3=343/10, 66.0≈
+343/5.2); floor shot HGT 2.00·85.8(amber)·4.0·1.0 correct; zero overlap/clipping/corruption;
+head reads 13/13. Voice-split: README gains musician-language ROOM paragraph ("what does my
+room want?", amber-row explanation, honesty line "arithmetic, not magic and not a measurement");
+page inventory refreshed eight→thirteen with the guide pages named; no mechanism terms on the
+public surface (grep clean pre-commit).
+
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

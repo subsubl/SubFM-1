@@ -93,13 +93,25 @@ set should: no surprises, no menus in the way):
 |---|---|
 | **KNOB 1** | Move the cursor between rows |
 | **KNOB 2** | Change the selected row — every tiny turn moves it one step |
-| **KNOB 3 / KNOB 4** | Page forward / page back through the eight pages |
+| **KNOB 3 / KNOB 4** | Page forward / page back through the thirteen pages |
 | **PLAY / HOME / keys** | Keep working exactly as above — the menu is a layer, not a cage |
 
 The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, **SWEEP**,
 **BURST**, **NOISE**, **IMD** (one editing page per voice, with the numbers spelled out),
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
-the identity string to quote when you ask for help).
+the identity string to quote when you ask for help) — plus the working guides **POLARITY**,
+**PHASE**, **CALIB**, **CRAWL**, and the **ROOM** calculator (below).
+
+**ROOM — what does my room want?** Dial your listening room's length, width and height
+(one detent = five centimetres, two to ten metres) and the page answers with the three
+axial modes those walls support — the fundamental resonance of each dimension, sound
+travelling 343 m/s — alongside each mode's wavelength and its quarter-wave cancellation
+distance (where a second source lands anti-phase if you must null one out). When a mode
+sits within ten percent of one of the instrument's own key tones (20/40/80/120/200 Hz),
+that row lights amber with a solid dot: that's the frequency you can tap right now to
+feel the room answer. It's arithmetic, not magic and not a measurement — the room always
+has more modes than three; these are the ones the straight walls own. Nothing here makes
+a sound, so you can browse it mid-session with total silence.
 
 Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
 with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the

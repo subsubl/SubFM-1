@@ -290,8 +290,9 @@ class TourNavigation(unittest.TestCase):
         35700: None,# U: play layer (menu closed)
     }
 
-    def test_enum_tail_is_twelve_pages(self):
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, NPAGES };", APPC)
+    def test_enum_tail_is_thirteen_pages(self):
+        # A6 appended PG_ROOM (append-only law: persisted ui_page 0..12 keep meaning)
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, NPAGES };", APPC)
 
     def test_every_shot_lands_on_its_intended_page(self):
         page, cur, menu_on = 0, 0, False

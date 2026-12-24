@@ -1,0 +1,54 @@
+# SUBTEST A6 adoption-wave proof script — ROOM page (pure offline calculator; zero
+# audio-path contact, so NO sound is ever triggered: the boot-silence contract holds
+# verbatim through this script). Grammar: SubCore tests/host.c read_script(). Panels
+# only. Navigation: SEL opens the menu; KNOB3 (enc 4) pages forward; KNOB1 (enc 2)
+# moves the cursor; KNOB2 (enc 3) adjusts (MRK_CELL rows: 5 cm per detent, clamped
+# 2.00..10.00 m; ONE step per event -- magnitude folds, house rule). Timeline: open
+# menu, page-walk MAIN(0)..ROOM(12) = twelve forward hops, dial LENGTH 4.00 -> 4.30 m
+# with six SINGLE steps (its axial mode lands INSIDE the 40 Hz key window -> the
+# highlight chip appears; WIDTH/HEIGHT stay un-highlighted for contrast), walk the
+# cursor across all three rows, pin HEIGHT at the 2.00 m FLOOR with twelve single
+# steps and then push one PAST it (floor refusal visible on-screen), HOME closes.
+6000 btn 3           # open menu (boot is SILENT -- engine untouched by this page)
+6400 enc 4 1         # page 0 -> 1
+6800 enc 4 1         # 1 -> 2
+7200 enc 4 1         # 2 -> 3
+7600 enc 4 1         # 3 -> 4
+8000 enc 4 1         # 4 -> 5
+8400 enc 4 1         # 5 -> 6
+8800 enc 4 1         # 6 -> 7
+9200 enc 4 1         # 7 -> 8
+9600 enc 4 1         # 8 -> 9
+10000 enc 4 1        # 9 -> 10
+10400 enc 4 1        # 10 -> 11 (CRAWL)
+10800 enc 4 1        # 11 -> 12 (ROOM -- the NEW appended tail slot)
+11200 shot           # A: ROOM page at defaults (4.00 / 5.00 / 2.60 m; no highlights)
+11700 enc 3 1        # LENGTH 4.00 -> 4.05 (cursor starts on row 0)
+11800 enc 3 1        # 4.10
+11900 enc 3 1        # 4.15
+12000 enc 3 1        # 4.20
+12100 enc 3 1        # 4.25
+12200 enc 3 1        # 4.30 -> axial mode 39.9 Hz: INSIDE the 40 Hz anchor window
+                      #       (|399-400| = 1 <= tol 40) -> SUN highlight chip ON
+12400 shot           # B: LENGTH highlighted (the tap-you-can-use answer)
+12800 enc 2 1        # cursor row 0 -> 1 (WIDTH)
+13200 enc 2 1        # cursor row 1 -> 2 (HEIGHT)
+13600 shot           # C: cursor at HEIGHT (row-selected styling visible)
+14100 enc 3 -1       # HEIGHT 2.60 -> 2.55 (twelve single steps follow)
+14200 enc 3 -1       # 2.50
+14300 enc 3 -1       # 2.45
+14400 enc 3 -1       # 2.40
+14500 enc 3 -1       # 2.35
+14600 enc 3 -1       # 2.30
+14700 enc 3 -1       # 2.25
+14800 enc 3 -1       # 2.20
+14900 enc 3 -1       # 2.15
+15000 enc 3 -1       # 2.10
+15100 enc 3 -1       # 2.05
+15200 enc 3 -1       # 2.00 -- exactly the ST_ROOM_LO floor
+15400 shot           # D: HEIGHT pinned at the floor
+15600 enc 3 -1       # one PAST the floor: refused (clamp keeps 2.00; on-screen proof
+                      #   that the legal range is hard-walled at both ends)
+15800 shot           # E: HEIGHT still 2.00 (refusal visible)
+16200 btn 8          # HOME: menu closes; still NOTHING has ever sounded (boot-silent)
+16600 end

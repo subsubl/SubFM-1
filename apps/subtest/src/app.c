@@ -2492,16 +2492,20 @@ static void fmt_dbx10(char *b, int32_t v10)        /* "-12.3" / "0.0" style, fro
      - No SOURCE/zone row: KNOB3 remains the single canonical zone control (one control, one job;
        the menu tunes, the play layer chooses what to tune). */
 enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
-       MRK_FLAG = 3 };        /* P1: engine-setup rows owning a mailbox (aux 0 = polarity
+       MRK_FLAG = 3,
+       MRK_CELL = 4 };        /* A6: session-only calculator cells (aux = index into
+                                   st_room_cm below). Append-only discipline: existing
+                                   values unchanged. P1: engine-setup rows owning a mailbox (aux 0 = polarity
                                  flg_pol max 1 | aux 1 = band flg_band max 3). Writes are
                                  main-loop-only; the ISR consumes mailboxes at block rate with
                                  glide mediation (C5), so nothing here touches audio state. */
 enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX,
-       MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE, MFMT_COLOUR };   /* P1 additions appended
-                                   (existing values unchanged): polarity degrees / noise-band
+       MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE, MFMT_COLOUR, MFMT_MTR };   /* P1 additions
+                                   appended (existing values unchanged): polarity degrees / noise-band
                                    preset name. Adoption wave appends MFMT_CEIL (A5 output-ceiling
-                                   step name), MFMT_PULSE (A2 thump-train state) and MFMT_COLOUR
-                                   (A8 noise source method) -- same discipline. */
+                                   step name), MFMT_PULSE (A2 thump-train state), MFMT_COLOUR
+                                   (A8 noise source method) and MFMT_MTR (A6 room dimension in
+                                   metres) -- same discipline. */
 typedef struct {
     const char *label;
     uint8_t kind;
@@ -2515,6 +2519,48 @@ typedef struct {
     uint8_t n;
     const char *note;               /* the contextual line under the rows (NULL = none) */
 } st_page_t;
+
+/* ---- A6 ROOM-MODE CALCULATOR (owner-steer item; pure offline page) ----
+ * Session-only dimension cells in CENTIMETRES (range 200..1000 = 2.0..10.0 m,
+ * step 5 cm per detent). NOT persisted, deliberately: room dimensions are a
+ * measurement-session input, not an owner setup preference -- keeping them out
+ * of the record avoids ANY schema surgery while the flags byte is saturated
+ * (EPOCH stays 1; no owner setup is ever wiped on upgrade). Defaults are a
+ * sane rectangular room. Every formula is INTEGER-ONLY and mirrored exactly
+ * in tests/test_adopt_features.py (A6RoomModes::test_mode_math_mirror):
+ *   axial mode  f1 = c / (2L), c = 343 m/s (STATED ON-PAGE in the note strip)
+ *             => f_x10 = round(171500 / L_cm)     [171500 = 343*10*100/2]
+ *   wavelength  lam = c/f = 2L EXACTLY (identity; displayed for trust)
+ *   quarter-wave cancellation distance = lam/4 = L/2 (identity)
+ *   nearest anchor: min |f_x10 - anchor_x10| over the upper-register keys
+ *   {20,40,80,120,200} Hz, reported when within max(10% of anchor, 5 x10Hz).
+ * Overflow audit: 2*171500 + L_cm <= 344000 << INT32_MAX; 2*L_cm <= 2000;
+ * no division by zero (L_cm >= 200 by clamp); all loops bounded (5 anchors). */
+#define ST_ROOM_LO 200u
+#define ST_ROOM_HI 1000u
+#define ST_ROOM_STEP 5u
+static uint16_t st_room_cm[3] = {400u, 500u, 260u};   /* LEN / WID / HGT defaults (cm) */
+
+static int32_t st_room_f_x10(uint32_t l_cm)           /* axial mode f1, x10 Hz, rounded */
+{
+    return (int32_t)((2u * 171500u + l_cm) / (2u * l_cm));
+}
+static const int32_t ST_ANCHOR_X10[5] = {200, 400, 800, 1200, 2000};  /* 20/40/80/120/200 Hz */
+
+static int32_t st_room_anchor_if_close_x10(uint32_t l_cm)
+{
+    int32_t f = st_room_f_x10(l_cm);
+    int32_t best = -1, bestd = 0x7FFFFFFF;
+    uint32_t i;
+    for (i = 0; i < 5u; i++) {
+        int32_t a = ST_ANCHOR_X10[i];
+        int32_t d = f > a ? f - a : a - f;
+        int32_t tol = a / 10;                          /* 10% of the anchor */
+        if (tol < 5) tol = 5;                          /* floor: 0.5 Hz */
+        if (d <= tol && d < bestd) { bestd = d; best = a; }
+    }
+    return best;                                        /* -1 = none close */
+}
 
 static const st_row_t ROWS_TONE[] = {
     {"LEVEL",     MRK_KNOB, 1, MFMT_DB,  0},
@@ -2585,8 +2631,16 @@ static const st_row_t ROWS_CRAWL[] = {
     {"3 CRAWL", MRK_FIX, 255, MFMT_FIX, "FLOOR NEAR THE SUB"},
     {"4 KEEP",  MRK_FIX, 255, MFMT_FIX, "MOVE SUB THERE"},
 };
+static const st_row_t ROWS_ROOM[] = {
+    {"LENGTH",    MRK_CELL, 0, MFMT_MTR, 0},   /* A6: dial the room; the glyph answers with
+                                                  the three axial modes, wavelengths and
+                                                  quarter-wave distances (session-only). */
+    {"WIDTH",     MRK_CELL, 1, MFMT_MTR, 0},
+    {"HEIGHT",    MRK_CELL, 2, MFMT_MTR, 0},
+};
 enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, PG_INFO,
-       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, NPAGES };
+       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, NPAGES };   /* A6 APPEND: persisted
+                                     ui_page values 0..12 keep their meaning (append-only law). */
 static const st_page_t PAGES[NPAGES] = {
     {"MAIN",      0,             0, 0},
     {"TONE",      ROWS_TONE,     (uint8_t)(sizeof ROWS_TONE / sizeof ROWS_TONE[0]),
@@ -2610,6 +2664,9 @@ static const st_page_t PAGES[NPAGES] = {
                                      "We make sound; phone measures"},
     {"CRAWL",     ROWS_CRAWL,    (uint8_t)(sizeof ROWS_CRAWL / sizeof ROWS_CRAWL[0]),
                                      "You are the mic tonight"},
+    {"ROOM",      ROWS_ROOM,     (uint8_t)(sizeof ROWS_ROOM / sizeof ROWS_ROOM[0]),
+                                     "Sound speed 343 m/s"},   /* A6 APPEND -- last slot, matching
+                                     the enum: persisted ui_page 0..12 keep their meaning */
 };
 
 static uint8_t menu_on, ui_page, ui_cur;
@@ -2830,6 +2887,25 @@ static void st_row_value(const st_row_t *row, char *buf)
         else scat(buf, "TRUE PINK (VOSS)");
         break;
     }
+    case MFMT_MTR: {                                  /* A6: room dimension in metres, TWO
+                                                         decimals (5 cm dial steps deserve
+                                                         honest precision: 4.05 M, never a
+                                                         truncated 4.0 that lies) */
+        uint32_t cm = st_room_cm[row->aux];
+        fmt_u(buf, cm / 100u);
+        scat(buf, ".");
+        {
+            uint32_t t1 = (cm % 100u) / 10u, t2 = cm % 10u;
+            /* fmt_u OVERWRITES from its argument -- the house append idiom is
+             * fmt_u(dst + slen(dst), v) (the head-chip page counter uses it too).
+             * A bare fmt_u(buf, ...) after scat() erases what was written so far
+             * (vision caught exactly that: every row read "0 M"). */
+            fmt_u(buf + slen(buf), t1);
+            fmt_u(buf + slen(buf), t2);
+        }
+        scat(buf, " M");
+        break;
+    }
     case MFMT_MOV:
         scat(buf, ui_vals[0] ? "ON" : "OFF");
         break;
@@ -2915,6 +2991,18 @@ static void ui_adjust(int32_t delta)
             } else {
                 flg_pink = (uint32_t)v;
             }
+            ui_dirty = 1;
+        }
+    } else if (row->kind == MRK_CELL) {
+        /* A6: session-only calculator cells (room dimensions). Step 5 cm per detent
+         * (delta is already folded to +/-1 by the nav rule), clamped to the legal
+         * room range. NO engine contact, NO persistence (documented choice: dims are
+         * session input, the flags byte is saturated, EPOCH stays 1). */
+        int32_t v = (int32_t)st_room_cm[row->aux] + delta * (int32_t)ST_ROOM_STEP;
+        if (v < (int32_t)ST_ROOM_LO) v = (int32_t)ST_ROOM_LO;
+        if (v > (int32_t)ST_ROOM_HI) v = (int32_t)ST_ROOM_HI;
+        if ((uint32_t)v != (uint32_t)st_room_cm[row->aux]) {
+            st_room_cm[row->aux] = (uint16_t)v;
             ui_dirty = 1;
         }
     }
@@ -3518,6 +3606,68 @@ static void st_glyph_noise(void)                 /* NOISE: the tilt wedge + corn
     st_edge_label("3 kHz", 192, 0);
     cv_blit(0, 156);
 }
+/* Width audit (FONT_S ~7.5 px/char measured in-app), worst case over the full
+ * legal range (2.00..10.00 m): label 3ch -> ends 29 | metres "10.00 M" 7ch @36
+ * -> ends 89 | mode "85.8 HZ" 7ch @94 -> ends 147 | lambda "20.0M" 5ch @150
+ * -> ends 188 | qw "5.0M" 4ch @190 -> ends 220 | chip 6px @224 -> ends 230.
+ * Every seat clears the next; nothing crosses x=236. */
+static void st_glyph_room(void)                  /* A6 ROOM: the three axial-mode answers.
+                                                    Columns: dim | metres | mode Hz | lambda |
+                                                    quarter-wave distance, plus a SOLID SUN
+                                                    chip + SUN-tinted numbers when the mode
+                                                    sits within 10% of an upper-register KEY
+                                                    anchor (the tap-you-can-use highlight;
+                                                    solid-fill cue language AND tint -- the
+                                                    WORD-free chip is backed by the note
+                                                    strip "DOT=KEY WITHIN 10%", so colour is
+                                                    never the only cue). Integer maths only,
+                                                    straight off the committed helpers; the
+                                                    mirror test re-derives every digit shown. */
+{
+    static const char diml[3][4] = {{'L', 'E', 'N', 0}, {'W', 'I', 'D', 0}, {'H', 'G', 'T', 0}};
+    char num[16];
+    uint32_t i;
+    int32_t y;
+    cv_begin(240, 48, st_tok(ST_BG));
+    for (i = 0; i < 3u; i++) {
+        uint32_t cm = st_room_cm[i];
+        int32_t f = st_room_f_x10(cm);
+        int32_t an = st_room_anchor_if_close_x10(cm);
+        uint32_t lm = 2u * cm / 10u;                    /* lambda = 2L exactly (x10 m) */
+        uint32_t qm = cm / 20u;                         /* quarter-wave = L/2 (x10 m)  */
+        y = (int32_t)(i * 16);
+        cv_text(6, y, &FONT_S, diml[i], st_tok(ST_MID));
+        /* metres, TWO decimals (5 cm dial steps deserve honest precision) */
+        num[0] = 0;
+        fmt_u(num, cm / 100u); scat(num, ".");
+        { uint32_t t1 = (cm % 100u) / 10u, t2 = cm % 10u;
+          fmt_u(num + slen(num), t1); fmt_u(num + slen(num), t2); }
+        scat(num, " M");
+        cv_text(36, y, &FONT_S, num, st_tok(ST_TEXT));
+        /* axial mode f1 = c/2L (c=343 stated on-page), one decimal */
+        num[0] = 0;
+        fmt_u(num, (uint32_t)(f / 10)); scat(num, ".");
+        { uint32_t t = (uint32_t)(f % 10); fmt_u(num + slen(num), t); }
+        scat(num, " HZ");
+        cv_text(94, y, &FONT_S, num, an >= 0 ? st_tok(ST_SUN) : st_tok(ST_TEXT));
+        /* wavelength identity lam = 2L (displayed for trust; compact seat) */
+        num[0] = 0;
+        fmt_u(num, lm / 10u); scat(num, ".");
+        { uint32_t t = lm % 10u; fmt_u(num + slen(num), t); }
+        scat(num, "M");
+        cv_text(150, y, &FONT_S, num, st_tok(ST_TEXT));
+        /* quarter-wave cancellation distance = L/2 (compact seat) */
+        num[0] = 0;
+        fmt_u(num, qm / 10u); scat(num, ".");
+        { uint32_t t = qm % 10u; fmt_u(num + slen(num), t); }
+        scat(num, "M");
+        cv_text(190, y, &FONT_S, num, st_tok(ST_TEXT));
+        if (an >= 0)
+            cv_rect(224, y + 2, 6, 8, st_tok(ST_SUN));   /* the highlight chip */
+    }
+    cv_blit(0, 156);                                          /* under the 3-row note strip,
+                                                                 clear of the footer ramp */
+}
 static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed */
 {
     int32_t i, x;
@@ -3694,6 +3844,7 @@ static void st_draw_menu_page(void)
     case PG_SWEEP:   st_glyph_sweep();   break;         /* log curve + live dot     */
     case PG_BURST:   st_glyph_burst();   break;         /* beads + the quiet after  */
     case PG_NOISE:   st_glyph_noise();   break;         /* tilt wedge + corner      */
+    case PG_ROOM:    st_glyph_room();    break;         /* A6: axial-mode answers  */
     case PG_DISPLAY: st_glyph_display(); break;         /* backdrop thumbnails      */
     default: break;   /* IMD: four rows at 32 px pitch already fill the page        */
     }

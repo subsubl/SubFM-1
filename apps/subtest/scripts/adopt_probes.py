@@ -497,10 +497,26 @@ def probes_a8(P, x):
     return P
 
 
+def probes_a6(P, x):
+    """A6 ROOM page proof on the z-a6_room.txt render -- the strongest possible form of
+    'zero audio-path contact': the ENTIRE 16.6 s session, menu open, cursor walked,
+    dimensions dialled past BOTH clamps, must contain EXACTLY ZERO non-zero samples on
+    BOTH channels. A single non-zero sample anywhere would mean the offline calculator
+    page leaked into the engine domain; zero proves the frozen-contract neutrality the
+    unit tests assert by source inspection. (The visual/math proofs live in the mirror
+    tests + vision review of dinghy-12400/15400.png.)"""
+    mx = float(np.max(np.abs(x))) if len(x) else 0.0
+    P.check("A6.silence_through_whole_session", mx == 0.0,
+            f"max |sample| across BOTH channels over all {len(x)} frames: {mx:.0f} "
+            "(tol 0 -- boot-silent contract holds verbatim through the ROOM page; the "
+            "engine never learned this page existed)")
+    return P
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
-    ap.add_argument("--suite", required=True, choices=("a5", "a1", "a2", "a8"))
+    ap.add_argument("--suite", required=True, choices=("a5", "a1", "a2", "a8", "a6"))
     args = ap.parse_args()
     x, rate = _read(args.wav)
     if rate != FS:
@@ -514,6 +530,8 @@ def main():
         probes_a2(P, x)
     elif args.suite == "a8":
         probes_a8(P, x)
+    elif args.suite == "a6":
+        probes_a6(P, x)
     sys.exit(P.summary())
 
 

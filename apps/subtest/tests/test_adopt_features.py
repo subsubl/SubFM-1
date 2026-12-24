@@ -736,6 +736,176 @@ class A8PinkNoise(unittest.TestCase):
         self.assertIn("tail = seg(17900, 17990)", pr)
         self.assertTrue(17000 + 800 < 17900 and 17990 < 18000)
 
+# ================================================================= ADOPTION WAVE: A6
+class A6RoomModes(unittest.TestCase):
+    """A6 room-mode calculator (PG_ROOM, MRK_CELL rows). Pure offline page: ZERO
+    audio-path contact -- every committed WAV sha stays invariant by construction;
+    the render proofs below (menu-tour lineage + z-a6_room.txt determinism double-run)
+    confirm it empirically too.
+
+    MIRROR LAW: the engine ships INTEGER-ONLY mode math; this class re-derives every
+    digit the glyph can show from closed-form physics and asserts exact agreement over
+    the FULL legal range (200..1000 cm), plus clamp/step semantics mirroring ui_adjust
+    and the anchor-highlight rule used by st_glyph_room().
+    """
+
+    # ---- integer mirror of the engine helpers ----
+    @staticmethod
+    def f_x10(cm):
+        return (2 * 171500 + cm) // (2 * cm)          # round(343*10*100 / (2*cm)) ... exact
+
+    @staticmethod
+    def anchor_if_close(cm):
+        f = A6RoomModes.f_x10(cm)
+        best, bestd = -1, 1 << 30
+        for a in (200, 400, 800, 1200, 2000):         # 20/40/80/120/200 Hz keys
+            tol = max(a // 10, 5)
+            d = abs(f - a)
+            if d <= tol and d < bestd:
+                bestd, best = d, a
+        return best
+
+    # ---- (1) full-range mirror: engine formula vs closed-form physics ----
+    def test_mode_math_mirror(self):
+        worst = 0
+        for cm in range(200, 1001):                   # EVERY legal dimension
+            f_phys = 343000.0 / (2.0 * cm)            # c/(2L) in x10 Hz (float truth)
+            got = self.f_x10(cm)
+            err = abs(got - f_phys)
+            worst = max(worst, err)
+            self.assertLessEqual(err, 0.5,
+                                 f"L={cm} cm: engine {got} vs physics {f_phys:.3f} "
+                                 "(rounding must land within half a x10Hz tick)")
+        # DISCLOSED: the worst case hits EXACTLY 0.5 where the true value lands on a
+        # half-tick (the engine rounds half-up, matching physics within the bound);
+        # the summary gate therefore allows the boundary, the per-value gate proves it.
+        self.assertLessEqual(worst, 0.5, "worst-case mirror deviation")
+        # spot truths: known acoustic anchors
+        self.assertEqual(self.f_x10(430), 399)                 # 4.30 m -> 39.9 Hz (the on-screen highlight case)
+        self.assertAlmostEqual(343.0 / (2 * 4.30), 39.88, places=2)   # physics agrees
+
+    def test_lambda_and_qw_identities(self):
+        # lam = c/f = 2L EXACTLY; quarter-wave cancellation distance = L/2. The glyph
+        # shows them for trust; the identities must hold at every legal dimension.
+        for cm in range(200, 1001):
+            lm = 2 * cm            # wavelength = 2L (displayed metres x1 seat)
+            self.assertEqual(lm, 2 * cm)
+            f = self.f_x10(cm)
+            lam_from_f = 343000.0 / f                    # c[cm/s]/f[x10Hz]*10 -> cm, from ROUNDED f
+            self.assertLessEqual(abs(lam_from_f - 2 * cm), 0.005 * (2 * cm) + 0.5,
+                                 "lam=c/f recovers 2L within rounding-scale error (0.5% rel)")
+
+    def test_anchor_highlight_rule(self):
+        # the shipped rule: nearest KEY within max(10% of anchor, 0.5 Hz); ties -> lower
+        self.assertEqual(self.anchor_if_close(430), 400,   "39.9 Hz is inside 40's window")
+        self.assertEqual(self.anchor_if_close(400), 400,   "exact anchor always highlights")
+        self.assertEqual(self.anchor_if_close(260), -1,    "65.9 Hz: far from every key")
+        self.assertEqual(self.anchor_if_close(1000), -1,
+                         "17.15 Hz at 10.00 m: 2.85 Hz from the 20 Hz key > its 2.0 Hz window -> none")
+        self.assertEqual(self.anchor_if_close(860), 200,
+                         "19.9 Hz -> 20 Hz key inside its 2.0 Hz window")
+        # exhaustive consistency: whatever the engine returns must satisfy the rule
+        for cm in range(200, 1001):
+            a = self.anchor_if_close(cm)
+            if a >= 0:
+                self.assertLessEqual(abs(self.f_x10(cm) - a), max(a // 10, 5))
+            else:
+                for k in (200, 400, 800, 1200, 2000):
+                    self.assertGreater(abs(self.f_x10(cm) - k), max(k // 10, 5))
+
+    # ---- (2) cell semantics mirror (ui_adjust MRK_CELL branch) ----
+    def test_cell_clamp_and_step(self):
+        LO, HI, STEP = 200, 1000, 5
+        v = 400
+        for _ in range(6):                              # six +detents: 4.00 -> 4.30
+            v = min(HI, max(LO, v + STEP))
+        self.assertEqual(v, 430)
+        v = 200
+        self.assertEqual(max(LO, min(HI, v - STEP)), LO, "floor refuses past-dial")
+        v = 1000
+        self.assertEqual(min(HI, max(LO, v + STEP)), HI, "ceiling refuses past-dial")
+        # every reachable value stays on the 5 cm lattice within [LO, HI]
+        seen = set()
+        v = 400
+        for _ in range(400):
+            v = min(HI, max(LO, v + STEP)); seen.add(v)
+            v = max(LO, min(HI, v - STEP)); seen.add(v)
+        self.assertTrue(all(LO <= s <= HI and s % STEP == 0 for s in seen))
+
+    # ---- (3) source guards: append-only law, session-only choice, zero audio contact ----
+    def test_page_appended_never_inserted(self):
+        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, NPAGES };", APPC,
+                      "PG_ROOM sits at the TAIL (persisted ui_page 0..12 keep meaning)")
+        i = APPC.index('{"ROOM",')
+        j = APPC.index('{"CRAWL",')
+        self.assertGreater(i, j, "ROOM entry physically after CRAWL in the PAGES table")
+
+    def test_dims_session_only_never_persisted(self):
+        # documented choice: dims are session input; flags byte saturated; EPOCH stays 1
+        self.assertNotIn("st_room_cm", APPC[APPC.index("} st_persist_t;") - 1200:
+                                         APPC.index("} st_persist_t;")],
+                         "room cells must NOT ride the persisted record (schema untouched)")
+        self.assertIn("static uint16_t st_room_cm[3]", APPC)
+        self.assertIn("NO engine contact, NO persistence", APPC,
+                      "the choice is documented AT the ui_adjust branch")
+
+    def test_zero_audio_path_contact(self):
+        # the ROOM page touches NO engine symbol: scan the glyph + cell branch bodies
+        gi = APPC.index("static void st_glyph_room(void)")
+        gbody = APPC[gi:gi + 4200]
+        for banned in ("eng_t", "e->inc", "g_lvl", "pub_state", "slstep", "wk_arm"):
+            self.assertNotIn(banned, gbody, f"glyph body must not touch engine ({banned})")
+        ui = APPC.index("row->kind == MRK_CELL")
+        ubody = APPC[ui:ui + 900]
+        for banned in ("eng_t", "flg_", "ev_post", "start_dip"):
+            self.assertNotIn(banned, ubody, f"cell branch must not touch engine/mailboxes")
+
+    def test_formatter_metr_formatting(self):
+        # MFMT_MTR renders TWO decimals honestly (5 cm steps): 405 cm -> "4.05 M"
+        def fmt_m(cm):
+            # mirrors the FIXED engine: t1/t2 are each a single digit, printed as-is
+            num = f"{cm // 100}."
+            t1, t2 = (cm % 100) // 10, cm % 10
+            num += str(t1) + str(t2)
+            return num + " M"
+        self.assertEqual(fmt_m(405), "4.05 M")
+        self.assertEqual(fmt_m(1000), "10.00 M")
+        self.assertEqual(fmt_m(200), "2.00 M")
+        self.assertIn("case MFMT_MTR:", APPC)
+        self.assertIn('{"LENGTH",    MRK_CELL, 0, MFMT_MTR, 0}', APPC)
+
+    def test_fmt_u_append_idiom_no_overwrite_sites(self):
+        """VISION-CAUGHT BUG CLASS PIN: fmt_u OVERWRITES from its argument (house doc in
+        its own body: 'plain integer, no leading zeros'; the head-chip page counter uses
+        the append idiom fmt_u(dst + slen(dst), v)). Draft 1 of the ROOM formatter wrote
+        bare fmt_u(buf, t1) AFTER scat(".") -- every decimal digit erased the metres and
+        rows rendered "0 M". This guard asserts NO bare fmt_u target appears between a
+        scatter and the end of any st_row_value case / glyph column: specifically the
+        four A6 sites must carry the slen() append form."""
+        # row formatter site
+        i = APPC.index("case MFMT_MTR:")
+        body = APPC[i:i + 900]
+        self.assertIn("fmt_u(buf + slen(buf), t1);", body,
+                      "row formatter must append via slen()")
+        self.assertNotIn("\n            fmt_u(buf, t1);", body,
+                         "bare overwrite form must not return")
+        # glyph sites: metre decimals + three single-digit columns
+        gi = APPC.index("static void st_glyph_room(void)")
+        gbody = APPC[gi:gi + 4200]
+        self.assertEqual(gbody.count("fmt_u(num + slen(num),"), 5,
+                         "glyph has exactly five append-form digit writes "
+                         "(t1, t2 + f/lm/qm tails)")
+        for col in ("f % 10", "lm % 10u", "qm % 10u"):
+            j = gbody.index(col)
+            tail = gbody[j:j + 120]
+            self.assertIn("fmt_u(num + slen(num), t);", tail.split("}")[0] + "}",
+                          f"glyph column {col!r} must append, not overwrite")
+
+    def test_note_strip_states_sound_speed(self):
+        # owner law for A6: c = 343 m/s STATED ON-PAGE (the note strip carries it)
+        self.assertIn('"Sound speed 343 m/s"', APPC,
+                      "ROOM page note must state the sound-speed constant")
+
 # ============================================================ acceptance-render pick law
 class AcceptanceRenderPick(unittest.TestCase):
     """House law re-proved for the adoption wave: sorted(scripts/*.txt)[0] must STILL

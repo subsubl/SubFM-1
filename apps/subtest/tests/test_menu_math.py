@@ -146,11 +146,12 @@ class DriftGuard(unittest.TestCase):
 class MenuNavigation(unittest.TestCase):
     """Mirrors ui_nav()/ui_adjust() rules exactly (one detent = one intention)."""
 
-    # P1: twelve pages — the four wave guides APPEND after INFO so persisted ui_page
-    # values 0..7 keep their meaning across the upgrade (append-only ordering doctrine).
-    NPAGES = 12
+    # P1: pages APPEND after INFO so persisted ui_page values 0..7 keep their meaning
+    # across the upgrade (append-only ordering doctrine). A6 appended ROOM at slot 12
+    # (thirteen pages; 0..12 keep their meaning -- the tail moved, nothing was inserted).
+    NPAGES = 13
     ROWS = {0: 0, 1: 2, 2: 1, 3: 1, 4: 2, 5: 4, 6: 3, 7: 0,
-            8: 4, 9: 4, 10: 4, 11: 4}   # per-page row counts (PAGES table; NOISE gained BAND)
+            8: 4, 9: 4, 10: 4, 11: 4, 12: 3}   # per-page row counts (PAGES table; NOISE gained BAND)
 
     def nav(self, page, cur, knob, delta):
         """Return (page, cur, changed) after one detent event, C rules."""
@@ -167,8 +168,9 @@ class MenuNavigation(unittest.TestCase):
         return (page - 1) % self.NPAGES, 0, True        # KNOB4: page back (wrap)
 
     def test_page_wrap_both_directions(self):
-        self.assertEqual(self.nav(11, 0, 2, 1)[0], 0)   # CRAWL -> MAIN (wrap forward at the NEW tail)
-        self.assertEqual(self.nav(0, 0, 3, -1)[0], 11)  # MAIN -> CRAWL (wrap back)
+        self.assertEqual(self.nav(12, 0, 2, 1)[0], 0)   # ROOM -> MAIN (wrap forward at the NEW tail; A6)
+        self.assertEqual(self.nav(0, 0, 3, -1)[0], 12)  # MAIN -> ROOM (wrap back; A6)
+        self.assertEqual(self.nav(11, 0, 2, 1)[0], 12)  # CRAWL -> ROOM (guides keep their order)
         self.assertEqual(self.nav(7, 0, 2, 1)[0], 8)    # INFO -> POLARITY (guides follow INFO)
         self.assertEqual(self.nav(4, 0, 2, 1)[0], 5)    # NOISE -> IMD (0..7 order UNCHANGED)
 
