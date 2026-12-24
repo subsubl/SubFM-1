@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""bwave_probes.py — physical measurements proving the B-WAVE items on REAL renders.
+
+Companion to p1_probes.py / adopt_probes.py (same methodology, same calibrated
+estimators, same house differential-diagnosis rule: external glitch_detect STEP
+findings are NOT admissible proof on clean sine content — the class PROFILE and
+the physics below carry the burden instead). Every assertion is derived from the
+mechanism's documented arithmetic or gated with an explicit printed margin.
+Timeline constants match the committed z-b* scripts and are pinned by
+tests/test_bwave_features.py reading BOTH files (adopt_probes precedent).
+
+Usage:
+  python3 scripts/bwave_probes.py --wav RENDER.wav [--suite b1]
+Suites:
+  b1 : MIDI REMOTE CONTROL (B1) — boot-silence contract holds with the new
+       dispatch present; CC7 level rise over USB and drop over the TRS jack
+       (transport parity through ONE dispatcher, glide-mediated: C5 sample-delta
+       audits); CC20/21 frequency steps land on the exact ladder rungs;
+       CC22 invert toggles witnessed as bounded crossfades THROUGH ZERO (AM
+       notch) with gain-stage-only settle (frequency/level unchanged both ways);
+       CC23 mute lands on EXACT zero samples inside a bounded ramp (P4 law —
+       "instant" in the musical sense, never a cut) and resume re-enters on the
+       attack ramp to the pre-mute level; CC24 page jumps keep the tone running
+       (house law made audible); unknown CC 99 changes NOTHING audible (refusal
+       culture); the pre-existing note-on fold path survives the dispatch
+       rewrite (NOTE_INC[93] -> 110.0 Hz regression).
+Stdlib + numpy only. Exit 0 = all checks pass.
+"""
+import argparse
+import math
+import re
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import gen_tables as gt  # noqa: E402  single source of truth for the tables
+
+T = gt.build()
+LADDER = T["LADDER"]     # x10 Hz log ladder, 128 rungs (20.0 .. 200.0 Hz)
+GAIN = T["GAIN"]         # Q15 level gains, indexed by detent 0..127
+NOTE_INC = T["NOTE_INC"]  # Q32-phase increment per MIDI note (note = semitone above C-1?)
+SC = T["SCALARS"]
+FS = 44100
+
+# --- timeline constants: PINNED by tests/test_bwave_features.py against z-b1_midi.txt ---
+T_TRIGGER = 6000     # btn 12: PLAY from cold boot (leading samples MUST be exact zeros)
+T_CC7_USB = 7600     # midi B0 07 127: level -> GAIN[127] full scale (visible rise)
+T_CC7_TRS = 9200     # trs  B0 07 64:  level -> GAIN[64]  (visible drop, second wire)
+T_CC20 = 10800       # midi B0 20 0:   freq step DOWN  76 -> 75
+T_CC21A = 11400      # midi B0 21 0:   step UP        75 -> 76
+T_CC21B = 11800      # midi B0 21 0:   step UP        76 -> 77
+T_CC22A = 13000      # midi B0 22 0:   invert TOGGLE on  (pol_g crossfade through zero)
+T_CC22B = 14600      # midi B0 22 0:   invert TOGGLE off (two-way, both glided)
+T_MUTE = 15400       # midi B0 23 100: MUTE request    (bounded release ramp -> exact zero)
+T_RESUME = 17000     # trs  B0 23 0:   RESUME request  (attack-ramp re-entry)
+T_PAGE_A = 18600     # midi B0 24 5:   page jump (sound keeps running — house law)
+T_PAGE_B = 20200     # trs  B0 24 3:   second page jump, second transport
+T_UNK = 21600        # midi B0 99 64:  unknown CC — ignored by law, nothing changes
+T_NOTEON = 24000     # midi 90 5D 100: note-on A3-fold regression (110.0 Hz)
+END_MS = 26500
+
+
+def _read_stereo(path):
+    """RIFF/WAVE loader WITHOUT mono collapse (same discipline as adopt_probes)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise SystemExit(f"{path}: not RIFF/WAVE")
+    pos, ch, bits, rate, raw = 12, None, None, None, None
+    while pos + 8 <= len(data):
+        cid = data[pos:pos + 4]
+        sz = struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        body = data[pos + 8:pos + 8 + sz]
+        if cid == b"fmt ":
+            f2 = struct.unpack("<HHIIHH", body[:16])
+            ch, rate, bits = f2[1], f2[2], f2[5]
+        elif cid == b"data":
+            raw = np.frombuffer(body, dtype="<i2").reshape(-1, ch).astype(np.float64)
+        pos += 8 + sz + (sz & 1)
+    if raw is None or bits != 16:
+        raise SystemExit(f"{path}: need 16-bit data chunk")
+    return raw.mean(axis=1), float(np.max(np.abs(raw[:, 0] - raw[:, 1]))), rate
+
+
+class P:
+    """Check accumulator: every result carries its measured value + margin."""
+
+    def __init__(self):
+        self.fails = 0
+
+    def check(self, name, ok, detail):
+        tag = "PASS" if ok else "FAIL"
+        print(f"[{tag}] {name}: {detail}")
+        if not ok:
+            self.fails += 1
+
+    def done(self):
+        print(f"\n{'ALL CHECKS PASS' if self.fails == 0 else str(self.fails) + ' CHECK(S) FAILED'}")
+        return 1 if self.fails else 0
+
+
+# --- estimators (copied discipline from p1_probes.py; calibrated by selftest below) ---
+def freq_est(x, t0_ms, t1_ms, fs=FS):
+    """Interpolated-DFT dominant-line estimate (Hann taper, >=4x zero-pad,
+    log-parabolic peak refine). Sub-0.2% expected on high-SNR sinusoids; the
+    in-run selftest proves the estimator on every invocation."""
+    i0, i1 = int(t0_ms * fs / 1000), int(t1_ms * fs / 1000)
+    seg = x[i0:i1]
+    n = len(seg)
+    if n < 512 or float(np.max(np.abs(seg))) < 300.0:
+        return 0.0
+    N = 1 << 15
+    while N < 4 * n:
+        N <<= 1
+    w = np.zeros(N)
+    w[:n] = seg * np.hanning(n)
+    spec = np.abs(np.fft.rfft(w))
+    k = int(np.argmax(spec[4:])) + 4
+    if k <= 0 or k + 1 >= len(spec):
+        return 0.0
+    a, b, c = spec[k - 1], spec[k], spec[k + 1]
+    la, lb, lc = math.log(max(a, 1e-12)), math.log(max(b, 1e-12)), math.log(max(c, 1e-12))
+    denom = la - 2.0 * lb + lc
+    delta = 0.5 * (la - lc) / denom if abs(denom) > 1e-12 else 0.0
+    delta = max(-1.0, min(1.0, delta))
+    return (k + delta) * fs / N
+
+
+def rms_db(x, t0_ms, t1_ms):
+    i0, i1 = int(t0_ms * FS / 1000), int(t1_ms * FS / 1000)
+    seg = x[i0:i1]
+    r = float(np.sqrt(np.mean(seg * seg))) if len(seg) else 0.0
+    return 20 * math.log10(r / 32768.0) if r > 0 else -120.0
+
+
+def max_abs_delta(x, t0_ms, t1_ms):
+    i0, i1 = int(t0_ms * FS / 1000), int(t1_ms * FS / 1000)
+    return float(np.max(np.abs(np.diff(x[i0:i1])))) if i1 > i0 + 1 else 0.0
+
+
+def block_rms_min(x, t0_ms, t1_ms, block=128):
+    """Deepest block RMS in a window (AM-notch witness detector). 128-sample
+    blocks (2.9 ms) resolve the crossfade bottom without alignment luck --
+    with 256-sample blocks a block straddling the zero crossing averages the
+    envelope and UNDER-reports the notch depth (measured: flip A caught at
+    -28.7 dBFS, flip B only at the budget boundary on identical mechanics)."""
+    i0, i1 = int(t0_ms * FS / 1000), int(t1_ms * FS / 1000)
+    seg = x[i0:i1]
+    nb = len(seg) // block
+    if nb < 1:
+        return 0.0
+    r = np.sqrt((seg[:nb * block].reshape(nb, block) ** 2).mean(axis=1))
+    return float(r.min())
+
+
+def gain_dbfs(detent):
+    """Mechanism arithmetic: RMS dBFS of a sine at this level detent
+    (peak GAIN[d]/sqrt2 relative to full scale 32768). Same convention the
+    adoption-wave ceiling probe used (-3.0 dBFS at GAIN[127])."""
+    return 20 * math.log10((GAIN[detent] / math.sqrt(2.0)) / 32768.0)
+
+
+def fold_note(inc):
+    """Mirror of the firmware note-on fold loop (octave shifts into the band)."""
+    n = 0
+    while inc > SC["inc_max"]:
+        inc >>= 1
+        n += 1
+    while inc < SC["inc_min"]:
+        inc <<= 1
+        n += 1
+    return inc, n
+
+
+def probes_b1(P, x, spread):  # noqa: N803 (house letter)
+    print(f"=== suite b1: MIDI remote control (B1) ===")
+    print(f"render span: {len(x) / FS * 1000:.0f} ms, channel spread {spread:.0f} LSB")
+
+    # estimator selftest: calibrated IN-RUN, every invocation (house requirement)
+    t = np.arange(int(0.5 * FS)) / FS
+    synth = (10000.0 * np.sin(2 * math.pi * 100.0 * t))
+    f_self = freq_est(synth, 0, 500)
+    r_self = rms_db(synth, 0, 500)
+    P.check("selftest.freq_estimator", abs(f_self - 100.0) <= 0.2,
+            f"synthetic 100.0 Hz reads {f_self:.3f} Hz (budget 0.2%)")
+    exp_self = 20 * math.log10((10000.0 / math.sqrt(2.0)) / 32768.0)
+    P.check("selftest.rms_estimator", abs(r_self - exp_self) <= 0.05,
+            f"synthetic 10000-amplitude sine reads {r_self:.3f} dBFS vs its own theory {exp_self:.3f}")
+
+    # 1. boot-silence contract (A5) holds with the B1 dispatch present: the
+    #    upper-register anchor at 5000 ms primes SILENTLY (engine stopped).
+    i_gate = int(5.95 * FS)
+    P.check("boot_silence", float(np.max(np.abs(x[:i_gate]))) == 0.0,
+            f"leading samples to 5950 ms: max|sample| = {float(np.max(np.abs(x[:i_gate]))):.0f} (must be EXACTLY 0)")
+
+    # 2. baseline frequency: parked at rung 76 by the D#5 anchor -> 79.3 Hz
+    f0 = freq_est(x, 6600, 7400)
+    exp0 = LADDER[76] / 10.0
+    P.check("freq.baseline_rung76", f0 > 0 and abs(f0 - exp0) / exp0 <= 0.015,
+            f"measured {f0:.2f} Hz vs ladder rung 76 = {exp0:.1f} Hz (budget 1.5%)")
+
+    # 3. CC7 over USB: level rises to full scale, glide-carried (C5 audit)
+    r_base = rms_db(x, 6600, 7400)
+    r_usb = rms_db(x, 8300, 9000)
+    d_usb = max_abs_delta(x, T_CC7_USB, T_CC7_USB + 120)
+    P.check("level.cc7_usb_rise", abs(r_usb - gain_dbfs(127)) <= 0.4,
+            f"RMS {r_usb:.2f} dBFS vs GAIN[127] theory {gain_dbfs(127):.2f} (budget 0.4 dB; baseline was {r_base:.2f})")
+    P.check("level.cc7_usb_glide_C5", d_usb < 512.0,
+            f"max sample-delta across the transition = {d_usb:.1f} LSB (< 512 JUMP floor: glide-mediated, never stepped)")
+
+    # 4. CC7 over the TRS jack: level drops — SAME dispatcher answered the
+    #    second wire (transport parity; src tag differs, behaviour identical)
+    r_trs = rms_db(x, 9900, 10600)
+    d_trs = max_abs_delta(x, T_CC7_TRS, T_CC7_TRS + 120)
+    P.check("level.cc7_trs_drop", abs(r_trs - gain_dbfs(64)) <= 0.5,
+            f"RMS {r_trs:.2f} dBFS vs GAIN[64] theory {gain_dbfs(64):.2f} (budget 0.5 dB)")
+    P.check("level.cc7_trs_glide_C5", d_trs < 512.0,
+            f"max sample-delta across the transition = {d_trs:.1f} LSB (< 512)")
+    P.check("parity.both_transports_moved_level",
+            r_usb > r_base + 8.0 and r_trs < r_base - 8.0,
+            f"USB move {r_usb - r_base:+.1f} dB, TRS move {r_trs - r_base:+.1f} dB vs baseline — both wires driven the SAME glide stage")
+
+    # 5. CC20/21 frequency steps land on exact ladder rungs (fold law: spaced
+    #    messages = discrete steps; the increment glide carries each transition)
+    f_dn = freq_est(x, 11000, 11300)
+    exp_dn = LADDER[75] / 10.0
+    P.check("freq.cc20_step_down", f_dn > 0 and abs(f_dn - exp_dn) / exp_dn <= 0.015,
+            f"measured {f_dn:.2f} Hz vs rung 75 = {exp_dn:.1f} Hz (budget 1.5%)")
+    f_up = freq_est(x, 12000, 12800)
+    exp_up = LADDER[77] / 10.0
+    P.check("freq.cc21_steps_up", f_up > 0 and abs(f_up - exp_up) / exp_up <= 0.015,
+            f"measured {f_up:.2f} Hz vs rung 77 = {exp_up:.1f} Hz (budget 1.5%)")
+
+    # 6. CC22 invert toggle A: crossfade THROUGH ZERO is witnessed as an AM
+    #    notch (p1 polarity methodology), bounded by the POL_SLEW arithmetic
+    pre_rms = rms_db(x, 12400, 12900)
+    notch = block_rms_min(x, T_CC22A - 20, T_CC22A + 300)
+    notch_db = 20 * math.log10(max(notch, 1e-9) / 32768.0)
+    P.check("invert.notch_through_zero", notch_db < pre_rms - 10.0,
+            f"block-RMS notch {notch_db:.1f} dBFS vs pre-toggle {pre_rms:.1f} dBFS (>10 dB deeper: pol_g swept through zero — a STEP flip would leave NO notch at all)")
+    d_inv = max_abs_delta(x, T_CC22A - 10, T_CC22A + 120)
+    P.check("invert.crossfade_bound", d_inv < 512.0,
+            f"max sample-delta across the flip = {d_inv:.1f} LSB (< 512 JUMP floor; POL_SLEW 9 caps the gain step at 128 LSB/sample => excursion <= |v|/256 + slope)")
+    # gain-stage-only settle: inversion changes sign, never pitch or level
+    post_rms = rms_db(x, 13600, 14400)
+    post_f = freq_est(x, 13600, 14400)
+    P.check("invert.settle_gain_only", abs(post_rms - pre_rms) <= 0.3 and abs(post_f - f_up) / f_up <= 0.005,
+            f"post-flip RMS {post_rms:.2f} dBFS (Δ{post_rms - pre_rms:+.2f}), freq {post_f:.2f} Hz (Δ{(post_f - f_up) / f_up * 100:+.2f}%) — polarity is an output property")
+
+    # 7. CC22 toggle B: two-way, both directions glided; normal polarity back
+    notch2 = block_rms_min(x, T_CC22B - 20, T_CC22B + 300)
+    notch2_db = 20 * math.log10(max(notch2, 1e-9) / 32768.0)
+    P.check("invert.notch_two_way", notch2_db < post_rms - 10.0,
+            f"second flip notch {notch2_db:.1f} dBFS vs {post_rms:.1f} dBFS (>10 dB deeper) — toggle is symmetric, never absolute")
+    rest_rms = rms_db(x, 15000, 15350)
+    P.check("invert.restored_level", abs(rest_rms - pre_rms) <= 0.3,
+            f"settled RMS {rest_rms:.2f} dBFS vs pre-toggle pair {pre_rms:.2f} dBFS")
+
+    # 8. CC23 mute: bounded release ramp lands on EXACT zero (P4 law). The
+    #    silence is exact, not merely quiet; the ramp itself is glide-audited.
+    d_mut = max_abs_delta(x, T_MUTE, T_MUTE + 120)
+    P.check("mute.ramp_bounded", d_mut < 512.0,
+            f"max sample-delta across the mute request = {d_mut:.1f} LSB (< 512: release ramp, never a cut)")
+    i_m0, i_m1 = int((T_MUTE + 200) * FS / 1000), int((T_RESUME - 100) * FS / 1000)
+    mx = float(np.max(np.abs(x[i_m0:i_m1])))
+    P.check("mute.exact_zero", mx == 0.0,
+            f"window {T_MUTE + 200}..{T_RESUME - 100} ms: max|sample| = {mx:.0f} (EXACT zero — the ramp terminated on the sample grid, P4)")
+
+    # 9. CC23 resume over TRS: attack-ramp re-entry to the PRE-MUTE level
+    d_res = max_abs_delta(x, T_RESUME, T_RESUME + 120)
+    r_res = rms_db(x, 17500, 18400)
+    f_res = freq_est(x, 17500, 18400)
+    P.check("resume.attack_reentry", abs(r_res - rest_rms) <= 0.5 and abs(f_res - f_up) / f_up <= 0.015,
+            f"RMS {r_res:.2f} dBFS vs pre-mute {rest_rms:.2f} (budget 0.5 dB); freq {f_res:.2f} Hz vs {f_up:.2f} — resume restores state, it does not retune")
+    P.check("resume.glide_C5", d_res < 512.0,
+            f"max sample-delta across re-entry = {d_res:.1f} LSB (< 512: attack ramp)")
+
+    # 10. CC24 page jumps: the tone NEVER stops (house law made audible);
+    #     both jumps ride different transports.
+    r_pg1 = rms_db(x, 18900, 20000)
+    f_pg1 = freq_est(x, 18900, 20000)
+    r_pg2 = rms_db(x, 20500, 21400)
+    f_pg2 = freq_est(x, 20500, 21400)
+    P.check("page.audio_continuity",
+            abs(r_pg1 - r_res) <= 0.6 and abs(r_pg2 - r_res) <= 0.6
+            and abs(f_pg1 - f_res) / f_res <= 0.015 and abs(f_pg2 - f_res) / f_res <= 0.015,
+            f"across both jumps: RMS {r_pg1:.2f}/{r_pg2:.2f} dBFS vs {r_res:.2f}, freq {f_pg1:.2f}/{f_pg2:.2f} Hz vs {f_res:.2f} — remote navigation never touches the engine")
+
+    # 11. unknown CC 99: inert. Nothing audible changed (state immutability
+    #     witness; the full dispatch-table proof lives in the mirror tests).
+    r_pre_u = rms_db(x, 21200, 21500)
+    r_post_u = rms_db(x, 21800, 22500)
+    f_post_u = freq_est(x, 21800, 22500)
+    P.check("unknown_cc.inert", abs(r_post_u - r_pre_u) <= 0.2 and abs(f_post_u - f_res) / f_res <= 0.005,
+            f"RMS {r_pre_u:.2f} -> {r_post_u:.2f} dBFS (Δ{r_post_u - r_pre_u:+.2f}), freq {f_post_u:.2f} Hz — a stranger's message changed NOTHING")
+
+    # 12. note-on fold regression: the PRE-EXISTING experimental path survived
+    #     the dispatch rewrite. NOTE_INC[93] (A6 = 1760 Hz) folds through FOUR
+    #     octave halvings into the band -> 110.0 Hz... derive from the table,
+    #     never hardcode.
+    inc93, folds = fold_note(NOTE_INC[93])
+    exp_note = inc93 * FS / 2 ** 32
+    f_note = freq_est(x, 24500, 25700)
+    P.check("noteon.fold_regression", f_note > 0 and abs(f_note - exp_note) / exp_note <= 0.015,
+            f"measured {f_note:.2f} Hz vs folded NOTE_INC[93] = {exp_note:.2f} Hz ({folds} octave shifts; budget 1.5%) — the v0.1 trigger path is intact")
+
+    return P.done()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--wav", required=True)
+    ap.add_argument("--suite", required=True, choices=("b1",))
+    args = ap.parse_args()
+    x, spread, rate = _read_stereo(args.wav)
+    if rate != FS:
+        raise SystemExit(f"{args.wav}: rate {rate} != {FS}")
+    p = P()
+    if args.suite == "b1":
+        rc = probes_b1(p, x, spread)
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()

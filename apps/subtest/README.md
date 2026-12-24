@@ -193,6 +193,26 @@ Two things worth knowing about the menu:
   badge. The probe is only a probe if its balance never changes — a variable ratio would
   hide exactly the strain you came to hear.
 
+## Playing from the listening position
+
+If your computer or pedalboard speaks MIDI, SUBTEST answers over **USB** or the
+**3.5 mm TRS MIDI input** — either wire, same behaviour. There is no wireless on
+this instrument, by design. Every remote job does exactly what the matching panel
+control does, with the same smooth fades; nothing ever jumps.
+
+| From your controller | What it does here |
+| --- | --- |
+| Any note (velocity > 0) | Plays that pitch, folded into the sub range, and starts the tone |
+| Volume slider (controller 7) | Output level, eased in — the same glide as the LEVEL knob |
+| Controller 20 / 21 | Step the frequency down / up, one click per message |
+| Controller 22 | Flip polarity (phase) — tap once to flip, again to flip back |
+| Controller 23 (64–127) | Instant quiet; (0–63) brings the tone back at the same pitch and level |
+| Controller 24 | Jump the screen to that menu page — the sound never stops |
+
+Anything else your controller sends is ignored, so a stranger's gear can't scramble
+your settings by accident. The screen keeps showing what the PANEL says; if you then
+touch a knob, the panel wins and the remote override steps aside.
+
 ## The two little speakers
 
 They're not decoration — they're a picture of the sound, drawn in three languages at once

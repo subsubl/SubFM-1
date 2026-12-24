@@ -1813,6 +1813,65 @@ can be rushed to house standard without risking the delivered contracts. Zero im
 shipped core; the §18.6 design sketch remains the build spec.
 
 
+## 20. B-WAVE REGISTER (`feat/subtest-bwave`; owner unparked ALL deferred candidates)
+
+Owner ruling 2026-12-24 ("No need to park anything, finish it all during night"): the
+B-wave implements B1–B6 plus A9 on top of post-merge main (bc122bf), under every house
+law. Items land one commit at a time; each carries its own proof ladder. This register
+records design rationale per item; measurements live in the PR body and are reproducible
+from the committed scripts.
+
+### 20.1 B1 — MIDI remote control over the real transports (USB-MIDI + TRS jack)
+
+**Design.** One dispatcher in `app_main` drains `midi_get()` at the main-loop rate and
+routes both REAL platform surfaces into it: USB-MIDI (class-compliant) and the TRS MIDI
+IN jack (31250 baud, polled at 2 kHz by the platform). There is NO BLE MIDI on this
+platform (masterplan F3, overseer-verified against fm-1-subcore docs/API.md) and none is
+attempted anywhere in this tree. The src return tag (1=USB, 2=TRS) is deliberately
+DISCARDED: transport-independent dispatch is the point — the listening position should
+not care which wire is hot. Omni-channel by design (status channel nibble masked off):
+a single-purpose instrument answers whatever the couch sends; multi-client channel
+routing would be a footgun here, not a feature. Documented deviation, stated loudly.
+
+**Ratified CC map** (append-only discipline; unknown numbers are IGNORED, never guessed
+— refusal culture so a stranger's controller cannot mutate state by accident):
+
+| Message | Job | Engine path | C5 story |
+| --- | --- | --- | --- |
+| note-on vel>0 | trigger + fold into 20–200 Hz (pre-existing v0.1 path, UNCHANGED) | `EV_MNOTE` mailbox | increment glide |
+| CC 7 | level override 0..127 | `EV_MCC` → `g_lvl_tgt` | master-gain glide (rides it) |
+| CC 20/21 | freq step ∓1 detent per message (fold law: magnitude never stacks; clamps refuse silently) | canonical `KN[0]/P[0]` seat + `EV_CLRF` (ladder wins on touch, anchor precedent) + walker yields (`wk_disarm`, encoder-drain precedent) | increment glide carries every transition |
+| CC 22 | polarity/invert TOGGLE (never absolute — one momentary switch must A/B reliably) | the ONE canonical `flg_pol` mailbox shared by POLARITY+PHASE pages (no divergence possible) | `pol_g` crossfade through zero, bounded (POL_SLEW arithmetic) |
+| CC 23 ≥64 / <64 | mute request / resume request | new appended codes `EV_MMUTE`(70)/`EV_MRESUME`(71) on the same 32-slot ring | "instant" in the MUSICAL sense only: bounded release ramp (~30 ms at REL_STEP) landing on EXACT zero, then attack-ramp re-entry. A zero-delay cut would be a click source (P4 law); the probe measures exact-zero samples inside the mute window |
+| CC 24 | page jump = `d2 % NPAGES` (modulo the LIVE enum — the NPAGES-trap law; script hops kept below the append-only horizon so growth cannot strand them) | UI vars + menu opens + `st_roll_snap` (SEL parity) | n/a (UI); sound never stops (house law) |
+
+**Concurrency law.** Every job writes MAIN-LOOP-owned state only (canonical KN/P seats,
+setup mailboxes, UI vars) or posts event-ring codes — byte-identical discipline to the
+panel handlers. Zero ISR-path pixel/LED writes; audio precedence untouched (the ISR knows
+nothing this block exists). Source-guarded in `tests/test_bwave_features.py`: exactly one
+`midi_get` call site, inside `app_main`, never inside the ISR-side region; dispatch block
+contains no persistence/LED/canvas/engine-struct tokens.
+
+**What the host rig CAN and CANNOT simulate (honest report).** `tests/host.c` queues
+arbitrary messages on BOTH surfaces at timed events (`T midi ST D1 D2` src=1, `T trs …`
+src=2) — so dispatch logic, transport parity, and the full audio response ARE rig-provable
+(committed `scripts/z-b1_midi.txt` exercises every ratified job plus an unknown-CC inert
+witness; `scripts/bwave_probes.py --suite b1` measures 23 checks on the real WAV, all
+passing, estimator self-tested in-run). What the rig CANNOT simulate: USB enumeration
+latency, TRS baud-level/opto-isolation signalling, controller hardware quirks (velocity
+curves, aftertouch, SysEx beyond the 3-byte queue slot), MIDI thru/merge chains, real
+poll jitter vs the 2 kHz platform poll. Those are DEVICE-LEVEL behaviours and are
+deferred to the bench WITH THAT STATEMENT — nothing about them is claimed proven here.
+One rig fact worth recording: host.c parses script data bytes with `%u` (decimal only) —
+hex literals like `0x07` silently become 0; the committed script uses decimal payloads
+and the pinning test enforces it.
+
+**Budget attribution.** Image +192 B (86,176 → 86,368 of 581,564); RAM .data+.bss
+unchanged 27,088 of 98,304; pool unchanged 42,240 of 344,064. Frozen hello.wav sha256
+INVARIANT across the whole B1 change (re-measured after every render): the dispatcher is
+cold during acceptance renders (hello.txt carries no MIDI events — purity-guarded in the
+suite). Package identity FM-1_650 (dev) unchanged; version stays 0.3; no tag acts.
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

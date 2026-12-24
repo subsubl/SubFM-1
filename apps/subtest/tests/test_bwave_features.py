@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""B-wave feature tests (the B-WAVE mirror suite).
+
+House pattern (test_engine_math / test_adopt_features precedent): every new firmware
+mechanism gets a PURE-PYTHON MIRROR of its decision logic plus SOURCE GUARDS that make
+silent drift loud. This file covers the B1 MIDI remote-control dispatch:
+
+  * MidiCcDispatchMirror   -- exhaustive mirror of the CC decision table: fold/clamp
+    laws, toggle involution, mute threshold boundary, page modulo on the LIVE enum
+    (NPAGES-trap law: parsed from source at test time, never a frozen literal),
+    note-on octave folding for all 128 notes, transport independence.
+  * MidiSourceGuards       -- the consumption law (midi_get ONLY in the main loop,
+    never ISR context), appended event-code numbering, hello.txt acceptance purity,
+    z-b1 script naming/ordering, probe<->script timeline pinning (BOTH files read),
+    dispatch-block hygiene (no direct persistence, no LED/pixel writes), voice-split
+    doctrine on the public surfaces.
+
+Run:  python3 -m unittest discover -s apps/subtest/tests -v
+Stdlib only; numpy NOT required.
+"""
+import json
+import math
+import re
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+APP = HERE.parent
+ROOT = APP.parents[1]                      # repo root (apps/subtest/tests -> ... -> root)
+sys.path.insert(0, str(APP / "scripts"))
+import gen_tables as gt                    # noqa: E402  single source of truth for tables
+
+APPC = (APP / "src" / "app.c").read_text(encoding="utf-8")
+META = json.loads((APP / "app.json").read_text(encoding="utf-8"))
+SCRIPTS = APP / "scripts"
+T_TABLES = gt.build()
+
+
+# ---------------------------------------------------------------------------
+# LIVE page-enum parsing (NPAGES-trap law: never freeze the page count)
+# ---------------------------------------------------------------------------
+def parse_page_enum(src):
+    """Parse the page enum OUT OF SOURCE at test time. Returns the ordered list of
+    page names (PG_MAIN first ...) and the symbol count (== NPAGES). Appending pages
+    in later waves changes the count legitimately; freezing it here would recreate
+    the PR#15 false-green class. The first sixteen entries are historical anchors
+    guaranteed by the append-only law and ARE asserted exactly."""
+    m = re.search(r"enum \{ (PG_MAIN[^}]*)\};", src, re.S)
+    assert m, "page enum not found in app.c"
+    body = m.group(1)
+    body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)     # strip comments
+    names = [tok.strip() for tok in body.split(",") if tok.strip()]
+    names = [re.sub(r"\s*=.*$", "", n).strip() for n in names]  # drop '= 0' initialisers
+    assert names and names[-1] == "NPAGES", f"enum tail unexpected: {names[-3:]}"
+    # NPAGES as an enumerator EQUALS the count of preceding enumerators (PG_MAIN=0
+    # ... PG_ALIGN=N-1 => NPAGES=N); the symbol itself is NOT a page.
+    return names[:-1], len(names) - 1                     # (page names, NPAGES)
+
+
+PAGE_NAMES, NPAGES_LIVE = parse_page_enum(APPC)
+PAGE_INDEX = {name: i for i, name in enumerate(PAGE_NAMES)}
+
+RATIFIED_TAIL_16 = ["PG_MAIN", "PG_TONE", "PG_SWEEP", "PG_BURST", "PG_NOISE", "PG_IMD",
+                    "PG_DISPLAY", "PG_INFO", "PG_POLARITY", "PG_PHASE", "PG_CALIB",
+                    "PG_CRAWL", "PG_ROOM", "PG_SUB", "PG_CTA", "PG_ALIGN"]
+
+# Ratified CC numbers from the B1 dispatch (source-checked below so the mirror and
+# the firmware cannot drift silently in either direction).
+CC_LEVEL, CC_FREQ_DN, CC_FREQ_UP, CC_INVERT, CC_MUTE, CC_PAGE = 7, 20, 21, 22, 23, 24
+RATIFIED_CCS = {CC_LEVEL, CC_FREQ_DN, CC_FREQ_UP, CC_INVERT, CC_MUTE, CC_PAGE}
+
+
+# ---------------------------------------------------------------------------
+# The mirror: pure-python replica of the C CC-dispatch decision table
+# ---------------------------------------------------------------------------
+class MidiState:
+    """Minimal state model the mirror mutates (canonical seats only)."""
+
+    def __init__(self, kn0=61, pol=0):
+        self.kn0 = kn0
+        self.pol = pol
+        self.level_ovr = None
+        self.note_inc = None
+        self.page = 0
+        self.mute_req = False
+        self.resume_req = False
+
+
+def cc_dispatch(st, d1, d2, S):
+    """Mirror of the app_main CC/note dispatch. Returns an effect tag or None.
+    Semantics copied EXACTLY from the firmware block (see app.c 'B1 MIDI REMOTE
+    CONTROL'): omni-channel (status nibble masked off), unknown CCs ignored,
+    data-byte semantics per message."""
+    typ = st & 0xF0
+    if typ == 0x90 and d2 != 0:                       # note-on, velocity > 0
+        inc = T_TABLES["NOTE_INC"][d1 & 127]
+        while inc > T_TABLES["SCALARS"]["inc_max"]:
+            inc >>= 1
+        while inc < T_TABLES["SCALARS"]["inc_min"]:
+            inc <<= 1
+        S.note_inc = inc
+        return "note"
+    if typ == 0xB0:                                   # control change (omni-channel)
+        if d1 == CC_LEVEL:
+            S.level_ovr = d2 & 127
+            return "level"
+        if d1 in (CC_FREQ_DN, CC_FREQ_UP):
+            x = S.kn0 + (-1 if d1 == CC_FREQ_DN else 1)
+            x = 0 if x < 0 else (127 if x > 127 else x)
+            if x != S.kn0:
+                S.kn0 = x
+                return "freq"
+            return None                               # clamp refusal: no state change
+        if d1 == CC_INVERT:
+            S.pol = 0 if S.pol else 1                 # TOGGLE, never absolute
+            return "invert"
+        if d1 == CC_MUTE:
+            if d2 >= 64:
+                S.mute_req = True
+                return "mute"
+            S.resume_req = True
+            return "resume"
+        if d1 == CC_PAGE:
+            S.page = d2 % NPAGES_LIVE                 # modulo the LIVE enum
+            return "page"
+        return None                                   # unknown CC: IGNORED by law
+    return None                                       # non-note/non-CC status: ignored
+
+
+class MidiCcDispatchMirror(unittest.TestCase):
+    """Exhaustive behavioural mirror of the B1 dispatch table."""
+
+    def test_exhaustive_cc_coverage(self):
+        """EVERY d1 in 0..127: only the six ratified numbers produce an effect;
+        all others are inert (refusal culture -- a stranger's controller cannot
+        mutate state by accident)."""
+        for d1 in range(128):
+            S = MidiState()
+            eff = cc_dispatch(0xB0, d1, 64, S)
+            if d1 in RATIFIED_CCS:
+                self.assertIsNotNone(eff, f"ratified CC {d1} produced no effect")
+            else:
+                self.assertIsNone(eff, f"unknown CC {d1} mutated state ({eff})")
+                snapshot = (S.kn0, S.pol, S.level_ovr, S.note_inc, S.page,
+                            S.mute_req, S.resume_req)
+                self.assertEqual(snapshot, (61, 0, None, None, 0, False, False))
+
+    def test_non_cc_status_inert(self):
+        """Pitch bend / program change / aftertouch / SysEx fragments: ignored."""
+        S = MidiState()
+        for st in (0xE0, 0xC0, 0xA0, 0xF0, 0x80):
+            self.assertIsNone(cc_dispatch(st, 5, 5, S))
+        self.assertEqual(S.kn0, 61)
+
+    def test_note_on_velocity_zero_is_not_a_trigger(self):
+        S = MidiState()
+        self.assertIsNone(cc_dispatch(0x90, 60, 0, S))     # note-off shape: no trigger
+        self.assertIsNone(S.note_inc)
+        self.assertEqual(cc_dispatch(0x90, 60, 100, S), "note")
+        self.assertIsNotNone(S.note_inc)
+
+    def test_note_fold_all_notes_land_in_band(self):
+        """The octave-fold loop mirrors the firmware: every one of the 128 notes
+        folds INTO [inc_min, inc_max] -- the v0.1 experimental contract survives
+        the B1 dispatch rewrite (probe-measured at 110.0 Hz for note 93)."""
+        lo, hi = T_TABLES["SCALARS"]["inc_min"], T_TABLES["SCALARS"]["inc_max"]
+        for note in range(128):
+            inc = T_TABLES["NOTE_INC"][note]
+            shifts = 0
+            while inc > hi:
+                inc >>= 1
+                shifts += 1
+            while inc < lo:
+                inc <<= 1
+                shifts += 1
+            self.assertTrue(lo <= inc <= hi, f"note {note} escaped the band")
+            self.assertLessEqual(shifts, 7, f"note {note}: implausible fold count")
+        # the regression the probe measures, derived from the table (not hardcoded):
+        inc93 = T_TABLES["NOTE_INC"][93]
+        while inc93 > hi:
+            inc93 >>= 1
+        hz = inc93 * 44100 / 2 ** 32
+        self.assertAlmostEqual(hz, 110.0, places=1)
+
+    def test_freq_step_fold_and_clamp_law(self):
+        """One message = one detent (magnitude never stacks); clamps refuse
+        silently at both ends (visible refusal, house culture)."""
+        S = MidiState(kn0=61)
+        self.assertEqual(cc_dispatch(0xB0, CC_FREQ_UP, 127, S), "freq")   # d2 ignored
+        self.assertEqual(S.kn0, 62)
+        self.assertEqual(cc_dispatch(0xB0, CC_FREQ_UP, 0, S), "freq")     # repeatable
+        self.assertEqual(S.kn0, 63)
+        self.assertEqual(cc_dispatch(0xB0, CC_FREQ_DN, 64, S), "freq")
+        self.assertEqual(S.kn0, 62)
+        S.kn0 = 127
+        self.assertIsNone(cc_dispatch(0xB0, CC_FREQ_UP, 1, S))            # ceiling refusal
+        self.assertEqual(S.kn0, 127)
+        S.kn0 = 0
+        self.assertIsNone(cc_dispatch(0xB0, CC_FREQ_DN, 1, S))            # floor refusal
+        self.assertEqual(S.kn0, 0)
+
+    def test_invert_toggle_involution(self):
+        """CC22 toggles: two messages = identity, one = flip. Never absolute
+        (a momentary switch from the couch must A/B reliably)."""
+        S = MidiState(pol=0)
+        self.assertEqual(cc_dispatch(0xB0, CC_INVERT, 0, S), "invert")
+        self.assertEqual(S.pol, 1)
+        self.assertEqual(cc_dispatch(0xB0, CC_INVERT, 127, S), "invert")  # d2 ignored
+        self.assertEqual(S.pol, 0)
+        S.pol = 1
+        cc_dispatch(0xB0, CC_INVERT, 64, S)
+        self.assertEqual(S.pol, 0)                                        # involution
+
+    def test_mute_threshold_boundary_exact(self):
+        """d2 >= 64 mutes, d2 < 64 resumes; the 63/64 boundary is exact
+        (standard MIDI boolean convention)."""
+        S = MidiState()
+        self.assertEqual(cc_dispatch(0xB0, CC_MUTE, 63, S), "resume")
+        self.assertFalse(S.mute_req)
+        self.assertTrue(S.resume_req)
+        S = MidiState()
+        self.assertEqual(cc_dispatch(0xB0, CC_MUTE, 64, S), "mute")
+        self.assertTrue(S.mute_req)
+        self.assertFalse(S.resume_req)
+
+    def test_level_override_masks_to_seven_bits(self):
+        S = MidiState()
+        cc_dispatch(0xB0, CC_LEVEL, 200, S)          # malformed host: mask law
+        self.assertEqual(S.level_ovr, 200 & 127)
+
+    def test_page_modulo_live_enum(self):
+        """CC24 lands on d2 % NPAGES -- computed against the enum PARSED FROM
+        SOURCE at test time. Includes the wrap family (d2 >= NPAGES) and the
+        two hops the committed z-b1 script uses (must stay valid as pages are
+        appended: the script's d2 values are kept below the historical anchor
+        count precisely so append-only growth cannot strand them)."""
+        S = MidiState()
+        for d2 in list(range(0, 300)) + [255]:
+            eff = cc_dispatch(0xB0, CC_PAGE, d2, S)
+            self.assertEqual(eff, "page")
+            self.assertEqual(S.page, d2 % NPAGES_LIVE)
+            self.assertTrue(0 <= S.page < NPAGES_LIVE, "page escape -- modulo broken")
+        # script-stability: the committed hops resolve to the intended pages under
+        # the CURRENT enum, and both d2 values sit below the append-only anchor
+        # horizon (16), so future appends cannot change where they land.
+        self.assertEqual(PAGE_NAMES[5 % NPAGES_LIVE], "PG_IMD")
+        self.assertEqual(PAGE_NAMES[3 % NPAGES_LIVE], "PG_BURST")
+        self.assertLess(5, len(RATIFIED_TAIL_16))
+        self.assertLess(3, len(RATIFIED_TAIL_16))
+
+    def test_transport_independence(self):
+        """USB (src=1) and TRS (src=2) feed ONE dispatcher: the mirror takes no
+        source argument at all -- identical messages produce identical effects.
+        (The firmware likewise discards midi_get's src return: see guards below.)"""
+        a, b = MidiState(), MidiState()
+        for d1, d2 in ((CC_LEVEL, 100), (CC_FREQ_UP, 0), (CC_INVERT, 0), (CC_MUTE, 127)):
+            cc_dispatch(0xB0, d1, d2, a)
+            cc_dispatch(0xB0, d1, d2, b)
+        self.assertEqual((a.kn0, a.pol, a.level_ovr), (b.kn0, b.pol, b.level_ovr))
+
+
+class PageEnumLive(unittest.TestCase):
+    """The enum itself: append-only history + live count."""
+
+    def test_ratified_tail_preserved_in_order(self):
+        self.assertEqual(PAGE_NAMES[:16], RATIFIED_TAIL_16,
+                         "persisted ui_page meanings 0..15 MUST NOT move (append-only law)")
+
+    def test_count_matches_parsed_tail(self):
+        self.assertEqual(NPAGES_LIVE, len(PAGE_NAMES))
+        self.assertGreaterEqual(NPAGES_LIVE, 16)
+        for name in PAGE_NAMES:
+            self.assertRegex(name, r"^PG_[A-Z0-9_]+$")
+
+
+# ---------------------------------------------------------------------------
+# Source guards: the laws that live in app.c's text
+# ---------------------------------------------------------------------------
+class MidiSourceGuards(unittest.TestCase):
+    """Textual laws: consumption site, event numbering, purity of the dispatch
+    block, script/probe pinning, acceptance-render purity."""
+
+    def setUp(self):
+        self.main_idx = APPC.index("static void app_main(void)")
+        self.audio_idx = APPC.index("static void app_audio(int32_t *out, uint32_t n)")
+        self.drain_idx = APPC.index("static void ev_drain(eng_t *e)")
+        self.block_idx = APPC.index("static void block_update(eng_t *e)")
+
+    def test_midi_get_call_exists_and_is_main_loop_only(self):
+        """THE consumption law: midi_get is called EXACTLY ONCE in app.c, inside
+        app_main (main-loop context), and NEVER inside the ISR-side functions
+        (app_audio / ev_drain / block_update). The platform polls the TRS jack
+        at 2 kHz into a queue; the app drains it at its own pace."""
+        sites = [m.start() for m in re.finditer(r"midi_get\s*\(", APPC)]
+        self.assertEqual(len(sites), 1, f"expected exactly 1 midi_get call site, got {len(sites)}")
+        call = sites[0]
+        self.assertGreater(call, self.main_idx, "midi_get call is not inside app_main")
+        # ISR-side region = everything from app_audio up to (but excluding) app_main
+        isr_region = APPC[self.audio_idx:self.main_idx]
+        self.assertNotIn("midi_get", isr_region,
+                         "midi_get LEAKED into ISR-side code -- audio precedence law")
+        # and the call result (the src tag) is DISCARDED: transport-independent dispatch
+        self.assertNotRegex(APPC, r"=\s*midi_get", "midi_get src return is captured somewhere")
+
+    def test_event_codes_appended_not_renumbered(self):
+        """Append-only numbering: the six v0.1 codes keep their values; B1's two
+        new codes sit above them. Renumbering would desync any persisted/queued
+        consumer and violate the ring discipline comment."""
+        for name, val in (("EV_PLAY", 64), ("EV_HOME", 65), ("EV_MNOTE", 66),
+                          ("EV_CLRF", 67), ("EV_CLRL", 68), ("EV_MCC", 69),
+                          ("EV_MMUTE", 70), ("EV_MRESUME", 71)):
+            m = re.search(rf"#define {name} (\d+)u", APPC)
+            self.assertIsNotNone(m, f"{name} define missing")
+            self.assertEqual(int(m.group(1)), val, f"{name} renumbered (was {val})")
+
+    def test_ev_drain_handles_new_codes(self):
+        self.assertIn("v == EV_MMUTE", APPC)
+        self.assertIn("v == EV_MRESUME", APPC)
+        # bounded-ramp doctrine: mute rides ST_REL (release), resume rides begin_run
+        drain = APPC[self.drain_idx:self.drain_idx + 4000]
+        self.assertIn("ST_REL", drain)
+        self.assertIn("begin_run", drain)
+
+    def test_dispatch_block_hygiene(self):
+        """Inside the B1 block: no direct persistence calls (the settle+silenGed
+        writer stays autonomous), no LED writes (choreography owns the lamps),
+        no canvas/pixel writes (the draw path owns the glass), no engine struct
+        pokes (mailboxes/events/canonical seats only)."""
+        start = APPC.index("B1 MIDI REMOTE CONTROL")
+        end = APPC.index("#endif", start)
+        block = APPC[start:end]
+        for banned in ("settings_save", "settings_load", "st_persist", "fm1_led",
+                       "cv_", "lcd_", "eng_t", "e->", "E."):
+            self.assertNotIn(banned, block, f"B1 dispatch block touches {banned!r}")
+        # positive controls: it DOES use the sanctioned channels
+        for wanted in ("ev_post", "KN[0]", "P[0]", "flg_pol", "menu_on", "force_repaint"):
+            self.assertIn(wanted, block, f"B1 dispatch block missing {wanted!r}")
+
+    def test_hello_txt_never_exercises_midi(self):
+        """Acceptance purity: the frozen render script carries NO midi/trs events
+        (the WAV-sha invariant contract depends on the dispatcher staying cold
+        during acceptance renders)."""
+        hello = (SCRIPTS / "hello.txt").read_text(encoding="utf-8")
+        for line in hello.splitlines():
+            code = line.strip()
+            if not code or code.startswith("#"):
+                continue
+            toks = code.split()
+            self.assertNotIn(toks[1] if len(toks) > 1 else "", ("midi", "trs"),
+                             f"hello.txt exercises MIDI: {line}")
+
+    def test_z_b1_script_naming_and_order(self):
+        """New-script naming law: z-b1_midi.txt sorts AFTER hello.txt (the
+        acceptance-render hijack trap: build_app.py picks sorted(*.txt)[0])."""
+        txts = sorted(p.name for p in SCRIPTS.glob("*.txt"))
+        self.assertEqual(txts[0], "hello.txt")
+        self.assertIn("z-b1_midi.txt", txts)
+        self.assertGreater(txts.index("z-b1_midi.txt"), txts.index("hello.txt"))
+
+    def test_z_b1_timeline_monotone_and_wellformed(self):
+        script = (SCRIPTS / "z-b1_midi.txt").read_text(encoding="utf-8")
+        ts = []
+        for line in script.splitlines():
+            code = line.strip()
+            if not code or code.startswith("#"):
+                continue
+            toks = code.split()
+            self.assertRegex(toks[0], r"^\d+$", f"non-numeric timestamp: {line}")
+            ts.append(int(toks[0]))
+            if len(toks) > 1:
+                self.assertIn(toks[1], ("keys", "btn", "btndown", "btnup", "enc",
+                                        "midi", "trs", "clock", "shot", "end"),
+                              f"unknown script command: {line}")
+        self.assertEqual(ts, sorted(ts), "script timeline must be monotone")
+
+    def test_probe_timeline_pinned_to_script(self):
+        """BOTH files read (adopt_probes precedent): every T_* constant in
+        bwave_probes.py must match the actual event in z-b1_midi.txt, and the
+        script's payloads must be the ones the probe claims to measure."""
+        probe_src = (SCRIPTS / "bwave_probes.py").read_text(encoding="utf-8")
+        consts = dict(re.findall(r"^(T_\w+|END_MS) = (\d+)", probe_src, re.M))
+        self.assertTrue(consts, "no timeline constants found in bwave_probes.py")
+        events = {}                                   # t -> (kind, payload tuple)
+        for line in (SCRIPTS / "z-b1_midi.txt").read_text(encoding="utf-8").splitlines():
+            code = line.strip()
+            if not code or code.startswith("#"):
+                continue
+            code = code.split("#", 1)[0].strip()       # strip inline comments FIRST
+            if not code:
+                continue
+            toks = code.split()
+            t = int(toks[0])
+            if len(toks) > 2:
+                events[t] = (toks[1], tuple(toks[2:]))
+            elif len(toks) == 2:
+                events[t] = (toks[1], ())
+
+        def want(name):
+            self.assertIn(name, consts, f"{name} missing from probe constants")
+            return int(consts[name])
+
+        # trigger / stop pair
+        self.assertEqual(events[want("T_TRIGGER")][0], "btn")
+        self.assertEqual(events[want("T_TRIGGER")][1], ("12",))
+        # CC7 over USB then TRS: payloads must be the measured ones
+        kind, payload = events[want("T_CC7_USB")]
+        self.assertEqual((kind, payload[0], int(payload[1], 0), int(payload[2])),
+                         ("midi", "0xB0", CC_LEVEL, 127))
+        kind, payload = events[want("T_CC7_TRS")]
+        self.assertEqual((kind, payload[0], int(payload[1], 0), int(payload[2])),
+                         ("trs", "0xB0", CC_LEVEL, 64))
+        # freq steps
+        for name, cc in (("T_CC20", CC_FREQ_DN), ("T_CC21A", CC_FREQ_UP), ("T_CC21B", CC_FREQ_UP)):
+            kind, payload = events[want(name)]
+            self.assertEqual((kind, int(payload[1], 0)), ("midi", cc))
+        # invert toggles (two, same payload -> the toggle itself is the proof)
+        for name in ("T_CC22A", "T_CC22B"):
+            kind, payload = events[want(name)]
+            self.assertEqual((kind, int(payload[1], 0)), ("midi", CC_INVERT))
+        # mute / resume across transports
+        kind, payload = events[want("T_MUTE")]
+        self.assertEqual((kind, int(payload[1], 0), int(payload[2]) >= 64),
+                         ("midi", CC_MUTE, True))
+        kind, payload = events[want("T_RESUME")]
+        self.assertEqual((kind, int(payload[1], 0), int(payload[2]) < 64),
+                         ("trs", CC_MUTE, True))          # d2 < 64 => resume branch
+        # page jumps + unknown CC + note-on regression + end
+        kind, payload = events[want("T_PAGE_A")]
+        self.assertEqual((kind, int(payload[1], 0)), ("midi", CC_PAGE))
+        kind, payload = events[want("T_PAGE_B")]
+        self.assertEqual((kind, int(payload[1], 0)), ("trs", CC_PAGE))
+        kind, payload = events[want("T_UNK")]
+        self.assertEqual((kind, int(payload[1], 0)), ("midi", 99))
+        kind, payload = events[want("T_NOTEON")]
+        self.assertEqual((kind, int(payload[0], 0), int(payload[1])), ("midi", 0x90, 93))
+        # the script must END at the probe's assumed span
+        ends = [t for t, (k, _) in events.items() if k == "end"]
+        self.assertEqual(ends, [want("END_MS")])
+
+    def test_voice_split_public_surfaces(self):
+        """Musician-language doctrine: the README (public surface) stays free of
+        mechanism jargon even after the B1 section lands; app.json description
+        keeps the catalog limit. (TECHNICAL.md is the engineering register and
+        carries the rationale -- voice-split BY DESIGN.)"""
+        readme = (APP / "README.md").read_text(encoding="utf-8").lower()
+        banned = ("mailbox", "isr", "q15", "slstep", "dip-gated", "dip gated",
+                  "biquad", "envelope-zero", "int16", "uint32", "volatile",
+                  "ring buffer", "event ring", "kb[]", "kn[", "p[", "flg_",
+                  "ev_post", "midi_get", "cc map decode", "dispatcher")
+        for term in banned:
+            self.assertNotIn(term, readme, f"mechanism term {term!r} leaked into README")
+        self.assertLessEqual(len(META["description"]), 280)
+        # B1 promoted MIDI from experimental to a documented remote: the feature
+        # descriptor must say so (open kebab vocabulary, manifest validator green)
+        self.assertIn("midi-remote", META["features"])
+
+    def test_technical_register_has_b_wave_section(self):
+        """The engineering register documents B1 where engineers look for it."""
+        tech = (APP / "TECHNICAL.md").read_text(encoding="utf-8")
+        self.assertIn("B-WAVE REGISTER", tech)
+        self.assertIn("B1", tech)
+
+
+if __name__ == "__main__":
+    unittest.main()

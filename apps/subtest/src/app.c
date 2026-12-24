@@ -238,6 +238,10 @@ static const int8_t KDELTA[12] = {-10, -8, -6, -5, -3, -1, 1, 2, 3, 5, 7, 9};
 #define EV_MCC 69u
 #define EV_CLRF 67u
 #define EV_CLRL 68u
+/* B-WAVE (B1): the two appended codes ride the SAME ring discipline (main writes,
+ * ISR reads, 32 slots) -- append-only numbering, existing codes untouched. */
+#define EV_MMUTE 70u    /* CC23>=64: mute request -> bounded release ramp (P4 law)   */
+#define EV_MRESUME 71u  /* CC23<64:  resume request -> attack-ramp re-entry          */
 static volatile uint32_t ev_q[32], ev_w, ev_r;
 static void ev_post(uint32_t e)
 {
@@ -1229,6 +1233,19 @@ static void ev_drain(eng_t *e)
                   reset at envelope zero. A1: a MIDI retrigger releases the freeze through
                   the SAME dip machinery -- the envelope-zero handover doctrine is untouched. */
         } else if (v == EV_MCC) e->ml_act = 1;                     /* CC7: level override until touched */
+        else if (v == EV_MMUTE) {                                  /* B1: bounded release ramp -- P4 law.
+                                                    "Instant" in the MUSICAL sense only: the ramp is bounded
+                                                    (~30 ms at REL_STEP) and lands on EXACT zero; a true
+                                                    zero-delay cut would be a click source, and this
+                                                    instrument has none. FRZ->REL: mute outranks the A1
+                                                    hold exactly as HOME does (global-silence parity). */
+            if (e->st == ST_RUN || e->st == ST_FRZ) e->st = ST_REL;
+        } else if (v == EV_MRESUME) {                              /* B1: attack-ramp re-entry from silence
+                                                    only (STOP or mid-HOME-fade, the EV_PLAY resume
+                                                    branch verbatim); mid-release/dip requests are
+                                                    ignored -- transients own themselves. */
+            if (e->st == ST_STOP || e->st == ST_HOME) begin_run(e);
+        }
         else if (v == EV_CLRF) e->mf_act = 0;  /* the panel wins on touch */
         else if (v == EV_CLRL) e->ml_act = 0;
     }
@@ -4840,11 +4857,52 @@ static void app_main(void)
         }
 
 #ifndef SUBTEST_NO_MIDI
-        /* EXPERIMENTAL USB-MIDI trigger (masterplan D3 default = keep, marked experimental):
-         * unchanged from v0.1 — note-on folds the note into 20..200 Hz and triggers; CC7 = level.
-         * The host acceptance script NEVER exercises this path; the guard lets a build strip it.
-         * Concurrency: the main loop writes ONLY the mailboxes and posts events; the override
-         * flags live in ISR-owned state and flip on event drain. */
+        /* ---- B1 MIDI REMOTE CONTROL (owner-unparked candidate; the documented CC map).
+         * CONSUMPTION LAW: midi_get is called HERE, in the main loop, and NOWHERE else --
+         * never in ISR context (the platform polls the TRS jack at 2 kHz into a queue;
+         * the app drains it at its own pace). Both REAL transports feed this ONE
+         * dispatcher: USB-MIDI (class-compliant) and the TRS MIDI IN jack. There is NO
+         * BLE MIDI on this platform and none is attempted anywhere (masterplan F3 law).
+         * OMNI-CHANNEL by design: a single-purpose instrument answers whatever the
+         * listening position sends (documented deviation from multi-client practice;
+         * rationale in TECHNICAL.md §B1).
+         *
+         * CC MAP (ratified set; append-only discipline -- unknown CCs are IGNORED,
+         * never guessed at, so a stranger's controller cannot mutate state by accident):
+         *   CC 7  LEVEL     0..127 -> master-gain override that RIDES THE GLIDE (C5:
+         *                   midi_lvl_ovr -> g_lvl_tgt slew; any panel touch cancels it
+         *                   via EV_CLRL). Pre-existing v0.1 path, PROMOTED to documented.
+         *   CC 20 FREQ DN   one detent down per message (fold law: magnitude never
+         *                   stacks; a held key delivering repeats = repeated steps).
+         *   CC 21 FREQ UP   one detent up per message. Both walk the canonical KN[0]/P[0]
+         *                   seat the encoder walks -> the engine's increment glide carries
+         *                   every transition (C5), the walker yields (hand beats machine,
+         *                   encoder-drain precedent), and the ladder wins over any stale
+         *                   note override (EV_CLRF, panel-touch semantics verbatim).
+         *   CC 22 INVERT    TOGGLE polarity/invert -- never absolute, so one momentary
+         *                   switch from the couch flips A/B. Writes the ONE canonical
+         *                   mailbox flg_pol that the POLARITY and PHASE pages share (no
+         *                   divergence possible); the engine crossfades pol_g through
+         *                   zero at block rate (C5) and the persist writer settles it
+         *                   like any other setup change.
+         *   CC 23 MUTE      d2 >= 64 -> mute request; d2 < 64 -> resume. "Instant" in
+         *                   the MUSICAL sense only: the ISR answer is a bounded release
+         *                   ramp to EXACT zero (P4 law -- a zero-delay cut would be a
+         *                   click source and this instrument has none), resume is the
+         *                   attack-ramp re-entry from silence. The walker keeps its
+         *                   schedule through a mute (transport state is independent of
+         *                   automation state; documented, not coupled).
+         *   CC 24 PAGE      d2 % NPAGES -> jump the menu to that page and OPEN it (a
+         *                   remote jump that is invisible is useless; sound keeps
+         *                   running -- house law). Cursor resets and the readout snaps
+         *                   exactly like the SEL page-change rule. Modulo the LIVE
+         *                   enum: this job can never strand on a stale page count.
+         *   note-on (vel>0) the pre-existing experimental trigger, UNCHANGED: folds the
+         *                   note into the band by octave shifts and re-triggers.
+         * Concurrency: every job writes MAIN-LOOP-owned state only (canonical KN/P
+         * seats, setup mailboxes, UI vars) or posts event-ring codes -- byte-identical
+         * discipline to the panel handlers above. Zero ISR-path pixel/LED writes;
+         * audio precedence untouched (the ISR knows nothing this block exists). */
         {
             uint8_t st_, d1, d2;
             while (midi_get(&st_, &d1, &d2)) {
@@ -4855,9 +4913,34 @@ static void app_main(void)
                     while (inc_ < INC_MIN) inc_ <<= 1;
                     midi_inc_ovr = inc_;
                     ev_post(EV_MNOTE);
-                } else if (type == 0xB0u && d1 == 7u) {
-                    midi_lvl_ovr = d2 & 127u;
-                    ev_post(EV_MCC);
+                } else if (type == 0xB0u) {
+                    if (d1 == 7u) {                            /* LEVEL: rides the glide */
+                        midi_lvl_ovr = d2 & 127u;
+                        ev_post(EV_MCC);
+                    } else if (d1 == 20u || d1 == 21u) {       /* FREQ STEP ±1 detent   */
+                        int32_t x = (int32_t)KN[0] + (d1 == 21u ? 1 : -1);
+                        if (x < 0) x = 0;
+                        if (x > 127) x = 127;
+                        if ((uint32_t)x != KN[0]) {
+                            if (wk_mode) wk_disarm();          /* hand beats machine    */
+                            KN[0] = (uint8_t)x;
+                            P[0] = (uint32_t)x;                /* glide-mediated (C5)   */
+                            ev_post(EV_CLRF);                  /* the ladder wins on touch */
+                            force_repaint = 1;
+                        }
+                    } else if (d1 == 22u) {                    /* INVERT: toggle, never absolute */
+                        flg_pol = flg_pol ? 0u : 1u;
+                        force_repaint = 1;
+                    } else if (d1 == 23u) {                    /* MUTE / RESUME         */
+                        ev_post((d2 >= 64u) ? EV_MMUTE : EV_MRESUME);
+                    } else if (d1 == 24u) {                    /* PAGE: modulo the LIVE enum */
+                        ui_page = (uint8_t)(d2 % NPAGES);
+                        ui_cur = 0;
+                        menu_on = 1;                           /* the jump SHOWS       */
+                        st_roll_snap();                        /* c.3 rule, SEL parity */
+                        force_repaint = 1;
+                    }
+                    /* unknown CC: ignored -- no silent state changes (above) */
                 }
             }
         }
