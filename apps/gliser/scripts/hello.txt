@@ -1,0 +1,21 @@
+# GLISER host acceptance matrix (host script: <ms> <keyword> ...)
+# boot idle (PRESS PLAY plate), transport start, beats run, shots along the crossing,
+# player notes join, knobs move pattern/tempo/sea state, presets cycle, end.
+0 shot
+200 btn 12
+700 shot
+1200 midi 0x90 60 100
+1250 midi 0x90 60 0
+1700 shot
+2200 enc 4 -1
+2700 shot
+3200 enc 5 2
+3700 enc 2 3
+4000 shot
+4300 keys 67108864
+4600 keys 0
+4900 btn 8
+5200 btn 12
+5400 shot
+5600 enc 3 1
+6000 end

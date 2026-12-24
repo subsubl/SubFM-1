@@ -1,0 +1,39 @@
+# GLISER coupled-core probe script: 32 beats at 120 BPM (~16 s), shots every 4 beats,
+# player-note coupling moments, a REGATTA switch mid-run, tempo knob walk.
+0 shot
+200 btn 12
+700 shot
+1200 shot
+1700 shot
+2200 midi 0x90 64 110
+2250 midi 0x90 64 0
+2700 shot
+3200 shot
+3700 shot
+4200 enc 4 1
+4700 shot
+5200 shot
+5700 shot
+6200 midi 0x90 67 120
+6250 midi 0x90 67 0
+6700 shot
+7200 shot
+7700 shot
+8200 enc 2 2
+8700 shot
+9200 shot
+9700 shot
+10200 btn 12
+10400 btn 12
+10700 shot
+11200 shot
+11700 shot
+12200 enc 4 2
+12700 shot
+13200 shot
+13700 shot
+14200 enc 4 -2
+14700 shot
+15200 shot
+15700 shot
+16200 end
