@@ -802,6 +802,370 @@ class KeymapPref(unittest.TestCase):
             self.assertLessEqual(len(n), 12, "MFMT_KEYMAP buffer discipline (>=16 callers)")
 
 
+# ---------------------------------------------------------------------------
+# B4: the VOLTS page + Vrms estimator -- pure-python mirror of st_vrms_est_cdV
+# ---------------------------------------------------------------------------
+def volts_est_cdV(t, cal_dv, kn1, mlact, ovr, ceil_idx, sub, fx_x10, actrim):
+    """EXACT integer mirror of st_vrms_est_cdV() in app.c (command-domain model).
+
+    Every stage in the engine's own composition order, verbatim:
+      CC7 latch -> A5 ceiling (stricter wins) -> A7 subsonic cap -> scale by
+      GAIN ratio (round-half-up via +ref/2, 32-bit divide) -> ACTRIM shelf
+      (only when engaged AND sub-floor, bucket = (fx-1)/10, Q8 half-up).
+    Returns centivolts (0.01 V); 0 doubles as the UNCAL sentinel (cal_dv == 0).
+    """
+    gain, ceil_q15, actrim_q8 = t["GAIN"], t["CEIL_Q15"], t["ACTRIM_Q8"]
+    ref = gain[127]                                     # == 32767, invariant-gated
+    if cal_dv == 0:
+        return 0                                        # UNCAL: refusal, never guesses
+    g = gain[kn1 if kn1 <= 127 else 127]
+    if mlact and ovr <= 127:
+        g = gain[ovr]
+    ci = ceil_idx & 7
+    if ci and g > ceil_q15[ci]:
+        g = ceil_q15[ci]
+    if sub and g > ceil_q15[2]:
+        g = ceil_q15[2]
+    num = cal_dv * 10 * g + ref // 2                    # u64 product, PROVEN < 2^31
+    cdV = num // ref                                    # non-negative => C-trunc == floor
+    if actrim and fx_x10 < gt.FMIN_X10:                 # FX_LO == 200 (20.0 Hz)
+        b = (fx_x10 - 1) // 10 if fx_x10 > 0 else 0
+        if b > 19:
+            b = 19
+        cdV = (cdV * actrim_q8[b] + 128) >> 8
+    return cdV
+
+
+def volts_fmt(cdV):
+    """Mirror of the MFMT_VRMSEST / MFMT_CALDV display formatting."""
+    return "{}.{:.0f} V".format(cdV // 100, (cdV // 10) % 10)
+
+
+class VrmsEstimateMirror(unittest.TestCase):
+    """B4 estimator physics: recomputed here from the GENERATED tables, never
+    copied from firmware constants. Covers the calibration-point identity,
+    monotonicity, the ceiling/sub/MIDI composition order (stricter wins, caps
+    never raise), the ACTRIM shelf gating + bucket law over its whole reachable
+    domain, the UNCAL refusal state, and the overflow/bounds audit that makes
+    the 32-bit-divide claim true."""
+
+    def setUp(self):
+        self.t = gt.build()
+        self.gain = self.t["GAIN"]
+
+    def test_calibration_point_identity(self):
+        """At the calibration point (detent 127, no caps/MIDI/shelf) the estimate
+        reproduces the entered reading EXACTLY -- by construction, the whole
+        point of a one-point calibration."""
+        for cal in (1, 7, 123, 345, 600):
+            est = volts_est_cdV(self.t, cal, 127, 0, 0, 0, 0, 500, 0)
+            self.assertEqual(est, cal * 10, f"cal {cal} dV must read back exactly")
+            self.assertEqual(volts_fmt(est), "{}.{} V".format(cal // 10, cal % 10))
+
+    def test_level_monotonicity(self):
+        """Voltage is proportional to commanded amplitude: the estimate must be
+        monotone non-decreasing across the level detents (GAIN table is the
+        ladder; any inversion would be a firmware/table bug)."""
+        prev = -1
+        for lv in range(128):
+            est = volts_est_cdV(self.t, 200, lv, 0, 0, 0, 0, 500, 0)
+            self.assertGreaterEqual(est, prev, f"estimate inverted at detent {lv}")
+            prev = est
+        # endpoint sanity: detent 0 is the quietest rung, detent 127 full scale
+        self.assertLess(volts_est_cdV(self.t, 200, 0, 0, 0, 0, 0, 500, 0),
+                        volts_est_cdV(self.t, 200, 127, 0, 0, 0, 0, 500, 0))
+
+    def test_ceiling_never_raises_and_sub_cap_composes(self):
+        """A5/A7 composition order verbatim: caps only LOWER the estimate; the
+        owner ceiling applies first, the subsonic cap second (stricter wins)."""
+        base = volts_est_cdV(self.t, 300, 127, 0, 0, 0, 0, 500, 0)
+        for ci in range(8):
+            e = volts_est_cdV(self.t, 300, 127, 0, 0, ci, 0, 500, 0)
+            self.assertLessEqual(e, base, f"ceiling idx {ci} RAISED the estimate")
+            if self.t["CEIL_Q15"][ci] >= self.gain[127]:
+                self.assertEqual(e, base, "a ceiling at/above full scale must be inert")
+        # sub cap: composes AFTER the owner ceiling, value CEIL_Q15[2], never raises
+        e_sub = volts_est_cdV(self.t, 300, 127, 0, 0, 0, 1, 500, 0)
+        self.assertLessEqual(e_sub, base)
+        e_both = volts_est_cdV(self.t, 300, 127, 0, 0, 7, 1, 500, 0)
+        e_own = volts_est_cdV(self.t, 300, 127, 0, 0, 7, 0, 500, 0)
+        self.assertLessEqual(e_both, e_own, "sub cap must lower further, never raise")
+        # a HIGH owner ceiling (idx 7 near full scale) + sub => sub decides
+        if self.t["CEIL_Q15"][7] > self.t["CEIL_Q15"][2]:
+            self.assertLessEqual(e_both,
+                                 volts_est_cdV(self.t, 300, 127, 0, 0, 2, 1, 500, 0))
+
+    def test_midi_cc7_override_law(self):
+        """The engine's OWN latch semantics mirrored: override applies only while
+        latched AND in range; an out-of-range value falls back to the knob; the
+        panel seat still governs when the latch is off (EV_CLRL doctrine)."""
+        knob_lv, midi_lv = 100, 127
+        e_knob = volts_est_cdV(self.t, 150, knob_lv, 0, 0, 0, 0, 500, 0)
+        e_ovr = volts_est_cdV(self.t, 150, knob_lv, 1, midi_lv, 0, 0, 500, 0)
+        self.assertNotEqual(e_knob, e_ovr, "CC7 override must move the estimate")
+        self.assertEqual(e_ovr, volts_est_cdV(self.t, 150, midi_lv, 0, 0, 0, 0, 500, 0),
+                         "latched override == the knob seat at the same detent")
+        # out-of-range mailbox value: ignored (engine reads midi_lvl_ovr <= 127)
+        e_bad = volts_est_cdV(self.t, 150, knob_lv, 1, 999, 0, 0, 500, 0)
+        self.assertEqual(e_bad, e_knob, "ovr > 127 must fall back to the knob")
+        # latch OFF: mailbox value irrelevant even if present
+        e_off = volts_est_cdV(self.t, 150, knob_lv, 0, midi_lv, 0, 0, 500, 0)
+        self.assertEqual(e_off, e_knob)
+
+    def test_actrim_shelf_gating_and_bucket_law(self):
+        """Shelf engages ONLY when toggled AND sub-floor; the bucket law is the
+        part-1 ratified mapping (fx-1)/10 -- top SUBLOG rung 15.0 Hz lands on
+        bucket 14 (factor 191/256), NOT bucket 15. Above the floor: untouched."""
+        cal, lv = 256, 127
+        e_plain = volts_est_cdV(self.t, cal, lv, 0, 0, 0, 0, 500, 0)
+        # engaged + audible frequency => NO change (gating law)
+        self.assertEqual(volts_est_cdV(self.t, cal, lv, 0, 0, 0, 0, 500, 1), e_plain)
+        # disengaged + sub-floor => NO change
+        self.assertEqual(volts_est_cdV(self.t, cal, lv, 0, 0, 0, 0, 150, 0), e_plain)
+        # boundary: fx == FX_LO (20.0 Hz) is NOT sub-floor => untouched
+        self.assertEqual(volts_est_cdV(self.t, cal, lv, 0, 0, 0, 0, gt.FMIN_X10, 1), e_plain)
+        ac = self.t["ACTRIM_Q8"]
+        # every reachable SUBLOG rung: factor must match the ratified table entry
+        for rung in self.t["SUBLOG"]:
+            got = volts_est_cdV(self.t, cal, lv, 0, 0, 0, 0, rung, 1)
+            b = (rung - 1) // 10
+            expect = (e_plain * ac[b] + 128) >> 8
+            self.assertEqual(got, expect, f"rung {rung} bucket law broken")
+        # the disclosed top: 15.0 Hz => bucket 14 => 191/256 (-2.4 dB class)
+        self.assertEqual(ac[14], 191)
+        top = volts_est_cdV(self.t, cal, lv, 0, 0, 0, 0, 150, 1)
+        self.assertAlmostEqual(top / e_plain, 191 / 256, delta=0.005)
+        # monotone non-decreasing in frequency across the live range (physical:
+        # coupling sag shrinks as f rises toward the corner)
+        seq = [volts_est_cdV(self.t, cal, lv, 0, 0, 0, 0, r, 1)
+               for r in self.t["SUBLOG"]]
+        self.assertEqual(seq, sorted(seq), "shelf must be monotone in frequency")
+
+    def test_uncal_refusal_state(self):
+        """cal_dv == 0 is the refusal state: the estimator returns the sentinel
+        and the formatter prints UNCAL -- it NEVER guesses a number."""
+        self.assertEqual(volts_est_cdV(self.t, 0, 127, 1, 127, 7, 1, 10, 1), 0)
+        self.assertIn('"UNCAL"', APPC, "refusal string must exist in the formatter")
+
+    def test_overflow_bounds_audit(self):
+        """The 32-bit-divide claim, machine-checked over the WHOLE input domain:
+        numerator < 2^31, quotient <= 6000, displayed string <= 7 chars (the
+        caller buffers are >= 16; house discipline is <= 15 + NUL)."""
+        worst_num = 600 * 10 * self.gain[127] + self.gain[127] // 2
+        self.assertLess(worst_num, 2 ** 31)
+        for cal in (0, 1, 60, 345, 600):
+            for lv in range(0, 128, 13):
+                for ci in (0, 3, 7):
+                    for sub in (0, 1):
+                        for fx in (0, 10, 150, 199, 200, 2000):
+                            for act in (0, 1):
+                                est = volts_est_cdV(self.t, cal, lv, 0, 0, ci, sub, fx, act)
+                                self.assertLessEqual(est, 6000, "quotient bound blown")
+                                s = volts_fmt(est) if cal else "UNCAL"
+                                self.assertLessEqual(len(s), 7, f"display too wide: {s}")
+
+    def test_full_scale_display_string(self):
+        """600 dV entered + full level => '60.0 V' exactly (the range gate's
+        ceiling, readable on-page)."""
+        est = volts_est_cdV(self.t, 600, 127, 0, 0, 0, 0, 500, 0)
+        self.assertEqual(est, 6000)
+        self.assertEqual(volts_fmt(est), "60.0 V")
+
+
+class VoltsPageGuards(unittest.TestCase):
+    """Source guards for the B4 page: make silent drift loud. Everything here
+    binds literals/structure in app.c that the mirror above depends on."""
+
+    def test_page_appended_at_tail_with_rows_and_note(self):
+        self.assertIn("PG_ALIGN, PG_VOLTS, NPAGES };", APPC)
+        self.assertIn('{"VOLTS",     ROWS_VOLTS,', APPC)
+        self.assertIn('"EST FROM ONE CAL AT 50HZ"', APPC,
+                      "procedure note on-page (musician language, width-audited)")
+        i_volts = APPC.index('{"VOLTS",')
+        i_align = APPC.index('{"ALIGN",')
+        self.assertGreater(i_volts, i_align, "PAGES table order mirrors the enum")
+
+    def test_row_literals_and_seat_registry_binding(self):
+        self.assertIn('{"ESTIMATE", MRK_READ,  255, MFMT_VRMSEST, 0}', APPC)
+        self.assertIn('{"LEVEL",    MRK_KNOB, 1,   MFMT_DB,      0}', APPC)
+        self.assertIn('{"CAL 50HZ", MRK_SEAT, 3,   MFMT_CALDV,   0}', APPC)
+        self.assertIn('{"AC TRIM",  MRK_SEAT, 1,   MFMT_ACTRM,   0}', APPC)
+        # the seat rows bind the PART-1 registry slots verbatim (aux 3 = cal_dv,
+        # aux 1 = actrim) -- the dispatch branches must still carry those clamps
+        self.assertIn("} else if (row->aux == 3u) {                /* st_cal_dv: B4 decivolt entry */", APPC)
+        self.assertIn("if (v > 600) v = 600;", APPC)
+        self.assertIn("} else if (row->aux == 1u) {                /* st_actrim: B4 shelf toggle */", APPC)
+        self.assertIn("if (v > 1) v = 1;", APPC)
+
+    def test_mrk_read_is_append_only_and_refuses_edits(self):
+        m = re.search(r"enum \{ (MRK_KNOB = 0.*?)\};", APPC, re.S)
+        if m is None:
+            self.fail("row-kind enum not found in app.c")
+        body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
+        names = [tok.strip() for tok in body.split(",") if tok.strip()]
+        names = [re.sub(r"\s*=.*$", "", n).strip() for n in names]
+        self.assertEqual(names[:6], ["MRK_KNOB", "MRK_UI", "MRK_FIX", "MRK_FLAG",
+                                     "MRK_CELL", "MRK_SEAT"], "existing kinds unchanged")
+        self.assertEqual(names[6], "MRK_READ", "B4 kind appended at value 6")
+        # refusal by ABSENCE: ui_adjust must have no MRK_READ branch (the CALIB
+        # doctrine -- unknown kinds fall through and do nothing)
+        ua = APPC[APPC.index("static void ui_adjust"):APPC.index("static void ui_nav")]
+        self.assertNotIn("MRK_READ", ua, "ESTIMATE row must refuse edits structurally")
+
+    def test_formatter_append_only_and_disclosure_strings(self):
+        m = re.search(r"enum \{ (MFMT_DB = 0.*?)\};", APPC, re.S)
+        if m is None:
+            self.fail("formatter enum not found in app.c")
+        body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
+        names = [tok.strip() for tok in body.split(",") if tok.strip()]
+        names = [re.sub(r"\s*=.*$", "", n).strip() for n in names]
+        self.assertEqual(names[-4], "MFMT_KEYMAP", "part-1 tail intact (KEYMAP last of part 1)")
+        self.assertEqual(names[-3:], ["MFMT_VRMSEST", "MFMT_CALDV", "MFMT_ACTRM"],
+                         "B4 formatters appended after the part-1 tail")
+        self.assertIn('"UNCAL"', APPC)
+        self.assertIn('"SUB-20HZ TRIM IS A MODEL"', APPC,
+                      "approximation disclosure rides the note strip while engaged")
+        self.assertLessEqual(len("SUB-20HZ TRIM IS A MODEL"), 26)
+        self.assertLessEqual(len("EST FROM ONE CAL AT 50HZ"), 26)
+
+    def test_estimator_is_ui_rate_zero_isr_contact(self):
+        """The estimator is called from EXACTLY one place (the row formatter,
+        draw path) -- never from app_audio/block_update/the dispatch blocks."""
+        calls = [m.start() for m in re.finditer(r"st_vrms_est_cdV\(", APPC)]
+        self.assertEqual(len(calls), 2, "definition + one call site only")
+        callee_site = calls[1]
+        self.assertGreater(callee_site, APPC.index("static void st_row_value"),
+                           "the single call must live inside st_row_value")
+        audio_region = APPC[APPC.index("static void app_audio"):APPC.index("/* @ENGINE_END */")]
+        self.assertNotIn("st_vrms_est_cdV", audio_region)
+        # the publish itself is store-only, inside the UI-rate publish block
+        # (anchors: the publish walk starts at pub_inc and ends at the load
+        # telemetry line -- "t0 = fm1_ticks() - t0;" is unique to that block)
+        pub_region = APPC[APPC.index("pub_inc = e->inc;"):APPC.index("t0 = fm1_ticks() - t0;")]
+        self.assertIn("pub_mlact = e->ml_act ? 1u : 0u;", pub_region)
+        self.assertNotIn("pub_mlact = ", audio_region.replace("pub_mlact = e->ml_act ? 1u : 0u;", ""))
+
+    def test_poll_gate_includes_volts_while_running(self):
+        self.assertIn("(ui_page == PG_VOLTS && (pub_state & 1u))", APPC,
+                      "live estimate joins the 100 ms cadence WHILE RUNNING")
+
+    def test_persist_range_gates_cover_the_seats(self):
+        self.assertIn("if (r->cal_dv > 600u) return 0;", APPC)
+        self.assertIn("if (r->actrim > 1u) return 0;", APPC)
+        self.assertIn("r->cal_dv = st_cal_dv;", APPC)
+        self.assertIn("r->actrim = (uint8_t)st_actrim;", APPC)
+        self.assertIn("a->cal_dv != b->cal_dv", APPC, "settle-change detector watches cal")
+        self.assertIn("a->actrim != b->actrim", APPC)
+
+    def test_voice_split_public_surfaces(self):
+        """README describes the page in musician language; zero mechanism terms
+        on public surfaces (house voice-split law)."""
+        readme = (APP / "README.md").read_text(encoding="utf-8").lower()
+        self.assertIn("volts", readme, "the page must be introduced to players")
+        for banned in ("q8", "q15", "isr", "mailbox", "mrk_", "mfmt", "st_cal_dv",
+                       "st_actrim", "pub_mlact", "centivolt"):
+            self.assertNotIn(banned, readme, f"mechanism term '{banned}' leaked to README")
+        desc = META.get("description", "")
+        self.assertLessEqual(len(desc), 280, "app.json description budget preserved")
+
+
+class B4VoltsLockstep(unittest.TestCase):
+    """BOTH files read (b5 lockstep precedent): every T4_*/B4_END_MS constant in
+    bwave_probes.py must match the actual event in z-b4_volts.txt, and the two
+    multi-detent walks must obey the FOLD RULE (spaced SINGLE detents). Edit
+    together, always -- a moved timestamp without the probe (or vice versa)
+    fails HERE first, loudly."""
+
+    def _script_events(self):
+        events = {}
+        order = []
+        for line in (SCRIPTS / "z-b4_volts.txt").read_text(encoding="utf-8").splitlines():
+            code = line.strip()
+            if not code or code.startswith("#"):
+                continue
+            code = code.split("#", 1)[0].strip()
+            if not code:
+                continue
+            toks = code.split()
+            t = int(toks[0])
+            kind = toks[1]
+            payload = tuple(toks[2:])
+            events[t] = (kind, payload)
+            order.append((t, kind, payload))
+        return events, order
+
+    def setUp(self):
+        self.probe_src = (SCRIPTS / "bwave_probes.py").read_text(encoding="utf-8")
+        self.consts = dict(re.findall(r"^(T4_\w+|B4_END_MS) = (\d+)", self.probe_src, re.M))
+        self.events, self.order = self._script_events()
+
+    def want(self, name):
+        self.assertIn(name, self.consts, f"{name} missing from probe constants")
+        return int(self.consts[name])
+
+    def test_every_t4_constant_pins_a_real_event(self):
+        checks = {
+            "T4_TRIGGER": ("btn", ("12",)),
+            "T4_MENU_OPEN": ("btn", ("3",)),
+            "T4_WRAP_HOP": ("enc", ("5", "-1")),
+            "T4_CAL_START": ("enc", ("3", "1")),
+            "T4_CAL_END": ("enc", ("3", "1")),
+            "T4_LVL_START": ("enc", ("3", "-1")),
+            "T4_LVL_END": ("enc", ("3", "-1")),
+            "T4_TRIM_TOG": ("enc", ("3", "1")),
+            "T4_MENU_CLOSE": ("btn", ("3",)),
+            "T4_STOP": ("btn", ("12",)),
+        }
+        for name, (kind, payload) in checks.items():
+            t = self.want(name)
+            self.assertEqual(self.events.get(t), (kind, payload),
+                             f"{name}={t} ms does not carry {kind} {payload}")
+        ends = [t for t, (k, _) in self.events.items() if k == "end"]
+        self.assertEqual(ends, [self.want("B4_END_MS")],
+                         "the script must END exactly at B4_END_MS")
+
+    def test_fold_rule_both_walks_are_spaced_single_detents(self):
+        ts = sorted(self.events)
+        cal_walk = [t for t in ts if self.events[t] == ("enc", ("3", "1"))
+                    and self.want("T4_CAL_START") <= t <= self.want("T4_CAL_END")]
+        self.assertEqual(len(cal_walk), 25, "CAL entry = TWENTY-FIVE single detents (+1 dV each)")
+        gaps = [b - a for a, b in zip(cal_walk[:-1], cal_walk[1:])]
+        self.assertTrue(all(g >= 200 for g in gaps), f"CAL detents spaced >=200 ms: {gaps}")
+        lvl_walk = [t for t in ts if self.events[t] == ("enc", ("3", "-1"))
+                    and self.want("T4_LVL_START") <= t <= self.want("T4_LVL_END")]
+        self.assertEqual(len(lvl_walk), 6, "LEVEL walk = SIX single detents down (100 -> 94)")
+        gaps = [b - a for a, b in zip(lvl_walk[:-1], lvl_walk[1:])]
+        self.assertTrue(all(g >= 200 for g in gaps), f"LEVEL detents spaced >=200 ms: {gaps}")
+
+    def test_menu_toggle_bookkeeping_and_story_shape(self):
+        b3 = sorted(t for t, (k, p) in self.events.items() if k == "btn" and p == ("3",))
+        self.assertEqual(len(b3), 2, "menu opened/closed exactly once each (tracked pair)")
+        self.assertEqual(b3, [self.want("T4_MENU_OPEN"), self.want("T4_MENU_CLOSE")])
+        shots = sorted(t for t, (k, _) in self.events.items() if k == "shot")
+        self.assertEqual(len(shots), 6, "six gallery frames A..F across the story beats")
+        # monotonic timeline
+        self.assertEqual(sorted(self.events), list(self.events), "script monotonic in time")
+        # the wrap hop lands ONE detent before the tail's page enum grows again:
+        # MAIN(0) backwards == PG_VOLTS == NPAGES-1 under the LIVE enum (NPAGES-trap law)
+        m = re.search(r"enum \{ PG_MAIN = 0,(.*?)NPAGES \}", APPC, re.S)
+        if m is None:
+            self.fail("page enum not found")
+        npages = len([tok for tok in re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S).split(",")
+                      if tok.strip()]) + 1
+        self.assertIn("PG_VOLTS", APPC)
+        self.assertEqual(npages, 17, "B4 made the table SEVENTEEN pages (live parse)")
+        # probe windows must sit inside their phases (no window may straddle an event)
+        self.assertLess(self.want("T4_CAL_START"), self.want("T4_CAL_END"))
+        self.assertLess(self.want("T4_LVL_START"), self.want("T4_LVL_END"))
+        self.assertLess(self.want("T4_CAL_END"), self.want("T4_LVL_START"),
+                        "CAL walk completes before the LEVEL walk begins")
+        self.assertLess(self.want("T4_LVL_END"), self.want("T4_TRIM_TOG"),
+                        "LEVEL walk settles before the trim toggle")
+        self.assertLess(self.want("T4_TRIM_TOG"), self.want("T4_MENU_CLOSE"))
+        self.assertGreater(self.want("B4_END_MS"), self.want("T4_STOP") + 3500,
+                           "silent tail >= 3.5 s for the settle+silenGed writer")
+
+
 def cents_oob(band_idx, cents):
     """Helper: True when the ISO centre sits outside the ratified instrument band."""
     return cents[band_idx] < gt.FMIN_X10 or cents[band_idx] > gt.FMAX_X10

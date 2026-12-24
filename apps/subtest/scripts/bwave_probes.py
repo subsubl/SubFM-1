@@ -34,6 +34,17 @@ Suites:
        SEMITRIM-derived relative move and is measurably distant from every
        table-snap candidate for that key; STOP lands on exact zero and holds
        through the silent tail where the schema-2 writer commits.
+  b4 : VOLTS PAGE + VRMS ESTIMATOR (B4) — boot silence holds with the estimator
+       present; the tone NEVER stops across the whole VOLTS session (open, wrap
+       hop, calibration entry, level walk, trim toggle, close); the frequency
+       seat is stable in four windows (no VOLTS operation touches it); CAL
+       entry leaves the audio untouched within 0.3 dB (UI seat, never the path);
+       the LEVEL walk from the VOLTS page rides the glide (C5 < 512 LSB) and
+       lands on the committed GAIN-table prediction for detents 100->94 within
+       1.0 dB (the row IS the canonical level seat -- proven by measurement);
+       the AC TRIM toggle changes NOTHING audible (gated shelf + UI-only
+       estimator); STOP lands on exact zero and holds >= 3.5 s -- the window
+       where the settle+silenGed writer commits cal_dv/actrim.
 Stdlib + numpy only. Exit 0 = all checks pass.
 """
 import argparse
@@ -83,6 +94,19 @@ T5_CHR_KEY = 13200     # keys 0x1000000: bit 24 under CHROMATIC -> snap to C2
 T5_NUDGE_KEY = 15900   # keys 0x80: bit 7 under RESTORED ANCHORS -> trim nudge (-3 st)
 T5_STOP = 17100        # btn 12: bounded release ramp to EXACT zero (P4 law)
 B5_END_MS = 20600      # end: silent tail feeds the settle+silenGed settings writer
+
+# --- B4 timeline constants: PINNED by tests/test_bwave_features.py against z-b4_volts.txt ---
+T4_TRIGGER = 6000     # btn 12: PLAY from cold boot (leading samples MUST be exact zeros)
+T4_MENU_OPEN = 7000   # btn 3: menu OPEN (toggle 1) -- sound keeps running (house law)
+T4_WRAP_HOP = 7400    # enc 5 -1: backward wrap MAIN(0) -> VOLTS(16), ONE hop (newest-neighbour law)
+T4_CAL_START = 9200   # first CAL detent of TWENTY-FIVE spaced single detents (+1 dV each)
+T4_CAL_END = 15200    # 25th detent: st_cal_dv = 25 (2.5 V entered)
+T4_LVL_START = 16400  # first LEVEL detent of SIX spaced single detents DOWN (100 -> 94)
+T4_LVL_END = 17650    # 6th detent: the SAME canonical level seat, glide-mediated (C5)
+T4_TRIM_TOG = 19200   # enc 3 1: AC TRIM OFF -> ON -- NOTHING audible may change (gated shelf)
+T4_MENU_CLOSE = 20000 # btn 3: menu CLOSE (toggle 2) -- sound STILL running
+T4_STOP = 21000       # btn 12: bounded release ramp to EXACT zero (P4 law)
+B4_END_MS = 25000     # end: >=3.5 s silent tail -- settle+silenGed writer commits cal_dv/actrim
 
 
 def _read_stereo(path):
@@ -438,10 +462,139 @@ def probes_b5(P, x, spread):  # noqa: N803 (house letter)
     return P.done()
 
 
+def probes_b4(P, x, spread):  # noqa: N803 (house letter)
+    """B4 VOLTS page + Vrms estimator, measured on the REAL z-b4_volts.txt render.
+
+    The estimator lives ENTIRELY outside the audio path (UI-rate formatter only),
+    so the physics burden here is a three-sided pincer:
+      (1) every VOLTS-page operation leaves the AUDIO untouched -- calibration
+          entry, trim toggle and page hops produce NO audible artefact (the
+          refusal/gating laws made measurable);
+      (2) the ONE operation that legitimately moves sound (the LEVEL walk from
+          the VOLTS page) rides the glide (C5 sample-delta floor) and lands
+          EXACTLY on the committed GAIN-table prediction for detent 94 vs 100
+          (calibrated-estimator differential: the row drives the same canonical
+          seat as everywhere else -- one level channel, proven by measurement);
+      (3) STOP lands on EXACT zero and HOLDS through a >= 3.5 s silent tail --
+          the window in which the settle+silenGed schema-2 writer commits the
+          record carrying cal_dv=25 / actrim=1 (host-log witness recorded in
+          the ladder at render time).
+    Frequency stability across the whole session proves no VOLTS operation ever
+    touched the frequency seat (LADDER[61] rung held to the estimator budget)."""
+
+    # 0. estimator selftest: synthetic half-scale 97.0 Hz sine (same discipline as b5)
+    nsyn = int(0.8 * FS)
+    tsyn = np.arange(nsyn) / FS
+    f_self = freq_est(16384.0 * np.sin(2.0 * math.pi * 97.0 * tsyn), 0, 800)
+    P.check("selftest.freq_estimator", abs(f_self - 97.0) / 97.0 <= 0.002,
+            f"synthetic 97.0 Hz measured {f_self:.3f} Hz (budget 0.2%)")
+
+    # 1. boot silence holds with the VOLTS page + estimator present: EXACT zeros up
+    #    to 100 ms before the trigger; the half-buffer attack pre-roll is pinned as
+    #    bounded instead of hidden (hello-render parity, same as b5 check 1).
+    i_safe = int((T4_TRIGGER - 100) * FS / 1000)
+    head_max = float(np.max(np.abs(x[:i_safe]))) if i_safe else 0.0
+    P.check("boot_silence.holds", head_max == 0.0,
+            f"max|sample| before {T4_TRIGGER-100} ms = {head_max:.1f} (EXACT zeros required)")
+    i_trig = int(T4_TRIGGER * FS / 1000)
+    pre = x[max(0, i_safe):i_trig]
+    nz_pre = int(np.nonzero(pre)[0].size)
+    P.check("boot.pre_roll_bounded", nz_pre <= 300,
+            f"{nz_pre} pre-roll samples inside the last 100 ms before trigger "
+            f"(<= 300 = one half-buffer of attack onset; hello-render parity)")
+
+    # 2. menu sound continuity (house law): the tone NEVER stops across open ->
+    #    wrap-hop -> CAL entry -> level walk -> trim toggle -> close. Deepest
+    #    128-sample block stays clearly audible even mid level-walk.
+    r_menu = block_rms_min(x, T4_MENU_OPEN, T4_MENU_CLOSE + 500)
+    db_menu = 20 * math.log10(max(r_menu, 1e-9) / 32768.0)
+    P.check("menu.sound_continuity", db_menu > -35.0,
+            f"deepest block during the whole VOLTS session = {db_menu:.1f} dBFS "
+            f"(tone never stopped for any page operation)")
+
+    # 3. frequency-seat stability: the default seat KN[0]=61 -> LADDER[61] rung,
+    #    measured in FOUR windows (post-trigger, post-CAL, post-level-walk,
+    #    post-trim). NONE of the VOLTS operations may move it -- the estimator
+    #    reads the command domain, it never writes it.
+    f_exp = LADDER[61] / 10.0
+    for label, (w0, w1) in (
+            ("baseline", (T4_TRIGGER + 600, T4_TRIGGER + 950)),
+            ("post_cal_entry", (T4_CAL_END + 200, T4_CAL_END + 550)),
+            ("post_level_walk", (T4_LVL_END + 450, T4_LVL_END + 800)),
+            ("post_trim_toggle", (T4_TRIM_TOG + 200, T4_TRIM_TOG + 550))):
+        f_m = freq_est(x, w0, w1)
+        P.check(f"freq_stability.{label}", f_m > 0 and abs(f_m - f_exp) / f_exp <= 0.005,
+                f"measured {f_m:.2f} Hz vs LADDER[61] rung {f_exp:.2f} Hz (budget 0.5%)")
+
+    # 4. CAL entry produced NO audible artefact: the 25-detent calibration walk
+    #    touches st_cal_dv only (UI seat). RMS before/during/after must agree
+    #    within a hair -- any step would mean the seat leaked into the audio path.
+    r_pre_cal = rms_db(x, T4_CAL_START - 600, T4_CAL_START - 100)
+    r_mid_cal = rms_db(x, T4_CAL_START + 2500, T4_CAL_START + 3000)
+    r_post_cal = rms_db(x, T4_CAL_END + 200, T4_CAL_END + 600)
+    drift = max(abs(r_mid_cal - r_pre_cal), abs(r_post_cal - r_pre_cal))
+    P.check("cal_entry.audio_untouched", drift <= 0.3,
+            f"RMS drift across the 25-detent CAL walk = {drift:.3f} dB "
+            f"(<= 0.3 dB: calibration is a UI seat, the audio path never sees it)")
+
+    # 5. LEVEL walk from the VOLTS page: THE one legitimate sound change.
+    #    (a) glide discipline: max sample-delta across every detent window stays
+    #        under the 512 LSB JUMP floor (C5 -- nothing is ever stepped in);
+    #    (b) landing accuracy: the measured RMS drop matches the committed
+    #        GAIN-table prediction gain_dbfs(100) - gain_dbfs(94) within 1.0 dB
+    #        (differential method -- chain offsets cancel; calibrated estimator).
+    d_walk = max_abs_delta(x, T4_LVL_START - 100, T4_LVL_END + 400)
+    P.check("level_walk.glide_c5", d_walk < 512.0,
+            f"max sample-delta across the 6-detent walk = {d_walk:.0f} LSB "
+            f"(< 512 JUMP floor -- every step rode the glide)")
+    r_lvl_pre = rms_db(x, T4_CAL_END + 700, T4_CAL_END + 1100)
+    r_lvl_post = rms_db(x, T4_LVL_END + 500, T4_LVL_END + 900)
+    exp_drop = gain_dbfs(100) - gain_dbfs(94)
+    got_drop = r_lvl_pre - r_lvl_post
+    P.check("level_walk.lands_on_table", abs(got_drop - exp_drop) <= 1.0,
+            f"measured drop {got_drop:.2f} dB vs GAIN-table prediction {exp_drop:.2f} dB "
+            f"(detents 100->94, budget 1.0 dB -- the VOLTS LEVEL row IS the canonical seat)")
+
+    # 6. AC TRIM toggle: NOTHING audible may change. At the default frequency
+    #    (far above the 20.0 Hz floor) the shelf is gated OFF by construction,
+    #    and the estimator never writes the audio path anyway. Both sides of the
+    #    toggle must agree in RMS AND frequency within tight budgets.
+    r_tr_pre = rms_db(x, T4_TRIM_TOG - 500, T4_TRIM_TOG - 100)
+    r_tr_post = rms_db(x, T4_TRIM_TOG + 150, T4_TRIM_TOG + 550)
+    f_tr_pre = freq_est(x, T4_TRIM_TOG - 500, T4_TRIM_TOG - 100)
+    f_tr_post = freq_est(x, T4_TRIM_TOG + 150, T4_TRIM_TOG + 550)
+    P.check("trim_toggle.audio_untouched",
+            abs(r_tr_post - r_tr_pre) <= 0.3 and abs(f_tr_post - f_tr_pre) / max(f_tr_pre, 1e-9) <= 0.005,
+            f"RMS {r_tr_pre:.2f}->{r_tr_post:.2f} dB, freq {f_tr_pre:.2f}->{f_tr_post:.2f} Hz "
+            f"(gated shelf + UI-only estimator: the toggle is silent by law)")
+
+    # 7. STOP lands on EXACT zero and HOLDS: bounded release ramp (P4), then a
+    #    silence that lasts at least until the scripted END -- the window the
+    #    settle+silenGed writer needs to commit cal_dv=25 / actrim=1.
+    i_stop = int((T4_STOP + 150) * FS / 1000)      # +150 ms: ramp fully landed
+    tail = x[i_stop:]
+    tail_max = float(np.max(np.abs(tail))) if tail.size else 0.0
+    P.check("stop.tail_exact_zero", tail_max == 0.0 and tail.size > 0,
+            f"max|sample| over [{T4_STOP+150} ms .. end] = {tail_max:.1f} "
+            f"({tail.size} samples of EXACT zero -- P4 landing, never a cut)")
+    tail_ms = tail.size / FS * 1000.0
+    P.check("persist.tail_window", tail_ms >= 3500.0,
+            f"silent tail = {tail_ms:.0f} ms >= 3500 ms (settle+silenGed writer "
+            f"commits the schema-2 record carrying the B4 seats)")
+
+    # 8. render span witness: the script's END fits inside the WAV with the
+    #    house 10 ms frame-quantization budget.
+    span_ms = len(x) / FS * 1000.0
+    P.check("render.span_witness", span_ms >= B4_END_MS - 10.0,
+            f"WAV spans {span_ms:.0f} ms >= scripted END {B4_END_MS} ms - 10 ms quantization budget")
+
+    return P.done()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
-    ap.add_argument("--suite", required=True, choices=("b1", "b5"))
+    ap.add_argument("--suite", required=True, choices=("b1", "b4", "b5"))
     args = ap.parse_args()
     x, spread, rate = _read_stereo(args.wav)
     if rate != FS:
@@ -449,6 +602,8 @@ def main():
     p = P()
     if args.suite == "b1":
         rc = probes_b1(p, x, spread)
+    elif args.suite == "b4":
+        rc = probes_b4(p, x, spread)
     elif args.suite == "b5":
         rc = probes_b5(p, x, spread)
     sys.exit(rc)

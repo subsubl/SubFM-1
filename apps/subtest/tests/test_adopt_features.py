@@ -851,10 +851,11 @@ class A6RoomModes(unittest.TestCase):
 
     # ---- (3) source guards: append-only law, session-only choice, zero audio contact ----
     def test_page_appended_never_inserted(self):
-        # A7 appended PG_SUB, A4 appended PG_CTA, A3 appended PG_ALIGN -- the append-only
-        # law survives every grow (pin refreshed for the A3 tail, contents unchanged)
-        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };", APPC,
-                      "ROOM/SUB/CTA/ALIGN sit at the TAIL (persisted ui_page 0..15 keep meaning)")
+        # A7 appended PG_SUB, A4 appended PG_CTA, A3 appended PG_ALIGN, B4 appended
+        # PG_VOLTS -- the append-only law survives every grow (pin refreshed for the
+        # B4 tail in the SAME commit as the enum grow; contents of 0..16 unchanged)
+        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, NPAGES };", APPC,
+                      "ROOM/SUB/CTA/ALIGN/VOLTS sit at the TAIL (persisted ui_page 0..16 keep meaning)")
         i = APPC.index('{"ROOM",')
         j = APPC.index('{"CRAWL",')
         self.assertGreater(i, j, "ROOM entry physically after CRAWL in the PAGES table")
@@ -863,6 +864,8 @@ class A6RoomModes(unittest.TestCase):
         m = APPC.index('{"ALIGN",')
         l = APPC.index('{"CTA",')
         self.assertGreater(m, l, "ALIGN entry physically after CTA (append order kept)")
+        v = APPC.index('{"VOLTS",')
+        self.assertGreater(v, m, "VOLTS entry physically after ALIGN (B4 append order kept)")
 
     def test_dims_session_only_never_persisted(self):
         # documented choice: dims are session input; flags byte saturated; B-wave
@@ -1292,8 +1295,10 @@ class A4CtaBursts(unittest.TestCase):
                       "window widened past the glide-disclosure comment mass)")
 
     def test_page_tail_append_order(self):
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };",
-                      APPC, "PG_ALIGN appended after PG_CTA (persisted ui_page 0..15 keep meaning)")
+        # AUTHORIZED DRIFT 2026-12-24 (B4): PG_VOLTS appended at the tail in the same
+        # commit as this literal refresh; pages 0..16 keep their ratified meanings.
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, NPAGES };",
+                      APPC, "PG_VOLTS appended after PG_ALIGN (persisted ui_page 0..16 keep meaning)")
         self.assertIn('{"CTA",       ROWS_CTA,', APPC)
         self.assertIn('"Study set, not conformance"', APPC,
                       "R10 honesty doctrine rides the page note")
@@ -1487,7 +1492,7 @@ class A3PhaseAlignment(unittest.TestCase):
         self.assertIn('{"DELAY",     MRK_CELL, 4, MFMT_PHDLY, 0}', APPC)
         self.assertIn("row->aux == 8 ? flg_rest : flg_ph_arm", APPC,
                       "dispatch chain now eleven mailboxes")
-        self.assertIn("PG_ALIGN, NPAGES };", APPC, "page appended at the tail")
+        self.assertIn("PG_VOLTS, NPAGES };", APPC, "page appended at the tail (B4; A3's ALIGN no longer last)")
         self.assertIn('"C = 343 M/S - FLAT BAR CANCELS"', APPC,
                       "convention + hunt target ON the page note (mission text verbatim)")
         self.assertIn("case PG_ALIGN:", APPC, "glyph dispatch wired")

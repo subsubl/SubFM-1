@@ -14,7 +14,11 @@
 #    5600 shot A   MAIN page, tone running (unarmed baseline for the suite)
 #    6000 btn 8    HOME -- linear fade to exact zero (isolation; probe checks tails)
 #    7200 btn 3    menu OPEN   (toggle 1: closed->open)
-#    7600 enc 5 -1 BACKWARD WRAP hop: page 0 -> 15 (ALIGN) -- append-order law, exercised
+#    7600 enc 5 -1 BACKWARD WRAP hop #1: page 0 -> 16 (VOLTS, the B4-appended tail)
+#    7850 enc 5 -1 BACKWARD WRAP hop #2: page 16 -> 15 (ALIGN) -- the append-only law
+#                  exercised LIVE twice: MAIN's backwards neighbour IS the newest tail
+#                  slot, so reaching ALIGN now takes TWO spaced single detents (the
+#                  z-a4 two-hop precedent, one grow later). B4 AUDIT 2026-12-24.
 #    8000 shot B   ALIGN defaults: TOOL OFF / OFFSET 0 deg / DELAY 0 ms; bar FULL (honest
 #                  "identical legs, nothing cancelling"); strip "0 MS = 0.00 M = 0.0 FT"
 #    8600 enc 3 1  arm TOOL (row 0 flag) while STOPPED -> silent latch, flg_ph_arm=1
@@ -44,6 +48,7 @@
 6000 btn 8
 7200 btn 3
 7600 enc 5 -1
+7850 enc 5 -1
 8000 shot B-align-defaults
 8600 enc 3 1
 9000 shot C-tool-armed

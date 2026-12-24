@@ -1934,6 +1934,113 @@ note widths) and BOTH-FILES timeline pins for the b5 constants. Suites: 244 OK
 (subtest) + 113 OK (repo); gen_tables --check OK. Image 87,312 B (+1,136 vs
 baseline; tables + dispatch + rows), RAM/pool unchanged, FM-1_650 intact.
 
+### 20.3 B4 — VOLTS page: one-point multimeter calibration + Vrms estimate readout
+
+**Design decision (builder's call, ratified here).** The part-1 seat registry
+reserved `st_cal_dv` (aux 3) and `st_actrim` (aux 1) for exactly this commit; B4
+consumes them WITHOUT schema growth — no new persisted fields, no new seat
+machinery. One new PAGE appended at the enum tail (`PG_VOLTS`, NPAGES 16→17;
+persisted ui_page 0..16 keep their meaning), four rows at the 32 px pitch (IMD
+precedent: rows fill the page, no glyph):
+
+- **ESTIMATE** — kind `MRK_READ` (appended to the row-kind enum at value 6,
+  APPEND-ONLY): a LIVE READOUT with NO `ui_adjust` branch — edits refuse by
+  absence, the CALIB-page refusal doctrine verbatim. Unlike `MRK_FIX` its value
+  keeps the normal row colour: it is information that moves, not a muted label.
+- **LEVEL** — the SAME `MRK_KNOB aux 1` canonical seat the TONE page uses
+  (exact commanded dBFS beside the estimate; one level channel, proven by
+  measurement in the b4 suite, check `level_walk.lands_on_table`).
+- **CAL 50HZ** — `MRK_SEAT aux 3`: one-time multimeter entry, step 1 dV, gate
+  mx 600 (60.0 V ceiling, range layer refuses out-of-band records loudly).
+- **AC TRIM** — `MRK_SEAT aux 1`: modeled <20 Hz coupling shelf OFF/ON.
+
+**Estimator model (command domain, integer-only, UI rate).**
+`est_cdV = cal_dv * 10 * g_eff / GAIN[127]`, where `g_eff` mirrors the engine's
+OWN level composition order verbatim: CC7 latch (`pub_mlact && midi_lvl_ovr <=
+127`) → A5 ceiling (`flg_ceil & 7`, stricter wins) → A7 subsonic cap
+(`CEIL_Q15[2]`). At the calibration point (detent 127, no caps, no MIDI) the
+estimate equals `cal_dv * 10` EXACTLY — the entered reading reproduced BY
+CONSTRUCTION. Units: centivolts, displayed one-decimal ("12.3 V", max "60.0 V").
+`cal_dv == 0` is the UNCAL REFUSAL state: the formatter prints "UNCAL" and
+never guesses. Transient envelope ramps are deliberately NOT tracked (disclosed
+limitation: a commanded-level estimate, not an oscilloscope).
+
+**Overflow audit (machine-verified, mirrored in-suite over the whole domain):**
+cal_dv ≤ 600, g_eff ≤ 32767 ⇒ numerator ≤ 600*10*32767 + 16383 = 196,618,383
+< 2^31; quotient ≤ 6000 fits uint32; the u64 product is CAST DOWN before the
+divide so the division stays 32-BIT (the A3-proved `__udivdi3` ban forbids 64-bit
+DIVISION, not 64-bit MULTIPLY — same saturate-wide/divide-narrow discipline as
+the A3 nul-meter). Shelf stage: 6000*256+128 = 1,536,128, trivially bounded.
+
+**ACTRIM shelf application + bucket mapping.** Applied ONLY when engaged AND
+`fx < FX_LO` (20.0 Hz — reachable solely through the A7 SUBLOG ladder). Bucket
+law ratified against part-1's own disclosure text: `b = (fx_x10 - 1) / 10`, so
+bucket 0 covers 0.1..1.0 Hz and the TOP rung 15.0 Hz lands on bucket 14 →
+factor 191/256 = −2.4 dB, exactly the invariant-gated `actrim_top_reachable_sane`
+entry (a plain `fx/10` floor would land 15.0 Hz on bucket 15 and contradict the
+ratified text — caught during implementation, fixed before commit). Buckets
+15..19 are monotone reserves, unreachable. The approximation is stated ON-PAGE:
+while the trim is engaged the note strip reads "SUB-20HZ TRIM IS A MODEL"
+(width-audited, keymap-clamp-disclosure precedent); base note names the
+procedure ("EST FROM ONE CAL AT 50HZ").
+
+**Concurrency law.** The estimator runs at UI rate inside the row formatter —
+ZERO ISR contact, ZERO sample-path effect (proved structurally in-suite:
+exactly one call site, inside `st_row_value`; audio region clean). The CC7 latch
+needed publishing: `pub_mlact` is a DEDICATED volatile store (A3 stores-only
+precedent) rather than a pub_state bit append — the schema-2 suite pins the
+pub_state expression verbatim, and a dedicated store keeps that contract
+byte-intact. The VOLTS page joins the existing 100 ms slow-poll cadence WHILE
+RUNNING (TONE-page precedent) so the live estimate tracks frequency/CC7 changes
+that do not dirty the UI themselves.
+
+**Frozen-contract coherence fixes riding THIS commit (first page append).**
+The NPAGES-trap audit re-derived every navigation-dependent surface under the
+live enum (17 pages): tail-literal guards refreshed with authorization comments
+(test_p1_features.py::test_enum_tail_is_fifteen_pages, test_adopt_features.py
+x3); z-a3's single backward-wrap hop became TWO spaced detents (0→16→15, the
+z-a4 precedent one grow later); z-a4's TWO-hop CTA walk became THREE
+(0→16→15→14, pinned 8600 event preserved, all downstream timestamps untouched);
+menu_tour's retired "15+1=16=0 (mod 16)" wrap beat re-derived as a seventeen-
+page leg WITH a new VOLTS shot beat (Z @35550) and the close/finale re-timed
+(U @36150, end @36600) — SHOT_INTENT follows (the stale 35700 entry DELETED,
+not left to pass by absence). README: the stale "sixteen pages" control-table
+cell de-numbered; VOLTS guide section added in musician language (both voice-
+split ban-lists honored, verified in-suite). All frozen baselines held: hello
+render sha256 0c3bee8e… INVARIANT; z-b1 regression render f0694933…c54
+BYTE-IDENTICAL; z-b5 determinism a5074121…90bf5 BYTE-IDENTICAL (both re-rendered
+post-append and probe-verified).
+
+**Proof ladder (verbatim-condensed).** `scripts/z-b4_volts.txt` (naming law:
+sorts AFTER hello.txt; acceptance pick intact): trigger → menu open → ONE
+backward wrap hop onto VOLTS (newest-neighbour law) → UNCAL refusal witnessed →
+25 spaced single detents enter cal_dv=25 (fold rule) → ESTIMATE flips live →
+6-detent LEVEL walk (canonical seat, glide) → AC TRIM toggle (note-strip
+disclosure; NOTHING audible changes — gated shelf + UI-only estimator) → close
+→ STOP → ≥3.5 s silent tail where the settle+silenGed writer commits
+cal_dv=25/actrim=1 (host-log witness: "settings 0 saved (20 B)" @21201 ms,
+identical across both renders). Determinism: double-render BYTE-EQUAL, sha256
+`f27eae9edae10ac2c5399fca2519ae40203f10430e1ff3978f7054998f44b46d` ×2, render
+logs identical. Probes `bwave_probes.py --suite b4` on the real render:
+**15/15 PASS** — selftest 97.000 Hz; boot exact zeros (150-sample pre-roll
+bounded, hello parity); menu continuity −22.7 dBFS deepest block; frequency
+seat 60.40 Hz in ALL FOUR windows vs LADDER[61] (0.5% budget); CAL-entry RMS
+drift 0.027 dB (≤0.3); LEVEL-walk glide delta 88 LSB (<512 JUMP floor) and
+measured drop 2.28 dB vs GAIN-table prediction 2.27 dB (≤1.0); trim toggle
+silent (RMS −15.48→−15.48, freq 60.40→60.40); stop tail EXACT zero over
+169,621 samples; tail window 3846 ms ≥ 3500; span witness 24996 ms ≥ END−10.
+Suites: **263 OK (subtest: +19 = VrmsEstimateMirror 8 + VoltsPageGuards 8 +
+B4VoltsLockstep 3) + 113 OK (repo)**; gen_tables --check OK (no new tables —
+the estimator consumes the part-1 generated ACTRIM_Q8/GAIN/CEIL_Q15 verbatim).
+Budget attribution vs the 87,312-B baseline: image **87,872 B (+560**: page +
+rows + formatters + estimator + publish**)**, RAM .data+.bss **27,104 B —
+reported UNCHANGED by the budget tool across both builds** (the dedicated
+`pub_mlact` store is a 4-byte .bss addition absorbed within the tool's reported
+granularity; stated as-measured, not explained away), pool 42,240 B
+unchanged**. Package 612,263 B identity FM-1_650 (sha moved with content, as
+any code change does); version stays 0.3; app.json description 263 ≤ 280
+preserved; no tag/release acts.
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

@@ -1,0 +1,89 @@
+# =====================================================================================================
+# SUBTEST B-WAVE PROOF SCRIPT -- B4: the VOLTS page + Vrms estimator (feat/subtest-bwave part 2).
+# House script rules (learned the hard way across A4/A7/B1/B5 -- every one honored here):
+#   * ENCODER FOLD RULE: ONE detent per drain. Every multi-step walk below is a series of
+#     SPACED SINGLE-DETENT events (>=250 ms apart). Bulk magnitudes fold to +/-1 and lie.
+#   * MENU TOGGLES ARE TRACKED: btn 3 open/close pairs counted in comments; every press's
+#     effect stated. An untracked toggle once sent a "flip" to the play-layer level knob.
+#   * Sound never stops for the menu (house law) -- the tone keeps sounding across open,
+#     navigate, calibrate, level-walk and close, so the probes can measure CONTINUITY.
+#   * Page navigation by KNOB4 backward hop exercises the append-only wrap law LIVE for the
+#     B4 slot itself: MAIN(0) -> KNOB4 -1 -> wraps to the LAST page = VOLTS(16), ONE hop.
+#     (z-a3 needed TWO hops and z-a4 THREE to reach their pages once VOLTS became the
+#     tail -- VOLTS is the newest neighbour, so one hop IS the law here.)
+# Story: trigger the ratified SINE at the default seats, shot, OPEN the menu (sound keeps
+#   running), ONE backward hop lands on VOLTS -- factory state: ESTIMATE refuses with
+#   "UNCAL" (the refusal state: it never guesses a number it did not calibrate), LEVEL
+#   carries the exact commanded dBFS beside it. Walk the cursor to CAL 50HZ and enter a
+#   twenty-five-detent calibration (fold rule: 25 spaced single detents, +1 dV each ->
+#   st_cal_dv = 25 = 2.5 V, as if read off a multimeter at the speaker terminals). The
+#   ESTIMATE row flips live from "UNCAL" to a scaled volts readout -- the owner's own
+#   measurement, not a guess. Then a six-detent LEVEL walk DOWN from the VOLTS page proves
+#   the row drives the SAME canonical level seat as everywhere else (one glide-mediated
+#   channel; the estimate rescales on screen while the audio eases down -- C5). Then the
+#   AC TRIM toggle ON: the note strip flips to the approximation disclosure ("SUB-20HZ
+#   TRIM IS A MODEL") -- and NOTHING audible changes, because at the sounding frequency
+#   (default seats, far above the 20 Hz floor) the shelf is gated OFF by construction and
+#   the estimator lives entirely outside the audio path. Close the menu (sound still
+#   running), shot, STOP: bounded release ramp to EXACT zero, then a >=3.5 s silent tail
+#   where the settle+silenGed schema-2 writer commits the record carrying cal_dv=25 and
+#   actrim=1 (host-log witness: "settings 0 saved (20 B)" -- logged at render time, the
+#   probe ladder records it verbatim). Timeline is PINNED by tests/test_bwave_features.py
+#   ::B4VoltsLockstep reading BOTH this file and scripts/bwave_probes.py --suite b4
+#   (edit together, always). Determinism: every timestamp is absolute ms; renders are
+#   byte-reproducible (double-run sha equality is part of the ladder).
+# Buttons: BTN_SEL = 3, BTN_PLAY = 12, BTN_HOME = 8. ENC_KNOB1 = 2 (play-layer freq;
+# in-menu cursor), ENC_KNOB2 = 3 (play-layer level; in-menu adjust), ENC_KNOB3 = 4 (page
+# forward), ENC_KNOB4 = 5 (page back). Cursor starts on row 0 (ESTIMATE) each page entry.
+# Rows of PG_VOLTS: 0 ESTIMATE (readout, refuses edits) / 1 LEVEL (canonical knob seat) /
+# 2 CAL 50HZ (seat: decivolt entry) / 3 AC TRIM (seat: shelf toggle).
+# =====================================================================================================
+6000 btn 12                   # PLAY: trigger the ratified SINE at the default seats (reference tone running)
+6600 shot A-play-baseline     # A: play layer, tone running -- baseline window for the probe's frequency/RMS references
+7000 btn 3                    # menu OPEN (toggle 1: closed->open) -- sound keeps running (house law)
+7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop: page 0 -> 16 (VOLTS, the B4-appended tail) -- ONE hop, the newest-neighbour law
+7900 shot B-volts-uncal       # B: VOLTS factory state -- ESTIMATE "UNCAL" (refusal), LEVEL exact dBFS, CAL "UNCAL", AC TRIM "OFF"
+8400 enc 2 1                  # cursor row 0 (ESTIMATE) -> row 1 (LEVEL)
+8800 enc 2 1                  # cursor row 1 (LEVEL) -> row 2 (CAL 50HZ)
+9200 enc 3 1                  # CAL entry walk begins: 25 spaced single detents, +1 dV each (fold rule) -> st_cal_dv = 25 (2.5 V)
+9450 enc 3 1                  # (2/25)
+9700 enc 3 1                  # (3/25)
+9950 enc 3 1                  # (4/25)
+10200 enc 3 1                 # (5/25)
+10450 enc 3 1                 # (6/25)
+10700 enc 3 1                 # (7/25)
+10950 enc 3 1                 # (8/25)
+11200 enc 3 1                 # (9/25)
+11450 enc 3 1                 # (10/25)
+11700 enc 3 1                 # (11/25)
+11950 enc 3 1                 # (12/25)
+12200 enc 3 1                 # (13/25)
+12450 enc 3 1                 # (14/25)
+12700 enc 3 1                 # (15/25)
+12950 enc 3 1                 # (16/25)
+13200 enc 3 1                 # (17/25)
+13450 enc 3 1                 # (18/25)
+13700 enc 3 1                 # (19/25)
+13950 enc 3 1                 # (20/25)
+14200 enc 3 1                 # (21/25)
+14450 enc 3 1                 # (22/25)
+14700 enc 3 1                 # (23/25)
+14950 enc 3 1                 # (24/25)
+15200 enc 3 1                 # (25/25) -- CAL row now reads 2.5 V; ESTIMATE flipped from "UNCAL" to the scaled readout
+15600 shot C-volts-calibrated # C: the refusal state flipped by the owner's own meter reading -- ESTIMATE live, CAL "2.5 V"
+16000 enc 2 -1                # cursor row 2 (CAL) -> row 1 (LEVEL)
+16400 enc 3 -1                # LEVEL walk begins: 6 spaced single detents DOWN (100 -> 94) from the VOLTS page -- the SAME canonical seat, glide-mediated
+16650 enc 3 -1                # (2/6)
+16900 enc 3 -1                # (3/6)
+17150 enc 3 -1                # (4/6)
+17400 enc 3 -1                # (5/6)
+17650 enc 3 -1                # (6/6) -- level 94; audio eased down through the glide (C5 sample-delta floor audited by the probe)
+18000 shot D-volts-levelwalk  # D: LEVEL "-12.5 dB" class; ESTIMATE rescaled on screen (commanded-domain estimate follows the seat)
+18400 enc 2 1                 # cursor row 1 (LEVEL) -> row 2 (CAL)
+18800 enc 2 1                 # cursor row 2 (CAL) -> row 3 (AC TRIM)
+19200 enc 3 1                 # AC TRIM OFF -> ON: note strip flips to "SUB-20HZ TRIM IS A MODEL" -- NOTHING audible changes (shelf gated OFF at this frequency; estimator outside the audio path)
+19600 shot E-volts-trim-on    # E: TRIM "ON" + the approximation disclosure on the note strip (honesty where the model can act)
+20000 btn 3                   # menu CLOSE (toggle 2: open->closed) -- sound STILL running (house law)
+20400 shot F-play-after-close # F: play layer, tone running, menu closed -- continuity across the whole session
+21000 btn 12                  # STOP: bounded release ramp to EXACT zero (P4 -- never a cut)
+25000 end                     # >=3.5 s silent tail: the settle+silenGed writer commits cal_dv=25 / actrim=1 (host-log witness at render time)

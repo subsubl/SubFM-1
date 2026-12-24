@@ -93,15 +93,15 @@ set should: no surprises, no menus in the way):
 |---|---|
 | **KNOB 1** | Move the cursor between rows |
 | **KNOB 2** | Change the selected row — every tiny turn moves it one step |
-| **KNOB 3 / KNOB 4** | Page forward / page back through the sixteen pages |
+| **KNOB 3 / KNOB 4** | Page forward / page back through the pages |
 | **PLAY / HOME / keys** | Keep working exactly as above — the menu is a layer, not a cage |
 
 The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, **SWEEP**,
 **BURST**, **NOISE**, **IMD** (one editing page per voice, with the numbers spelled out),
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
 the identity string to quote when you ask for help) — plus the working guides **POLARITY**,
-**PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, the **CTA** packet bench, and the
-**ALIGN** phase tool (all below).
+**PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, the **CTA** packet bench, the
+**ALIGN** phase tool, and the **VOLTS** estimate readout (all below).
 
 **ROOM — what does my room want?** Dial your listening room's length, width and height
 (one detent = five centimetres, two to ten metres) and the page answers with the three
@@ -150,6 +150,21 @@ is all it takes; backing out leaves your knobs where you left them. It's a study
 getting a feel — the page says plainly that it isn't a certification lab — and like the
 other guide settings it lives only until the power goes off, so nothing surprising ever
 comes back on its own.
+
+**VOLTS — how loud is it, really?** Decibels are relative; volts are the thing your
+speaker actually sees. The VOLTS page gives you both, side by side: the exact level
+number you commanded, and an estimate of the terminal voltage, in volts. It works by
+trust, once: play the 50 Hz reference tone at full level, put a multimeter on your
+speaker terminals, read the voltage, and type that number into the CAL row (one step per
+detent, up to 60.0 V). From then on the ESTIMATE row scales your calibration by the level
+you're commanding — turn the level down and the estimate follows, honestly, because the
+two numbers are linked by your own measurement, not by a guess. Until you've entered a
+calibration the estimate refuses to invent one: it says UNCAL, and means it. Two honest
+limits, printed where you can see them: the estimate describes the level you COMMANDED,
+not an oscilloscope trace of every transient — and the AC TRIM row, when you switch it on,
+applies a model of what happens to very low frequencies below 20 Hz through a coupling
+network. That curve is an approximation of a typical corner, not a measurement of your
+particular system; while the trim is on, the note strip says so. Your meter always wins.
 
 Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
 with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the

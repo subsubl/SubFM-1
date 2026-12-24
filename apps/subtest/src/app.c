@@ -133,6 +133,18 @@ static volatile uint32_t pub_nul_num;                 /* A3 cancellation-meter R
                                        (nothing to hunt). Proxy honesty: a guidance meter,
                                        never a measurement claim (voice-split law). */
 static volatile uint32_t pub_nul_den;
+static volatile uint32_t pub_mlact;                   /* B4: the MIDI CC7 LEVEL override latch
+                                                         (e->ml_act, ISR-owned) published as its
+                                                         OWN store -- NOT appended to pub_state:
+                                                         the schema-2 suite pins the pub_state
+                                                         expression verbatim ("| (e->sub ? 32u :
+                                                         0u);"), and a dedicated volatile keeps
+                                                         that contract byte-intact. Same A3
+                                                         precedent: stores only, the sample path
+                                                         above untouched, WAV sha continuity proof
+                                                         covers the addition. The VOLTS-page
+                                                         estimator mirrors the engine's level
+                                                         composition order with it. */
 static volatile uint32_t pub_bu;                      /* burst cycles completed this firing (the ISR's
                                                          exact phase-wrap counter, published as-is)      */
 static volatile uint32_t load_peak;                   /* the longest app_audio call, in timer ticks */
@@ -2025,6 +2037,8 @@ static void app_audio(int32_t *out, uint32_t n)
      * path above is untouched — the WAV sha continuity proof covers this addition): */
     pub_sw = (e->zone == Z_SWEEP) ? (e->sw_pos > 65536u ? 1000u : e->sw_pos * 1000u / 65536u) : 0u;
     pub_bu = e->bu_wraps;
+    /* B4: the CC7 level latch, own store (see declaration). Store-only, UI-rate consumer. */
+    pub_mlact = e->ml_act ? 1u : 0u;
     t0 = fm1_ticks() - t0;                           /* load telemetry, TWOOP's pattern; note the
                                                        host stub's ticks are synthetic (README) */
     if (t0 > load_peak) load_peak = t0;
@@ -2985,10 +2999,17 @@ static void fmt_dbx10(char *b, int32_t v10)        /* "-12.3" / "0.0" style, fro
 enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
        MRK_FLAG = 3,
        MRK_CELL = 4,
-       MRK_SEAT = 5 };        /* B-WAVE schema-2 PREFERENCE seats (seat registry in the
-                                   ui_adjust branch: aux 0 keymap / 1 actrim / 2 soak_prog /
-                                   3 cal_dv; append-only discipline -- existing values and
-                                   namespaces unchanged). A6: session-only calculator cells (aux = index into
+       MRK_SEAT = 5,
+       MRK_READ = 6 };        /* B4 appended (APPEND-ONLY: existing values unchanged):
+                                   a LIVE READOUT row -- displays a computed value through
+                                   its formatter but is NOT a control: ui_adjust has no
+                                   branch for it, so edits fall through and refuse (the
+                                   CALIB-page refusal doctrine, verbatim). Value colour
+                                   follows normal rows (it is information, not a muted
+                                   fixed label). The seat registry (ui_adjust branch) keeps
+                                   its part-1 aux namespaces: aux 0 keymap / 1 actrim /
+                                   2 soak_prog / 3 cal_dv. Append-only discipline: existing
+                                   values and namespaces unchanged. A6: session-only calculator cells (aux = index into
                                    st_room_cm below). Append-only discipline: existing
                                    values unchanged. P1: engine-setup rows owning a mailbox (aux 0 = polarity
                                  flg_pol max 1 | aux 1 = band flg_band max 3). Writes are
@@ -2998,7 +3019,12 @@ enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MF
        MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE, MFMT_COLOUR, MFMT_MTR,
        MFMT_SUB, MFMT_SUBWAVE, MFMT_CTA, MFMT_REST, MFMT_PHDEG, MFMT_PHDLY,
        MFMT_ARM,
-       MFMT_KEYMAP };   /* P1 additions
+       MFMT_KEYMAP,
+       MFMT_VRMSEST, MFMT_CALDV, MFMT_ACTRM };   /* B4 additions (APPEND-ONLY: existing
+                                   values unchanged): live Vrms estimate / calibration
+                                   entry / AC-trim toggle. B-wave appends further
+                                   formatters as their features land. */
+/* P1 additions
                                    appended (existing values unchanged): polarity degrees / noise-band
                                    preset name. Adoption wave appends MFMT_CEIL (A5 output-ceiling
                                    step name), MFMT_PULSE (A2 thump-train state), MFMT_COLOUR
@@ -3179,6 +3205,32 @@ static const st_row_t ROWS_ALIGN[] = {
                                                        ms/m/ft strip with c = 343 stated
                                                        in the page note) */
 };
+/* ---- B4 VOLTS page (feat/subtest-bwave part 2): the estimate readout. FOUR rows at
+ * the 32 px pitch (IMD precedent: rows fill the page, no glyph). Row kinds follow the
+ * append-only seat registry ratified in part 1: the two MRK_SEAT rows claim the EXISTING
+ * aux slots (3 = st_cal_dv decivolt entry, 1 = st_actrim shelf toggle) -- no new seat
+ * machinery, no schema growth. The ESTIMATE row is a READOUT: kind MRK_READ (appended
+ * to the row-kind enum in the SAME commit) has NO ui_adjust branch => edits refuse, the
+ * CALIB-page refusal doctrine verbatim. Unlike MRK_FIX its value keeps the normal row
+ * colour: it is LIVE information (it moves with the calibration and the commanded
+ * level), not a muted fixed label -- DIM2 would read as "dead", and it is not.
+ * The LEVEL row is the same MRK_KNOB aux 1 channel the TONE page uses (one canonical
+ * level seat, glide-mediated): the exact dBFS beside the estimate. */
+static const st_row_t ROWS_VOLTS[] = {
+    {"ESTIMATE", MRK_READ,  255, MFMT_VRMSEST, 0},   /* live Vrms estimate from the
+                                                         calibration-scaled amplitude;
+                                                         "UNCAL" while cal_dv == 0 (the
+                                                         refusal state: it never guesses) */
+    {"LEVEL",    MRK_KNOB, 1,   MFMT_DB,      0},     /* exact commanded dBFS (DBX10 scale;
+                                                         linear-in-dB ratified convention) */
+    {"CAL 50HZ", MRK_SEAT, 3,   MFMT_CALDV,   0},     /* B4: one-time multimeter entry,
+                                                         decivolts at the 50 Hz reference
+                                                         played at FULL level (mx 600 =
+                                                         60.0 V gate, step 1 dV) */
+    {"AC TRIM",  MRK_SEAT, 1,   MFMT_ACTRM,   0},     /* B4: <20 Hz modeled AC-coupling
+                                                         shelf OFF/ON; the approximation
+                                                         is stated in the page note */
+};
 static const st_row_t ROWS_CTA[] = {
     {"PRESET",    MRK_FLAG, 7, MFMT_CTA, 0},        /* A4: the eleven-member study family
                                                        (mailbox flg_cta). Selecting a member
@@ -3196,9 +3248,13 @@ static const st_row_t ROWS_CTA[] = {
                                                        honesty row: what the packets ARE */
 };
 enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, PG_INFO,
-       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };   /* A6/A7/A4/A3
-                                     APPEND: persisted ui_page values 0..14 keep their meaning
-                                     (append-only law; the tail grew, nothing was inserted). */
+       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, NPAGES };
+/* B4 appended PG_VOLTS at the TAIL (append-only law: persisted ui_page 0..16 keep their
+ * meaning; the tail grew, nothing was inserted). The enum body is kept on contiguous
+ * lines ON PURPOSE: the tail-literal guards in test_p1_features.py / test_adopt_features.py
+ * bind the ratified tail string verbatim, so every legal grow rewrites those literals in
+ * the SAME commit (authorized-drift culture) instead of silently rotting. A3/A6/A7/A4
+ * history lives in the PAGES[] comments below. */
 static const st_page_t PAGES[NPAGES] = {
     {"MAIN",      0,             0, 0},
     {"TONE",      ROWS_TONE,     (uint8_t)(sizeof ROWS_TONE / sizeof ROWS_TONE[0]),
@@ -3229,10 +3285,17 @@ static const st_page_t PAGES[NPAGES] = {
     {"CTA",       ROWS_CTA,      (uint8_t)(sizeof ROWS_CTA / sizeof ROWS_CTA[0]),
                                      "Study set, not conformance"},   /* A4 APPEND */
     {"ALIGN",     ROWS_ALIGN,    (uint8_t)(sizeof ROWS_ALIGN / sizeof ROWS_ALIGN[0]),
-                                     "C = 343 M/S - FLAT BAR CANCELS"},   /* A3 APPEND -- last
-                                     slot, matching the enum: persisted ui_page 0..15 keep
-                                     their meaning; the note STATES THE CONVENTION on-page
-                                     (c = 343 m/s, R8 parity) and names the hunt target */
+                                     "C = 343 M/S - FLAT BAR CANCELS"},   /* A3 APPEND -- the note
+                                     STATES THE CONVENTION on-page (c = 343 m/s, R8 parity) and
+                                     names the hunt target */
+    {"VOLTS",     ROWS_VOLTS,    (uint8_t)(sizeof ROWS_VOLTS / sizeof ROWS_VOLTS[0]),
+                                     "EST FROM ONE CAL AT 50HZ"},          /* B4 APPEND -- last
+                                     slot, matching the enum: persisted ui_page 0..16 keep their
+                                     meaning; the tail grew. The base note names the procedure
+                                     (one multimeter calibration at the 50 Hz reference); while
+                                     the modeled shelf is engaged the strip is REPLACED by the
+                                     approximation disclosure below -- honesty on-page, never
+                                     buried in docs. */
 };
 
 static uint8_t menu_on, ui_page, ui_cur;
@@ -3425,6 +3488,62 @@ static uint32_t st_fx_now(void)
     return (uint32_t)(((uint64_t)pub_inc * DISP_INV + (1u << 27)) >> DISP_SHIFT);
 }
 
+/* ---- B4 VRMS ESTIMATOR (UI rate only; ZERO ISR contact, ZERO audio-path effect) ----
+ * Model (ratified here, registered in TECHNICAL §20.3): the owner measures terminal
+ * voltage ONCE with a multimeter -- the 50 Hz reference tone played at FULL level
+ * (detent 127) -- and enters the reading in decivolts through the CAL 50HZ seat.
+ * Thereafter the instrument scales that calibration by the COMMANDED amplitude ratio:
+ * the estimate lives in the command domain (GAIN table, ceiling/sub caps, MIDI CC7
+ * override -- every stage that decides what the renderer is ASKED for), so the readout
+ * is stable, deterministic and exactly mirror-testable. Transient envelope ramps are
+ * deliberately NOT tracked (disclosed limitation: this is a commanded-level estimate,
+ * not an oscilloscope). est_cdV = cal_dv * 10 * g_eff / GAIN[127]: at the calibration
+ * point (detent 127, no caps, no MIDI) this equals cal_dv * 10 EXACTLY -- the estimate
+ * reproduces the entered reading BY CONSTRUCTION. Units: centivolts (0.01 V) for a
+ * one-decimal volts display; max 6000 => "60.0 V".
+ * AC-trim shelf: when engaged AND the sounding frequency sits below the band floor
+ * (reachable ONLY through the A7 SUBLOG ladder, top rung 15.0 Hz), the estimate is
+ * multiplied by ACTRIM_Q8[bucket]/256 -- a FIRST-ORDER 13 Hz COUPLING MODEL in the
+ * amplitude domain, an approximation stated on-page, never a measurement.
+ * Overflow audit (numbers machine-verified): cal_dv <= 600 (range gate), g_eff <= GAIN[127] = 32767 =>
+ * 600*10*32767 + 16383 = 196,618,383 < 2^31; quotient <= 6000 fits uint32; the
+ * division is 32-BIT (the A3-proved __udivdi3 ban honoured: uint64 MULTIPLY only,
+ * the house m15 idiom, cast down before the divide). Shelf stage: 6000*256+128 =
+ * 1,536,128 << 2^31 trivially bounded. UNCALIBRATED (cal_dv == 0) is the refusal state: the formatter
+ * prints "UNCAL" and NEVER guesses a number. */
+static uint32_t st_vrms_est_cdV(void)
+{
+    uint32_t g, ci, cdV, fx, b;
+    if (st_cal_dv == 0u) return 0u;                       /* UNCAL sentinel */
+    g = GAIN[KN[1] > 127u ? 127u : KN[1]];                /* commanded Q15 gain */
+    if (pub_mlact && midi_lvl_ovr <= 127u)                 /* B1: CC7 override active -- the */
+        g = GAIN[midi_lvl_ovr];                           /* engine's OWN latch, published */
+    ci = flg_ceil & 7u;                                   /* A5 ceiling composes AFTER, */
+    if (ci && g > CEIL_Q15[ci]) g = CEIL_Q15[ci];         /* stricter wins -- the engine's */
+    if ((flg_sub & 1u) && g > CEIL_Q15[2]) g = CEIL_Q15[2];  /* own composition order verbatim */
+    {   /* the u64 product is PROVEN < 2^31 above, so the cast is lossless and the
+         * divide stays 32-BIT -- the __udivdi3 ban forbids 64-bit DIVISION, not
+         * 64-bit MULTIPLY; same discipline as the A3 nul-meter (saturate/prove in
+         * wide, divide narrow). */
+        uint64_t num = (uint64_t)st_cal_dv * 10u * g + (uint64_t)(GAIN[127] / 2u);
+        cdV = (uint32_t)num / (uint32_t)GAIN[127];
+    }
+    fx = st_fx_now();
+    if ((st_actrim & 1u) != 0u && fx < FX_LO) {           /* sub-floor only (A7 reachability) */
+        /* Bucket mapping RATIFIED BY PART-1's disclosure (gen_tables ACTRIM_Q8 comment +
+         * invariant actrim_top_reachable_sane): bucket b = (fx_x10 - 1) / 10, so bucket 0
+         * covers 0.1..1.0 Hz and the TOP SUBLOG rung 15.0 Hz (150 x10Hz) lands on bucket
+         * 14 -> factor 191/256 = -2.4 dB, exactly the disclosed live-range top. (A plain
+         * fx/10 floor would land 15.0 Hz on bucket 15 and contradict the ratified text.)
+         * fx >= 1 always in practice (SUBLOG min rung = 10 x10Hz); the guard below is
+         * belt-and-braces for fx == 0. Buckets 15..19 are monotone reserves, unreachable. */
+        b = (fx > 0u) ? (fx - 1u) / 10u : 0u;
+        if (b > 19u) b = 19u;                             /* defensive clamp */
+        cdV = (cdV * ACTRIM_Q8[b] + 128u) >> 8;
+    }
+    return cdV;
+}
+
 /* row value strings — every readout the menu can show (buffers are caller-sized >= 16) */
 static void st_row_value(const st_row_t *row, char *buf)
 {
@@ -3569,6 +3688,46 @@ static void st_row_value(const st_row_t *row, char *buf)
                                          Buffer discipline: callers are sized >= 16, longest
                                          string stays <= 11 chars ("ISO 1/3 OCT"). */
         scat(buf, st_keymap == 0u ? "ANCHORS" : st_keymap == 1u ? "ISO 1/3 OCT" : "CHROMATIC");
+        break;
+    case MFMT_VRMSEST: {                                     /* B4: the live terminal-voltage
+                                         estimate. UNCAL (cal_dv == 0) is the refusal state --
+                                         the instrument NEVER guesses a number it did not calibrate
+                                         (same doctrine as the ARM-exclusion refusals). With a
+                                         calibration stored: "X.Y V", centivolts -> one decimal.
+                                         Overflow/bounds: cdV <= 6000 => "60.0 V" = 6 chars + NUL
+                                         <= 16-byte caller buffers. */
+        if (st_cal_dv == 0u) { scat(buf, "UNCAL"); break; }
+        {
+            uint32_t cdV = st_vrms_est_cdV();
+            char frac[4];
+            fmt_u(buf, cdV / 100u);
+            scat(buf, ".");
+            fmt_u(frac, (cdV / 10u) % 10u);
+            scat(buf, frac);
+            scat(buf, " V");
+        }
+        break;
+    }
+    case MFMT_CALDV: {                                       /* B4: the stored calibration,
+                                         echoed in volts ("12.3 V") so the owner reads back what
+                                         the meter said; 0 stays the honest "UNCAL". Max
+                                         "60.0 V" (the 600 dV range gate) = 6 chars + NUL. */
+        if (st_cal_dv == 0u) { scat(buf, "UNCAL"); break; }
+        {
+            char frac[4];
+            fmt_u(buf, st_cal_dv / 10u);
+            scat(buf, ".");
+            fmt_u(frac, st_cal_dv % 10u);
+            scat(buf, frac);
+            scat(buf, " V");
+        }
+        break;
+    }
+    case MFMT_ACTRM:                                         /* B4: the modeled AC-coupling
+                                         shelf toggle. The APPROXIMATION disclosure rides the
+                                         note strip (st_draw_menu_page) exactly while it is
+                                         engaged -- on-page honesty, keymap-clamp precedent. */
+        scat(buf, (st_actrim & 1u) ? "ON" : "OFF");
         break;
     default:
         scat(buf, row->fixval ? row->fixval : "");
@@ -4718,6 +4877,12 @@ static void st_draw_menu_page(void)
             const char *note = pg->note;
             if (ui_page == PG_DISPLAY && st_keymap == 1u) note = "16+250 LAND ON BAND EDGES";
             if (ui_page == PG_DISPLAY && st_keymap == 2u) note = "LOW 4 NOTES CLAMP TO 20 HZ";
+            /* B4: while the modeled AC-coupling shelf is engaged, the VOLTS strip SAYS SO --
+             * the <20 Hz trim curve is a first-order 13 Hz MODEL, an approximation, never a
+             * measurement of the owner's real chain (mission honesty law; keymap-clamp
+             * precedent for state-dependent disclosures). Width-audited: 24 chars x ~7.5 px
+             * = ~180 px < 240 px canvas, same budget as the base note. */
+            if (ui_page == PG_VOLTS && (st_actrim & 1u)) note = "SUB-20HZ TRIM IS A MODEL";
             uint32_t nw = (uint32_t)text_w(&FONT_S, note);
             /* ST_MID: describing text lifted one house-gray step above DIM (owner review r1 —
              * DIM-on-BG read faint at 240 px). DIM2 stays reserved for the deliberately-muted
@@ -5377,10 +5542,13 @@ static void app_main(void)
          * host because every gate derives from fm1_ms). P1: the TONE page joins the cadence
          * WHILE A TONE RUNS — its R6 advice line keys to the sounding frequency, and trim /
          * MIDI / anchor changes do not dirty the UI themselves, so the poll keeps the guidance
-         * honest against what the owner actually hears. */
+         * honest against what the owner actually hears. B4: the VOLTS page joins the SAME
+         * cadence while running -- its estimate keys to pub_inc (frequency -> shelf bucket)
+         * and to the CC7 level latch, neither of which dirties the UI by itself. */
         if (menu_on && (ui_page == PG_SWEEP || ui_page == PG_BURST || wk_mode ||
                         (ui_page == PG_TONE && (pub_state & 1u)) ||
-                        (ui_page == PG_ALIGN && (flg_ph_arm & 1u))) &&
+                        (ui_page == PG_ALIGN && (flg_ph_arm & 1u)) ||
+                        (ui_page == PG_VOLTS && (pub_state & 1u))) &&
             fm1_ms - t_menu_poll >= 100u) {
             t_menu_poll = fm1_ms;
             ui_dirty = 1;

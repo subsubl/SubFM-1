@@ -14,8 +14,9 @@
 # 0 MS (BACK-TO-BACK -- silent Hann seams only, NO rests), so any hole appearing after
 # the mid-train flip is UNAMBIGUOUSLY the dip, and wide gaps appear from nothing.
 # Story: trigger the ratified SINE, shot, HOME-fade it (isolate the stage), OPEN the
-# menu, take the ONE-HOP BACKWARD WRAP to the CTA page (page 0 -> 14 via KNOB4:
-# exercises the append-order wrap law live), select preset member 5 (CTA_NOM[4] =
+# menu, take the BACKWARD WRAP to the CTA page (page 0 -> 16 -> 15 -> 14 via THREE
+# spaced KNOB4 detents -- B4 AUDIT: the append-order wrap law grew a hop when PG_VOLTS
+# became the tail; exercises the law live), select preset member 5 (CTA_NOM[4] =
 # 500 x10Hz = 50.0 Hz nominal; engine STOPPED -> silent land on the trigger) with FIVE
 # spaced single detents, CLOSE the menu, TRIGGER: continuous Hann-windowed 6.5-cycle
 # packets at the landed carrier (~129 ms each, back-to-back), reopen the menu (sound
@@ -33,14 +34,16 @@
 7000 btn 8           # HOME: bounded fade to exact zero (isolates the stage; the fade
                      #   itself is probe-measured -- P4 landing from a plain tone)
 8200 btn 3           # OPEN menu on MAIN (engine stopped: silent page)
-8600 enc 5 -1        # KNOB4: page 0 -> 15 via the BACKWARD WRAP (append-order law live:
-                     #   MAIN's neighbour backwards IS the newest tail slot). ADOPTION-WAVE
-                     #   NOTE: when this script was written CTA(14) WAS the tail; A3 appended
-                     #   PG_ALIGN(15), so ONE backward hop now lands on ALIGN. The law is
-                     #   unchanged -- the tail simply grew -- so the hop becomes TWO spaced
-                     #   single detents: 0 -> 15 (ALIGN) -> 14 (CTA), the page this story
-                     #   is about. (Frozen-contract audit caught the drift: one-hop script
-                     #   walked ALIGN's rows and diverged from its recorded baseline.)
+8350 enc 5 -1        # KNOB4 backward-wrap hop #1: page 0 -> 16 (VOLTS -- the B4-appended
+                     #   tail; MAIN's backwards neighbour IS the newest slot). ADOPTION-WAVE
+                     #   NOTE, one grow later: when written, CTA(14) WAS reachable in TWO
+                     #   hops (0->15->14); A3 appended PG_ALIGN(15), B4 appended PG_VOLTS(16),
+                     #   so the law is unchanged but the hop count grows with the tail:
+                     #   THREE spaced single detents 0 -> 16 -> 15 -> 14 (CTA), the page
+                     #   this story is about. (Frozen-contract audit caught the drift each
+                     #   time: a stale hop count walks the WRONG page's rows and diverges
+                     #   from the recorded baseline -- see TECHNICAL.md A4 incident.)
+8600 enc 5 -1        # KNOB4: page 16 -> 15 (ALIGN) -- fold-rule compliant single detent
 8850 enc 5 -1        # KNOB4: page 15 -> 14 (CTA) -- fold-rule compliant single detent
 9000 shot            # B: CTA page defaults (PRESET OFF / REST 0 MS / WINDOW HANN ~6.5 CYCLES)
 9400 enc 3 1         # PRESET +1 (member 1: 20.0 Hz) -- fold rule: one detent per event
