@@ -182,8 +182,10 @@ class A5CeilingAndBootSilence(unittest.TestCase):
                          "the level target must have exactly ONE origin (chokepoint law)")
 
     def test_ui_dispatch_aux2(self):
-        self.assertIn("row->aux == 1 ? flg_band : flg_ceil", APPC,
-                     "MRK_FLAG aux 2 must dispatch to the ceiling mailbox")
+        # A2 generalised the dispatch to four mailboxes; the ceiling leg (aux 2) must
+        # still route to flg_ceil with max 7
+        self.assertIn("row->aux == 2 ? flg_ceil : flg_pulse", APPC,
+                      "MRK_FLAG aux 2 must dispatch to the ceiling mailbox")
         self.assertIn('{"CEILING",   MRK_FLAG, 2, MFMT_CEIL, 0}', APPC,
                      "TONE page must own the CEILING row")
 
@@ -443,6 +445,146 @@ class A1FreezeEngine(unittest.TestCase):
             self.assertLessEqual(abs(read - f_nom), 1.0,
                                  f"ZCR {read:.2f} vs nominal {f_nom:.1f} Hz (inc {inc}); "
                                  "budget 1.0 Hz = 2 crossings of the 0.5 Hz quantum")
+
+# ================================================================= ADOPTION WAVE: A2
+class A2PulseTrain(unittest.TestCase):
+    """A2 asymmetric polarity pulse train (~1.5 Hz thumps).
+
+    Runtime physics lives in scripts/adopt_probes.py --suite a2 (rendered by
+    scripts/z-a2_pulse.txt; measured: 7 thumps, median interval 666.7 ms => 1.500 Hz,
+    spread 0.0 ms, worst rise 2.8 ms vs shortest FULL-thump decay 364.1 ms, positive-
+    first fraction 1.00 on three onsets, arming-edge delta 88 LSB, HOME-from-train
+    lands exact zero). This class pins the contract sides: engine constants (the
+    integer machine behind those numbers), source guards (dip-gated consume, zone_reset
+    latch, traditional path untouched when OFF), page geometry, persistence bit, and
+    the script/probe timeline lockstep.
+    """
+
+    FS = 44100
+
+    # ---- (1) engine constant arithmetic (the machine the probes measured) ----
+    def pp_constants(self):
+        import re as _re
+        m = {}
+        for name in ("PP_RISE_STEP", "PP_FALL_STEP", "PP_PERIOD"):
+            mm = _re.search(rf"#define {name} (\d+)u", APPC)
+            self.assertIsNotNone(mm, f"{name} must be defined")
+            m[name] = int(mm.group(1))
+        return m
+
+    def test_period_is_exactly_fs_over_1p5hz(self):
+        c = self.pp_constants()
+        self.assertEqual(c["PP_PERIOD"], 29400,
+                         "PP_PERIOD must be 29400 = FS/1.5 EXACTLY (integer by construction)")
+        self.assertEqual(c["PP_PERIOD"] * 3, self.FS * 2,
+                         "29400*3 == 44100*2 => rate is exactly 1.500 Hz, no rounding")
+        # owner spec bounds 1-2 Hz with margin
+        self.assertTrue(self.FS / 2 < c["PP_PERIOD"] < self.FS,
+                        "period strictly inside one second => rate inside (1, FS) Hz")
+
+    def test_rise_fast_decay_slow_and_exact_zero_landing(self):
+        c = self.pp_constants()
+        rise_samples = -(-32768 // c["PP_RISE_STEP"])       # ceil division
+        decay_samples = 32768 // c["PP_FALL_STEP"]          # 32768 EVEN => exact landing
+        self.assertLessEqual(rise_samples, int(0.006 * self.FS),
+                             f"rise {rise_samples} samples <= 6 ms (design ~5 ms, FAST)")
+        self.assertGreaterEqual(decay_samples, int(0.30 * self.FS),
+                                f"decay {decay_samples} samples >= 300 ms (design ~372 ms, SLOW)")
+        self.assertGreater(decay_samples, 10 * rise_samples,
+                           "asymmetry is an ORDER OF MAGNITUDE (owner spec: fast/slow)")
+        self.assertEqual(32768 % c["PP_FALL_STEP"], 0,
+                         "descent lands on EXACT zero (P4 landing doctrine, no remainder)")
+        rest = c["PP_PERIOD"] - rise_samples - decay_samples
+        self.assertGreater(rest, int(0.20 * self.FS),
+                           f"rest {rest} samples >= 200 ms of TRUE silence between thumps")
+
+    # ---- (2) source guards ----
+    def test_consume_is_dip_gated_like_band(self):
+        i = APPC.index("if ((flg_pulse & 1u) != (uint32_t)e->pulse) {")
+        window = APPC[i:i + 420]
+        self.assertIn("if (e->st == ST_RUN) start_dip(e, e->zone);", window,
+                      "RUNNING arming/disarming dips through (band doctrine)")
+        self.assertIn("else if (e->st == ST_STOP && e->g_run <= 0) e->pulse", window,
+                      "STOPPED lands silently; every other state DEFERS (ST_REL rule)")
+
+    def test_zone_reset_latches_pulse(self):
+        i = APPC.index("e->band = (uint8_t)(flg_band & 3u);")
+        window = APPC[i:i + 400]
+        self.assertIn("e->pulse = (uint8_t)(flg_pulse & 1u);", window,
+                      "the latch rides the SAME envelope-zero sync point as the band")
+
+    def test_phase_refires_inside_the_rest(self):
+        i = APPC.index("if (e->bu_n >= PP_PERIOD) {")
+        window = APPC[i:i + 500]
+        self.assertIn("e->ph = 0;", window, "phase snaps to 0-RISING at the period boundary")
+        # the snap must sit in the bu_ph==2 (rest) branch where g_pat == 0: verify the
+        # decay branch lands g_pat at EXACT zero immediately before the rest branch
+        j = APPC.rindex("} else {                             /* rest:", 0, i)
+        between = APPC[max(j - 400, 0):j]
+        self.assertTrue("e->g_pat = 0" in between and "e->bu_ph = 2" in between,
+                        "decay lands g_pat at EXACT zero before the rest branch => the snap "
+                        "is inside silence (inaudible by construction, P2)")
+
+    def test_traditional_path_untouched_when_off(self):
+        # the pulse machine is an if/else sibling: flg_pulse OFF runs the ratified code
+        i = APPC.index("} else {                                 /* ===== traditional counted burst")
+        window = APPC[i:i + 900]
+        for frag in ("e->g_pat += (int32_t)B_RISE;", "if (e->bu_wraps >= e->bu_tgt) e->bu_ph = 2;",
+                     "e->g_pat -= (int32_t)B_FALL;", "e->g_run = 0; e->st = ST_STOP;"):
+            self.assertIn(frag, window, f"ratified burst fragment missing: {frag!r}")
+
+    def test_row_and_dispatch(self):
+        self.assertIn('{"PULSE",  MRK_FLAG, 3, MFMT_PULSE, 0}', APPC,
+                      "BURST page owns the PULSE row (aux 3)")
+        self.assertIn("row->aux == 2 ? flg_ceil : flg_pulse", APPC,
+                      "MRK_FLAG dispatch generalised to four mailboxes")
+        self.assertIn('"ON 1.5 HZ"', APPC, "the honest rate label ships on the row")
+        self.assertIn("PULSE trains till stopped", APPC,
+                      "page note tells the owner the train runs until STOPPED")
+
+    def test_persistence_bit6(self):
+        self.assertIn("| ((flg_pulse & 1u) << 6));", APPC, "flags byte bit 6 carries the train")
+        self.assertIn("if (r->flags > 0x7Fu) return 0;", APPC,
+                      "bit 7 must stay zero; validation widened exactly one bit")
+        self.assertIn("flg_pulse = (rec.flags >> 6) & 1u;", APPC, "recall lands the mailbox")
+        self.assertIn("flg_pulse = 0;", APPC, "factory default: traditional burst (byte-transparent)")
+
+    # ---- (3) timeline lockstep ----
+    def a2_events(self):
+        ev = []
+        path = HERE.parent / "scripts" / "z-a2_pulse.txt"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            ev.append((int(parts[0]), parts[1], parts[2:]))
+        return ev
+
+    def test_a2_timeline_lockstep(self):
+        ev = self.a2_events()
+        ts = [t for t, _, _ in ev]
+        self.assertEqual(ts, sorted(ts), "timeline monotone")
+        d = {(t, k): args for t, k, args in ev}
+        self.assertEqual(d[(6600, "btn")], ["12"], "control burst trigger")
+        self.assertEqual(d[(8600, "btn")], ["12"], "SINE witness trigger")
+        self.assertEqual(d[(12200, "enc")], ["3", "1"], "PULSE armed while RUNNING (dip witness)")
+        self.assertEqual(d[(14000, "enc")], ["4", "42"], "dip into BURST => train begins")
+        self.assertEqual(d[(19000, "btn")], ["8"], "HOME fades from the train")
+        self.assertEqual([k for _, k, _ in ev][-1], "end")
+        shots = [t for t, k, _ in ev if k == "shot"]
+        self.assertGreaterEqual(len(shots), 5, "gallery candidates at each semantic moment")
+
+    def test_probe_windows_inside_phases(self):
+        pr = (HERE.parent / "scripts" / "adopt_probes.py").read_text(encoding="utf-8")
+        # train region 14100..18900: after the 14000 dip-in, before HOME at 19000
+        self.assertIn("reg = seg(14100, 18900)", pr)
+        self.assertTrue(14000 + 16 < 14100 and 18900 < 19000)
+        # arming edge window straddles 12200
+        self.assertIn("seg(12050, 12400)", pr)
+        # post-fade tail after the ~800 ms HOME fade from 19000
+        self.assertIn("seg(19900, 20300)", pr)
+        self.assertTrue(19000 + 800 < 19900 and 20300 < 20400)
 
 # ============================================================ acceptance-render pick law
 class AcceptanceRenderPick(unittest.TestCase):

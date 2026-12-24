@@ -223,10 +223,153 @@ def probes_a1(P, x):
     return P
 
 
+def probes_a2(P, x):
+    """A2 asymmetric polarity pulse-train physics on the z-a2_pulse.txt render.
+
+    Timeline constants are PINNED by tests/test_adopt_features.py reading BOTH files:
+      6600 control burst (traditional path) | 8600 SINE witness | 12200 PULSE armed
+      WHILE RUNNING (dip-gated latch) | 14000 dip into BURST => train begins | 19000
+      HOME fades from the train | 20400 end.
+    Estimators: moving-RMS onset detector (calibrated against the known 1.500 Hz
+    period = 29400 samples EXACTLY -- FS/1.5 integer by construction) and a
+    first-swing sign-fraction polarity test. The STEP-class inadmissibility rule
+    holds: we measure envelope physics and signed content, never label glide motion.
+    """
+    def seg(t0_ms, t1_ms):
+        return x[int(t0_ms * FS / 1000):int(t1_ms * FS / 1000)]
+
+    # --- helper: moving RMS envelope (5 ms hop/window, integer-free but deterministic) ---
+    W = int(0.005 * FS)                       # 220-sample window
+    def env_rms(v):
+        n = len(v) // W
+        return np.sqrt(np.mean(np.reshape(v[:n * W], (n, W)) ** 2, axis=1))
+
+    # --- EXACT onset/rest estimator: the inter-thump rest is TRUE DIGITAL SILENCE
+    #     (g_pat parks at 0 => m15() outputs exact zeros), so every thump is bracketed
+    #     by zero runs >= 20 ms. Calibrated against the engine's integer machine, not
+    #     threshold-guessed. IMPORTANT subtlety discovered while measuring: during the
+    #     SLOW decay the product g_pat*s rounds to EXACT zero for scattered samples in
+    #     the tail (small g_pat x small s), so "first zero sample" is NOT the thump end
+    #     -- the honest body extends to the next >=20 ms REST boundary (the musical end
+    #     of the decay, where g_pat itself hits zero). Thumps = regions BETWEEN rests.
+    reg = seg(14100, 18900)
+    nz = reg != 0
+    REST_MIN = int(0.020 * FS)               # 20 ms: any longer zero gap is a rest
+    rests = []                               # (start, end) sample indices, rel reg
+    i = 0
+    while i < len(reg):
+        if not nz[i]:
+            j = i
+            while j < len(reg) and not nz[j]:
+                j += 1
+            if j - i >= REST_MIN:
+                rests.append((i, j))
+            i = j if j > i else i + 1
+        else:
+            i += 1
+    ons, ends = [], []                       # paired body boundaries (rel reg)
+    prev_end = 0
+    for (rs, re_) in rests:
+        if rs > prev_end and any(nz[prev_end:rs]):     # sound between rests = a thump
+            ons.append(prev_end)
+            ends.append(rs)
+        prev_end = re_
+    if prev_end < len(reg) and any(nz[prev_end:]):     # trailing partial thump: keep it
+        ons.append(prev_end)
+        ends.append(len(reg) - 1)
+    # drop a leading partial (region head may open mid-thump with no rest before it)
+    if ons and rests and ons[0] == 0 and rests[0][0] > 0:
+        ons.pop(0); ends.pop(0)
+    P.check("A2.train_present", len(ons) >= 5,
+            f"{len(ons)} complete thumps found via exact-silence rest boundaries in "
+            "14100..18900 ms (design: ~7 at 1.500 Hz)")
+
+    # 1. TRAIN RATE: consecutive-onset intervals must sit on the 666.7 ms grid. The
+    #    period is EXACT by construction (PP_PERIOD = 29400 = FS/1.5), so the measured
+    #    spread tests the whole pipeline, not a tolerance guess. Median interval =>
+    #    rate must land inside the owner's 1-2 Hz spec.
+    ivis = [(ons[j2 + 1] - ons[j2]) / FS * 1000.0 for j2 in range(len(ons) - 1)]
+    im = float(np.median(ivis)) if ivis else 0.0
+    rate = 1000.0 / im if im > 0 else 0.0
+    spread = max(abs(v - im) for v in ivis) if ivis else 999.0
+    P.check("A2.rate_in_owner_spec", len(ons) >= 5 and 1.0 <= rate <= 2.0 and spread <= 25.0,
+            f"{len(ons)} thumps, median interval {im:.1f} ms => {rate:.3f} Hz (owner spec "
+            f"1-2 Hz; nominal 1.500), interval spread {spread:.1f} ms (<= 25)")
+
+    # 2. FAST-RISE / SLOW-DECAY ASYMMETRY, per complete thump, on RAW |x| (the 5 ms
+    #    RMS envelope beats against the 60.5 Hz carrier -- unusable for edge timing;
+    #    honest instrument choice, disclosed): rise = onset -> first |x| >= 50% of the
+    #    thump's own peak; decay = that peak -> thump end (rest boundary). Budgets:
+    #    rise <= 30 ms (design ~5 ms), decay >= 150 ms (design ~372 ms), decay > 4x
+    #    rise. Worst thump in the region must satisfy all three (not just the mean).
+    if len(ons) >= 2:
+        worst_rise = 0.0
+        best_decay = 1e9
+        n_full = 0
+        for o, en in zip(ons, ends):
+            if en >= len(reg) - 2:           # trailing PARTIAL (region cut it off):
+                continue                     # its decay is truncated -- honest exclusion
+            body = np.abs(reg[o:en + 1]).astype(np.float64)
+            if body.size < 10:
+                continue
+            pk_i = int(np.argmax(body))
+            pk_v = float(body[pk_i])
+            half = 0.5 * pk_v
+            ir = int(np.argmax(body >= half))          # first sample >= 50% of peak
+            rise_ms = ir / FS * 1000.0
+            decay_ms = (body.size - 1 - pk_i) / FS * 1000.0
+            worst_rise = max(worst_rise, rise_ms)
+            best_decay = min(best_decay, decay_ms)
+            n_full += 1
+        ok = (n_full >= 3 and worst_rise <= 30.0 and best_decay >= 150.0
+              and best_decay > 4.0 * max(worst_rise, 1.0))
+        P.check("A2.asymmetry_fast_rise_slow_decay", ok,
+                f"worst rise {worst_rise:.1f} ms (<= 30), shortest decay {best_decay:.1f} ms "
+                f"(>= 150, > 4x rise) across {n_full} FULL thumps -- the asymmetric shape, "
+                "measured on raw |x| (RMS-window beating + truncated-tail exclusion disclosed)")
+    else:
+        P.check("A2.asymmetry_fast_rise_slow_decay", False, "fewer than 2 thumps")
+
+    # 3. POSITIVE-FIRST POLARITY: over the first 5 ms AFTER each exact onset (rise is
+    #    ~5 ms; the witness tone's first half-cycle is ~8.3 ms at the default 60.5 Hz),
+    #    >= 90% of samples must be POSITIVE -- the absolute polarity reference, thump
+    #    after thump. (A flipped-wire sub pushes the cone IN on the first swing; this
+    #    train always pulls OUT first -- README musician language.) Checked on THREE
+    #    onsets: first, second, and the region midpoint.
+    if len(ons) >= 3:
+        fracs = []
+        for o in (ons[0], ons[1], ons[len(ons) // 2]):
+            t0 = o + int(0.001 * FS)           # onset + 1 ms (rise nearly complete)
+            win = reg[t0:t0 + int(0.005 * FS)]
+            fracs.append(float(np.mean(win > 0)) if len(win) else 0.0)
+        fmin = min(fracs)
+        P.check("A2.polarity_positive_first", fmin >= 0.90,
+                f"first-swing positive fractions {[round(fv, 2) for fv in fracs]} "
+                f"(min {fmin:.2f} >= 0.90 over 5 ms after each exact onset -- absolute "
+                "polarity reference per thump)")
+    else:
+        P.check("A2.polarity_positive_first", False, "fewer than 3 onsets to measure")
+
+    # 4. DIP-GATED ARMING IS CLICK-FREE: max |sample delta| across the 12200 ms
+    #    arming edge stays under the JUMP floor (the swap lands at the envelope zero;
+    #    the witness SINE keeps ringing through it).
+    gd = float(np.max(np.abs(np.diff(seg(12050, 12400)))))
+    P.check("A2.arm_edge_no_step", gd < JUMP_FLOOR,
+            f"max |delta| across arming edge: {gd:.0f} LSB (JUMP floor {JUMP_FLOOR}; "
+            "dip-to-self lands the latch at the envelope zero, band doctrine)")
+
+    # 5. HOME FADES FROM THE TRAIN TO EXACT ZERO (global law; P4 landing):
+    tail = seg(19900, 20300)
+    P.check("A2.home_fades_train_to_exact_zero", float(np.max(np.abs(tail))) == 0.0,
+            f"max|sample| post-fade: {float(np.max(np.abs(tail))):.0f} (tol 0 -- musical "
+            "stop from a running train, exact-zero landing)")
+    return P
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
-    ap.add_argument("--suite", required=True, choices=("a5", "a1"))
+    ap.add_argument("--suite", required=True, choices=("a5", "a1", "a2"))
     args = ap.parse_args()
     x, rate = _read(args.wav)
     if rate != FS:
@@ -236,6 +379,8 @@ def main():
         probes_a5(P, x)
     elif args.suite == "a1":
         probes_a1(P, x)
+    elif args.suite == "a2":
+        probes_a2(P, x)
     sys.exit(P.summary())
 
 

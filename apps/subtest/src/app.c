@@ -113,6 +113,14 @@ static volatile uint32_t midi_inc_ovr, midi_lvl_ovr;  /* experimental MIDI mailb
  * (C5), the band preset swaps filter state at envelope zero via EV_BAND (P2 taste). */
 static volatile uint32_t flg_pol;                     /* polarity invert: 0 = normal, 1 = inverted   */
 static volatile uint32_t flg_band;                    /* noise band preset: 0 FULL .. 3 XOVER        */
+static volatile uint32_t flg_pulse;                    /* A2 polarity pulse train: 0 = OFF (the
+                                       ratified counted burst, byte-identical path) .. 1 = ON
+                                       (repeating ~1.5 Hz thump train). Main-loop-owned; the
+                                       engine consumes it dip-gated exactly like flg_band:
+                                       RUNNING -> start_dip same-zone (the swap lands at the
+                                       ENVELOPE ZERO, P2 taste), STOPPED -> silent land via
+                                       zone_reset, releases/dips/HOME fades DEFER (the ST_REL
+                                       resurrection rule applies verbatim). */
 static volatile uint32_t flg_ceil;                     /* A5 MAX OUTPUT CEILING: 0 = OFF (no clamp,
                                        frozen-path neutral) .. 7 = tightest step. Main-loop-owned;
                                        the ISR consumes it at block rate and clamps the ONE level
@@ -785,6 +793,10 @@ typedef struct {
                                        m15(v,32768) == v exactly => the uninverted path is BYTE-IDENTICAL
                                        to the frozen contract by construction, not by luck); flips glide
                                        +32768 <-> -32768 through zero (short crossfade, no mid-cycle step) */
+    uint8_t pulse;                  /* A2 pulse-train mode latched 0/1 (mailbox flg_pulse, SAME
+                                       dip-gated consume doctrine as band: zone_reset is the single
+                                       latch point on every envelope-zero path -- trigger, silent
+                                       zone swap, dip completion) */
     uint8_t band;                   /* R3/R5 noise band preset latched 0..3 (mailbox flg_band, dip-gated:
                                        the swap lands ONLY at envelope-zero moments — zone_reset syncs
                                        it from the mailbox and clears nhp; running engines dip through,
@@ -834,6 +846,22 @@ static eng_t E;
 #define B_RISE 249                         /* burst envelope rise: 32768/249 = 132 samples = ~3 ms */
 #define B_FALL 75                          /* burst envelope fall: 32768/75 = 437 samples = ~10 ms */
 #define HM_LEN (800u * 44100u / 1000u)     /* HOME: 800 ms linear fade to exact zero */
+/* A2 pulse-train constants (all integers, ISR-safe, no runtime division):
+ *   period  29400 samples = 44100/1.5 EXACTLY -> 1.500 Hz, the middle of the owner's
+ *           1-2 Hz spec (bounds proven: FS/2 < 29400 < FS).
+ *   rise    step 149/sample: 32768/149 = 219.9 -> ~220 samples ~= 4.98 ms (FAST).
+ *   decay   step 2/sample:   32768/2 = 16384 samples = 371.5 ms (SLOW), and 32768 is
+ *           EVEN so the descent lands on EXACT zero (P4 landing doctrine, no remainder).
+ *   rest    period - (rise+decay) ~= 12796 samples ~= 290 ms of true silence between
+ *           thumps; the phase snap to 0-rising happens INSIDE the rest (g_pat == 0),
+ *           i.e. at the envelope zero -> inaudible by construction (P2), and every
+ *           pulse therefore BEGINS with its first half-cycle POSITIVE: the absolute
+ *           polarity reference, repeated (R1 companion -- README musician language).
+ *   Overflow audit: g_pat bounded [0,32768] by the clamps below; bu_n bounded by the
+ *   period compare; no new products anywhere in the path. */
+#define PP_RISE_STEP 149u
+#define PP_FALL_STEP 2u
+#define PP_PERIOD 29400u
 #define DIP_LEN (8u * 44100u / 1000u)      /* pattern-swap dip: 8 ms each way */
 #define INC_SLEW 12                        /* increment glide: >>12 => 4096 units/sample; a full-band
                                               jump ports over in ~130 ms, one rung in ~2 ms. Snap
@@ -929,6 +957,9 @@ static void zone_reset(eng_t *e)
      * moment on every path -- trigger, silent zone swap, dip completion -- so the subtraction-
      * form handover (v = x - nhp) can never step. Band 0 keeps nhp unused: frozen-path neutral. */
     e->band = (uint8_t)(flg_band & 3u);
+    /* A2: the pulse-mode latch rides the SAME envelope-zero doctrine as the band latch
+     * above -- one canonical sync point, every path (trigger, silent swap, dip done). */
+    e->pulse = (uint8_t)(flg_pulse & 1u);
 }
 static void begin_run(eng_t *e)
 {
@@ -1090,6 +1121,14 @@ static void block_update(eng_t *e)
     if ((flg_band & 3u) != (uint32_t)e->band) {
         if (e->st == ST_RUN) start_dip(e, e->zone);
         else if (e->st == ST_STOP && e->g_run <= 0) { e->band = (uint8_t)(flg_band & 3u); e->nhp = 0; }
+    }
+    /* A2: identical doctrine for the pulse-train mailbox -- a RUNNING engine dips through
+     * the mode swap (same-zone dip-to-self: the train arms/disarms at the envelope zero,
+     * never mid-thump); a STOPPED one lands silently on the next trigger; releases, dips
+     * and HOME fades DEFER (ST_REL must not resurrect a stopped engine -- band rule). */
+    if ((flg_pulse & 1u) != (uint32_t)e->pulse) {
+        if (e->st == ST_RUN) start_dip(e, e->zone);
+        else if (e->st == ST_STOP && e->g_run <= 0) e->pulse = (uint8_t)(flg_pulse & 1u);
     }
     if (e->band) {
         e->nahp_tgt = (int32_t)BAND_HP_A[e->band - 1u];
@@ -1259,14 +1298,40 @@ static void app_audio(int32_t *out, uint32_t n)
                                                        reference (README) */
             s = sst_sin(e->ph);
             e->bu_n++;
-            if (e->bu_ph == 0) {                     /* rise ~3 ms */
-                e->g_pat += (int32_t)B_RISE;
-                if (e->g_pat >= 32768) { e->g_pat = 32768; e->bu_ph = 1; }
-            } else if (e->bu_ph == 1) {              /* hold until the cycle target is met */
-                if (e->bu_wraps >= e->bu_tgt) e->bu_ph = 2;
-            } else {                                 /* fall ~10 ms, then the musical stop (P4) */
-                e->g_pat -= (int32_t)B_FALL;
-                if (e->g_pat <= 0) { e->g_pat = 0; e->g_run = 0; e->st = ST_STOP; }
+            if (e->pulse) {                          /* ===== A2 PULSE TRAIN (flg_pulse latched) =====
+                                                     * Repeating ~1.5 Hz thumps: FAST rise, SLOW
+                                                     * decay, true-silence rest, then the phase
+                                                     * re-fires at 0-rising WHILE g_pat == 0 (the
+                                                     * snap sits inside the rest = at the envelope
+                                                     * zero = inaudible, P2) so EVERY pulse starts
+                                                     * positive-first. Runs until the owner stops
+                                                     * it -- the counted-burst auto-stop belongs to
+                                                     * the traditional mode only. */
+                if (e->bu_ph == 0) {                 /* fast rise ~5 ms */
+                    e->g_pat += (int32_t)PP_RISE_STEP;
+                    if (e->g_pat >= 32768) { e->g_pat = 32768; e->bu_ph = 1; }
+                } else if (e->bu_ph == 1) {          /* slow decay ~372 ms, EXACT-zero landing */
+                    e->g_pat -= (int32_t)PP_FALL_STEP;
+                    if (e->g_pat <= 0) { e->g_pat = 0; e->bu_ph = 2; }
+                } else {                             /* rest: silence until the period boundary */
+                    if (e->bu_n >= PP_PERIOD) {      /* one 32-bit compare, no division, ISR-safe */
+                        e->ph = 0;                   /* phase snaps to 0-RISING here, inside the */
+                        e->bu_wraps = 0;             /* silence (g_pat == 0): inaudible by       */
+                        e->bu_n = 0;                 /* construction, and the next pulse's first  */
+                        e->bu_ph = 0;                /* half-cycle is POSITIVE -- the absolute    */
+                    }                                /* polarity reference, thump after thump.   */
+                }
+            } else {                                 /* ===== traditional counted burst (ratified,
+                                                     * byte-identical path when flg_pulse == 0) === */
+                if (e->bu_ph == 0) {                 /* rise ~3 ms */
+                    e->g_pat += (int32_t)B_RISE;
+                    if (e->g_pat >= 32768) { e->g_pat = 32768; e->bu_ph = 1; }
+                } else if (e->bu_ph == 1) {          /* hold until the cycle target is met */
+                    if (e->bu_wraps >= e->bu_tgt) e->bu_ph = 2;
+                } else {                             /* fall ~10 ms, then the musical stop (P4) */
+                    e->g_pat -= (int32_t)B_FALL;
+                    if (e->g_pat <= 0) { e->g_pat = 0; e->g_run = 0; e->st = ST_STOP; }
+                }
             }
         } else if (e->zone == Z_NOISE) {
             e->rng ^= e->rng << 13;                  /* xorshift32: period 2^32-1, fixed seed for
@@ -2332,9 +2397,10 @@ enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
                                  main-loop-only; the ISR consumes mailboxes at block rate with
                                  glide mediation (C5), so nothing here touches audio state. */
 enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX,
-       MFMT_INV, MFMT_BAND, MFMT_CEIL };   /* P1 additions appended (existing values unchanged):
-                                   polarity degrees / noise-band preset name. Adoption wave appends
-                                   MFMT_CEIL (A5 output-ceiling step name) -- same discipline. */
+       MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE };   /* P1 additions appended (existing values
+                                   unchanged): polarity degrees / noise-band preset name. Adoption
+                                   wave appends MFMT_CEIL (A5 output-ceiling step name) and
+                                   MFMT_PULSE (A2 thump-train state) -- same discipline. */
 typedef struct {
     const char *label;
     uint8_t kind;
@@ -2362,6 +2428,10 @@ static const st_row_t ROWS_SWEEP[] = {
 };
 static const st_row_t ROWS_BURST[] = {
     {"CYCLES", MRK_KNOB, 3, MFMT_CYC, 0},
+    {"PULSE",  MRK_FLAG, 3, MFMT_PULSE, 0},  /* A2: the thump train (mailbox flg_pulse). Second
+                                                row => note strip moves down 32 px and the burst
+                                                glyph was recomposed into the freed band (A5
+                                                TONE-glyph respace precedent). */
 };
 static const st_row_t ROWS_NOISE[] = {
     {"BAND",      MRK_FLAG, 1, MFMT_BAND, 0},     /* R5: presets weave the researched edges INTO
@@ -2419,7 +2489,7 @@ static const st_page_t PAGES[NPAGES] = {
     {"SWEEP",     ROWS_SWEEP,    (uint8_t)(sizeof ROWS_SWEEP / sizeof ROWS_SWEEP[0]),
                                      "Band fixed: 20 - 200 Hz"},
     {"BURST",     ROWS_BURST,    (uint8_t)(sizeof ROWS_BURST / sizeof ROWS_BURST[0]),
-                                     "Stops after the count"},
+                                     "PULSE trains till stopped"},
     {"NOISE",     ROWS_NOISE,    (uint8_t)(sizeof ROWS_NOISE / sizeof ROWS_NOISE[0]),
                                      "Presets set edges; trim stays"},
     {"IMD",       ROWS_IMD,      (uint8_t)(sizeof ROWS_IMD / sizeof ROWS_IMD[0]),
@@ -2518,7 +2588,8 @@ typedef struct {
      * FULL band + ceiling OFF = exactly its legacy behaviour, so upgrading never wipes an
      * owner's saved setup. New firmware writing flags into the old byte position is equally
      * readable by old firmware (it ignores the byte) — forward-compatible by layout. */
-    uint8_t  flags;                  /* bit0 polarity, bits1-2 band, bits3-5 ceiling, 6-7 zero */
+    uint8_t  flags;                  /* bit0 polarity, bits1-2 band, bits3-5 ceiling, bit6 pulse
+                                        (A2), bit7 zero */
 } st_persist_t;                      /* 14 bytes of fields (16 with struct alignment) << SECTOR_MAX */
 static uint8_t  st_persist_state = ST_P_FACTORY;   /* recall outcome; REFUSED is the loud diagnostic */
 static uint8_t  st_persist_force = 0;             /* SAVE-button request: skip settle, still silence-gated */
@@ -2538,8 +2609,8 @@ static uint8_t st_persist_valid(const st_persist_t *r)
     if (r->ui_vals[0] > 1u) return 0;             /* animation on/off           */
     if (r->ui_vals[1] > 2u) return 0;             /* backdrop SUBTLE/GRID/DUSK  */
     if (r->ui_vals[2] > 3u) return 0;             /* palette HOUSE/GREY/MONO/PAPER */
-    if (r->flags > 0x3Fu) return 0;               /* A5: bits 6-7 must be zero; band <= 3, pol <= 1,
-                                                     ceiling index is 3 bits (always <= 7 by width) */
+    if (r->flags > 0x7Fu) return 0;               /* A2: bit 7 must be zero; band <= 3, pol <= 1,
+                                                     ceiling <= 7 (3 bits by width), pulse <= 1 */
     return 1;
 }
 /* gather the live setup into a record (main-loop-only callers; never ISR) */
@@ -2554,7 +2625,8 @@ static void st_persist_pack(st_persist_t *r)
     /* P1: pack the live wave setup into the flags byte (mailboxes are main-loop-owned).
      * A5 extends the same byte: bits3-5 carry the ceiling index. st_persist_same compares
      * the whole byte, so a ceiling tweak is a settle-window reset like any other change. */
-    r->flags = (uint8_t)((flg_pol & 1u) | ((flg_band & 3u) << 1) | ((flg_ceil & 7u) << 3));
+    r->flags = (uint8_t)((flg_pol & 1u) | ((flg_band & 3u) << 1) | ((flg_ceil & 7u) << 3)
+                       | ((flg_pulse & 1u) << 6));
 }
 /* field-wise equality (no libc dependency assumed beyond what platform.c already pulls) */
 static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
@@ -2632,6 +2704,11 @@ static void st_row_value(const st_row_t *row, char *buf)
         }
         break;
     }
+    case MFMT_PULSE: {                                /* A2: train state + the honest rate */
+        if (!(flg_pulse & 1u)) scat(buf, "OFF");
+        else scat(buf, "ON 1.5 HZ");
+        break;
+    }
     case MFMT_MOV:
         scat(buf, ui_vals[0] ? "ON" : "OFF");
         break;
@@ -2693,11 +2770,14 @@ static void ui_adjust(int32_t delta)
          * like any knob write (upper-register-anchor precedent), so the preset lands BOTH
          * researched edges; trimming KNOB4 afterwards stays live. Preset FULL leaves the
          * user's corner untouched (no yank back). */
-        /* A5: aux selects the mailbox -- 0 polarity (max 1), 1 band (max 3), 2 ceiling (max 7).
-         * One dispatch, three mailboxes; the engine-side consumption doctrine is identical for
-         * all three (block-rate consume, glide mediation, boot-silent landing). */
-        uint32_t cur = row->aux == 0 ? flg_pol : row->aux == 1 ? flg_band : flg_ceil;
-        uint32_t mx  = row->aux == 0 ? 1u : row->aux == 1 ? 3u : 7u;
+        /* A5/A2: aux selects the mailbox -- 0 polarity (max 1), 1 band (max 3), 2 ceiling
+         * (max 7), 3 pulse train (max 1). One dispatch, four mailboxes; the engine-side
+         * consumption doctrine is identical for all of them (block-rate consume, glide or
+         * dip mediation, boot-silent landing). */
+        uint32_t cur = row->aux == 0 ? flg_pol : row->aux == 1 ? flg_band
+                   : row->aux == 2 ? flg_ceil : flg_pulse;
+        uint32_t mx  = row->aux == 0 ? 1u : row->aux == 1 ? 3u
+                   : row->aux == 2 ? 7u : 1u;
         int32_t v = (int32_t)cur + delta;
         if (v < 0) v = 0;
         if (v > (int32_t)mx) v = (int32_t)mx;
@@ -2707,8 +2787,10 @@ static void ui_adjust(int32_t delta)
             } else if (row->aux == 1) {
                 flg_band = (uint32_t)v;
                 if (v) { KN[3] = (uint8_t)BAND_SNAP[v - 1u]; P[3] = (uint32_t)BAND_SNAP[v - 1u]; }
-            } else {
+            } else if (row->aux == 2) {
                 flg_ceil = (uint32_t)v;
+            } else {
+                flg_pulse = (uint32_t)v;
             }
             ui_dirty = 1;
         }
@@ -3258,7 +3340,7 @@ static void st_glyph_burst(void)                 /* BURST: live counter + chunky
     uint32_t tgt = burst_cycles(KN[3]), n = pub_bu > tgt ? tgt : pub_bu, i;
     char line[8], tmp[6];
     uint32_t lw, seg_w;
-    cv_begin(240, 88, st_tok(ST_BG));
+    cv_begin(240, 76, st_tok(ST_BG));              /* A2 respace: 88 -> 76 (see blit comment) */
     line[0] = 0;                                   /* "n / N" centred — the LIVE count, riding
                                                        pub_bu through the 100 ms menu poll: the
                                                        page answers "what is happening NOW" even
@@ -3272,20 +3354,25 @@ static void st_glyph_burst(void)                 /* BURST: live counter + chunky
                                                        screen, and an editor page has none
                                                        otherwise (review r2: the S-size counter
                                                        left the band reading hollow) */
-    cv_text((int32_t)((240 - (int32_t)lw) / 2), 4, &FONT_L, line, st_tok(ST_TEXT));
+    cv_text((int32_t)((240 - (int32_t)lw) / 2), 2, &FONT_L, line, st_tok(ST_TEXT));
     seg_w = 168u / tgt;                            /* chunky bars; UNLIT segments carry presence
                                                        (LINE tint, not bare ground — r2) */
     for (i = 0; i < tgt; i++)
-        cv_rect((int32_t)(36 + i * seg_w), 58, (int32_t)(seg_w - (seg_w > 3u ? 2u : 0u)), 12,
+        cv_rect((int32_t)(36 + i * seg_w), 44, (int32_t)(seg_w - (seg_w > 3u ? 2u : 0u)), 12,
                 i < n ? st_mix(st_tok(ST_BG), st_tok(ST_MAGENTA), 65, 100)
                       : st_mix(st_tok(ST_BG), st_tok(ST_LINE), 45, 100));
-    cv_line(60, 80, 204, 80, st_mix(st_tok(ST_BG), st_tok(ST_RULE), 60, 100));
+    cv_line(60, 66, 204, 66, st_mix(st_tok(ST_BG), st_tok(ST_RULE), 60, 100));
                                                        /* the quiet AFTER the count: a faint rule
                                                           carrying the eye down to the footer (r2:
                                                           content must reach the band's bottom like
                                                           the TONE fader does, or the pool reads as
-                                                          under-use — measured twice now) */
-    cv_blit(0, 96);                                /* tucked under the note; leftover pools above
+                                                          under-use — measured twice now). A2 RESPACE:
+                                                          the PULSE row moved the note strip to
+                                                          y104..120, so the canvas compressed
+                                                          88 -> 76 and the blit moved 96 -> 124
+                                                          (bottom 200, clear of the footer ramp
+                                                          at 206) — same elements, tighter rhythm. */
+    cv_blit(0, 124);                               /* tucked under the note; leftover pools above
                                                        the footer as margin, not a hole */
 }
 static void st_glyph_noise(void)                 /* NOISE: the tilt wedge + corner column */
@@ -3583,10 +3670,12 @@ static void app_main(void)
             flg_pol  = rec.flags & 1u;
             flg_band = (rec.flags >> 1) & 3u;
             flg_ceil = (rec.flags >> 3) & 7u;
+            flg_pulse = (rec.flags >> 6) & 1u;      /* A2 */
             st_persist_state = ST_P_RESTORED;
         } else {
             for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];   /* the compiled gentle defaults */
-            flg_pol = 0; flg_band = 0; flg_ceil = 0;            /* factory: normal polarity, FULL band, ceiling OFF */
+            flg_pol = 0; flg_band = 0; flg_ceil = 0; flg_pulse = 0; /* factory: normal polarity, FULL band,
+                                      ceiling OFF, traditional burst (A2 byte-transparent default) */
             st_persist_state = (rc == 0) ? ST_P_REFUSED : ST_P_FACTORY;
         }
         st_persist_pack(&st_committed);               /* seed the settle baseline: no gratuitous first write */

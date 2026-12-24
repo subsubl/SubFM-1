@@ -1238,6 +1238,70 @@ STOP-trigger and non-sweep release roles are unchanged — documented in the REA
 table (musician language) and here.
 
 
+### A2 — asymmetric polarity pulse train (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: an asymmetric 1–2 Hz fast-rise/slow-decay thump train
+complementing R1's sine method, on burst-style envelope machinery, proved through
+detectors/probes rather than claimed.
+
+* Engine: new main-loop-owned mailbox `flg_pulse` (0 = OFF — the ratified counted burst,
+  byte-identical path by construction; 1 = ON — repeating ~1.5 Hz train). Consumption is
+  dip-gated EXACTLY like `flg_band`: RUNNING arms/disarms through same-zone `start_dip`
+  (the mode latch lands at the ENVELOPE ZERO via `zone_reset`, never mid-thump), STOPPED
+  lands silently, releases/dips/HOME fades DEFER (the ST_REL-resurrection rule verbatim).
+* The machine (`PP_*` constants, all integers, ISR-safe, no runtime division): period
+  29400 samples = FS/1.5 EXACTLY (rate 1.500 Hz, the middle of the owner's 1–2 Hz spec);
+  rise step 149/sample (~220 samples ≈ 5 ms, FAST); decay step 2/sample (16384 samples ≈
+  372 ms, SLOW; 32768 even => descent lands on EXACT zero, P4 doctrine); rest ≈ 290 ms of
+  TRUE digital silence (g_pat parks at 0 => m15() outputs exact zeros). At each period
+  boundary the phase snaps to 0-RISING *inside the rest* — i.e. at the envelope zero,
+  inaudible by construction (P2) — so EVERY thump begins with its first half-cycle
+  POSITIVE: the absolute polarity reference, repeated (R1 companion; README musician
+  language). Runs until the owner stops it (the counted-burst auto-stop belongs to the
+  traditional mode only); HOME fades out from a running train (global law). Overflow
+  audit: g_pat bounded [0,32768] by clamps; bu_n bounded by the period compare; no new
+  products in the path.
+* UI: BURST page gains the PULSE row (`{"PULSE", MRK_FLAG, 3, MFMT_PULSE, 0}`, value
+  "OFF"/"ON 1.5 HZ" — the honest rate label ships on the row); page note becomes "PULSE
+  trains till stopped"; the burst glyph was recomposed into the freed band (canvas 88→76,
+  blit 96→124 — A5 TONE-glyph respace precedent; bottom 200, clear of the footer ramp at
+  206). MRK_FLAG dispatch generalised to four mailboxes (aux 0 pol / 1 band / 2 ceiling /
+  3 pulse). Persistence: flags byte bit 6 carries the train; validation widened exactly one
+  bit (refuse > 0x7F); v0.3 records read back pulse OFF = legacy behaviour; EPOCH stays 1.
+  NON-RGB doctrine untouched; zero ISR writes added.
+
+Proofs (verbatim-condensed): `scripts/z-a2_pulse.txt` renders 899,584 frames; probes
+`adopt_probes.py --suite a2` **6/6 PASS** — 7 complete thumps found via exact-silence rest
+boundaries (the estimator is calibrated against the engine's integer machine, and the
+measurement honestly excludes the region-cut trailing partial thump); median interval
+666.7 ms => **1.500 Hz**, spread **0.0 ms**; worst rise **2.8 ms** vs shortest FULL-thump
+decay **364.1 ms** (>4× asymmetry, measured on raw |x| — the 5 ms RMS envelope beats
+against the 60.5 Hz carrier, disclosed instrument choice); positive-first fraction
+**1.00/1.00/1.00** on three onsets (absolute polarity per thump); arming-edge delta
+**88 LSB** « 512 JUMP floor (dip-to-self lands the latch at the envelope zero); HOME-from-
+train lands EXACT zero. Estimator subtlety discovered while measuring and documented in
+source: during the slow decay the product rounds to exact zero for scattered tail samples,
+so thump bodies extend to the next ≥20 ms REST boundary, not the first zero sample.
+Determinism double-run byte-equal: sha256
+`264d4a90e664436708d4eadd1da10e5e75bdf56fa2491088d00f5fc534171062` (both runs; probes
+re-passed 6/6 on the second run's WAV). Frozen-contract
+audit BEHAVIOURAL: hello / z-p1_walkers / z-p1_spectrum / z-p1_polarity / z-a1_freeze
+re-rendered through the current engine — ALL FIVE WAV SHAs IDENTICAL to their recorded
+baselines; frozen hello.wav sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**.
+Suites: subtest **152 OK** (+10 A2 tests: constant arithmetic, source guards incl. the
+traditional-path-untouched sibling check, page geometry, persistence bit, timeline
+lockstep) / repo **113 OK**. Budgets vs a6fab18 baseline (guard line this act): image
+**78484 B** of 581564 (A5 +248, A1 +160, A2 +244 — engine/UI code only), RAM .data+.bss
+**18720 B** of 98304 (baseline 18704: **+16 B** = the `eng_t.pulse` field plus struct
+alignment padding — attributed, disclosed), pool **42240 B** ±0. Matrix diff: BURST KNOB4
+keeps CYCLES (traditional mode); the new PULSE row is in-menu KNOB2 territory; PLAY/HOME
+roles unchanged (HOME now also fades a running train — same global law, exercised by the
+probe). README gains two musician-language passages (voices table BURST row; guided
+check-up Polarity bullet — "feel it" thump train, OUT-first cone push, runs till stopped,
+HOME fades gently).
+
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

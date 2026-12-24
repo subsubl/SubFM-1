@@ -39,7 +39,7 @@ cycle hits](docs/screens/burst-pulse.png)
 |---|---|---|
 | **SINE** | One pure frequency, 20–200 Hz | Finding fundamentals, checking rumble vs. punch, setting levels |
 | **SWEEP** | A slow climb across the whole band (1–19 s) | Hearing resonances, node points and room modes unfold |
-| **BURST** | A few isolated cycles, then silence | Polarity, transient honesty, "does it stop when it should stop?" |
+| **BURST** | A few isolated cycles, then silence — or flip on **PULSE** (menu) for a repeating ~1.5 thumps-per-second train you can feel from across the room | Polarity, transient honesty, "does it stop when it should stop?" |
 | **NOISE** | Soft wideband hush, corner 30 Hz–3 kHz | Filling the spectrum evenly; listening for the one spot where the room (or the driver) dominates |
 | **IMD** | Low tone + 7 kHz partner, fixed balance | Letting intermodulation products reveal strain and grit |
 
@@ -192,6 +192,11 @@ plain steps, honest limits, no mystique:
 - **Polarity.** Set your tone at the crossover region, open POLARITY, and flip the one
   control mid-tone. The change is smooth — never a click — so you're hearing the wires,
   not the instrument. Swap one driver's leads and listen for which way sounds fuller.
+  Prefer to feel it? The BURST voice has a **PULSE** switch (menu → BURST page): it turns
+  the burst into a repeating thump about once every two-thirds of a second — each thump
+  always starts by pushing the cone OUT first, so a flipped wire announces itself as a
+  noticeably different punch. Fast rise, slow fall, true silence between hits; it keeps
+  going until you stop it, and HOME fades it out gently like everything else.
 - **Phase alignment.** Same tone, same flip control (POLARITY and PHASE share one
   setting, so the two pages can never disagree). Rock the setting while the music plays
   and keep whichever position sounds fullest — that's the alignment, found by ear.
