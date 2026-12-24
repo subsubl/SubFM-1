@@ -50,5 +50,79 @@ class GliserManifest(unittest.TestCase):
                          "withdrawn etymology leaked back in")
 
 
+class GliserPersistenceWave(unittest.TestCase):
+    """Root-level wiring for the persistence wave (R5 discharged): the things
+    the ROOT must know without duplicating the app's deep suite -- provenance
+    pin hygiene, manifest honesty, doc-sweep truthfulness, and the house
+    format of the new probe script."""
+
+    def test_engine_sha_pin_matches_source(self):
+        """_provenance.engine_sha256 must equal the ACTUAL shipped app.c
+        (previously manual hygiene per commit 05e9ff8; now enforced)."""
+        import hashlib
+        aj = json.loads((APP / "app.json").read_text())
+        pin = aj["_provenance"]["engine_sha256"]
+        actual = hashlib.sha256((APP / "src" / "app.c").read_bytes()).hexdigest()
+        self.assertEqual(pin, actual,
+                         "engine_sha256 provenance pin drifted from src/app.c -- "
+                         "repin in the same commit as any engine edit")
+
+    def test_manifest_declares_session_save_without_identity_drift(self):
+        """Honest features entry + UNCHANGED schema-of-app fields: this wave
+        performs NO version-publish/identity acts (fence law). The identity
+        family itself was assigned by the owner hub-post directive (PR #19,
+        FM-1_17x) -- this test pins THAT assignment so neither side drifts."""
+        aj = json.loads((APP / "app.json").read_text())
+        self.assertIn("session-save", aj["features"])
+        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
+        self.assertEqual(aj["data_family"], "GLSR")
+        self.assertEqual(aj["product"], "FM-1_170",
+                         "assigned identity family FM-1_17x (PR #19) must not drift")
+        self.assertEqual(aj["board_prefix"], "FM-1_17")
+        note = aj["_provenance"]["persistence_note"]
+        self.assertNotIn("WITHOUT saves", note,
+                         "stale save-less posture leaked back into provenance")
+        self.assertIn("settings_save", note)
+
+    def test_docs_sweep_is_truthful(self):
+        """TECHNICAL.md section 10 describes the SHIPPED architecture (sanctioned
+        writer, silence gates, LED confirm) and the old 'would be a lie'
+        posture is gone; README gains the SAVE row and drops 'does not save'."""
+        tech = (APP / "TECHNICAL.md").read_text()
+        sec10 = tech[tech.index("## 10."):tech.index("## 11.")]
+        for token in ["settings_save", "settings_load", "GL-PERSIST", "fm1_led_key",
+                      "ag_erase_gate_wait", "output_silent", "CRC-8", "dedupe"]:
+            self.assertIn(token, sec10, f"section 10 must document {token!r}")
+        # the OLD posture must be gone as an ASSERTION (quoting it as discharged
+        # history inside section 10 is legitimate and expected):
+        self.assertNotIn("**The POC ships WITHOUT saves.**", tech)
+        self.assertNotIn("## 10. Persistence decision (R5)", tech)
+        self.assertIn("## 10. Session persistence (R5 DISCHARGED)", tech)
+        readme = (APP / "README.md").read_text()
+        self.assertIn("**SAVE**", readme, "README control table must gain the SAVE row")
+        self.assertNotIn("It does not save", readme)
+        # the deliberately-unused list SHRINKS truthfully: SAVE out, others in
+        unused_line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
+        for kept in ["LFO", "EDIT", "ARP", "SEQ", "REC"]:
+            self.assertIn(kept, unused_line, f"{kept} must remain documented-unused")
+        self.assertNotIn("SAVE", unused_line, "SAVE is mapped now -- the list must shrink")
+
+    def test_persistence_probe_script_house_format(self):
+        """House shot-script law: every event line carries an '<ms>' timestamp
+        prefix (bare keywords are silently skipped by the host rig); the script
+        ends with 'end' and exercises the SAVE surface (btn 9)."""
+        p = APP / "scripts" / "z-gliser_persist.txt"
+        self.assertTrue(p.exists(), "persistence probe script missing")
+        events = [l for l in p.read_text().splitlines()
+                  if l.strip() and not l.strip().startswith("#")]
+        self.assertTrue(events)
+        for line in events:
+            self.assertRegex(line.strip(), r"^\d+\s+\S+",
+                             f"event line lacks the '<ms>' prefix (silently skipped): {line!r}")
+        self.assertTrue(events[-1].strip().endswith("end"))
+        self.assertTrue(any("btn 9" in e for e in events), "script must exercise SAVE")
+
+
 if __name__ == "__main__":
     unittest.main()

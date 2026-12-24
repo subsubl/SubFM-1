@@ -110,12 +110,18 @@ subtest canvas-contract lesson), pier y160–191 (static), HUD y192–239.
 
 Machine-readable map lives in the `CTRL-MAP BEGIN/END` block of `app.c`;
 `ControlMapCompleteness` in the suite parses it and fails if any of the 14
-buttons + 7 encoders lacks a job or an explicit why-not. Intentionally unused:
-LFO, EDIT, SAVE, ARP, SEQ, REC (each with reason in the block — no editor, no
-arpeggiator, no sequencer editing, and no storage in this wave, so those
-buttons would promise what does not exist). MIDI-IN CC / pitch-bend: excluded
-this wave (documented in-block). SMK-37 velocity/pads/wheels: inherited by the
-platform layer, unused under `boards=[fm1]`.
+buttons + 7 encoders lacks a job or an explicit why-not. **SAVE is mapped**
+(this wave discharges the logged R5 obligation, §10): it arms a session commit
+that lands at the next confirmed-silence window, the SAVE lamp glows dim while
+queued and pulses solid ONLY when the record truly landed. Intentionally
+unused (each with reason in the block): LFO, EDIT, ARP, SEQ, REC — no editor,
+no arpeggiator, no sequencer editing, and REC would capture the PERFORMANCE
+itself (audio/takes), which stays out of scope: this wave persists session
+PARAMETERS only. HOME doubles as a secondary save trigger: docking arms an
+automatic commit WHEN SOMETHING CHANGED (gates still rule the write; §10).
+MIDI-IN CC / pitch-bend: excluded this wave (documented in-block). SMK-37
+velocity/pads/wheels: inherited by the platform layer, unused under
+`boards=[fm1]`.
 
 ## 6. MIDI + clock
 
@@ -132,19 +138,43 @@ platform layer, unused under `boards=[fm1]`.
 
 ## 7. Tests + probes
 
-- `apps/gliser/tests/test_gliser.py` (16 tests, house unittest idiom):
+- `apps/gliser/tests/test_gliser.py` (29 tests, house unittest idiom):
   generator drift guards (`--check` ×2), independent exact-rational mirrors of
   GL_INC/GL_SIN, sprite packing sanity, **R3 scan** (forbidden entropy tokens
-  inside the AUDIO-PATH marker region), **R5 scan** (zero storage calls),
-  CTRL-MAP completeness + why-not parsing, coupling-math mirrors (busy
-  threshold separates the density ladder; weight saturation; clamp
-  conservation invariant), glide/dip dynamics mirrors.
+  inside the AUDIO-PATH marker region), **R5 DISCHARGED scans** (`PersistScan`:
+  no raw flash primitive anywhere in engine code; sanctioned writers
+  `settings_save`/`settings_load` scan-confined to the GL-PERSIST markers with
+  comments stripped so prose can neither hide nor fake a call; silence-gate
+  ORDERING asserted structurally — every gate checked before the write;
+  release-on-stop precondition; zero AG_RESIDENT marks in the persist block =>
+  residency set untouched by this wave; LED-confirm path cited in BOTH the
+  block and §10), **schema v1 mirrors** (`SessionSchema`: independent python
+  recomputation of the 11-byte record + CRC-8 poly 0x07; round-trips at
+  defaults and both corner sets; encode-side tempo clamp; EVERY corruption
+  layer refuses whole to defaults — truncated/extended/wrong-epoch/checksum
+  flips/nine allow-list range violations with the checksum RECOMPUTED so each
+  refusal is proved to stand on its own; platform envelope culture mirrored —
+  magic/length/CRC32/header-last, zlib.crc32 == the platform's reflected
+  0xEDB88320 algorithm; wear-economy constants bounded; field-order drift
+  guard against the C encoder), CTRL-MAP completeness + why-not parsing,
+  coupling-math mirrors (busy threshold separates the density ladder; weight
+  saturation; clamp conservation invariant), glide/dip dynamics mirrors.
 - `scripts/hello.txt` — host acceptance matrix (boot → PLAY → beats → shots →
-  keys → end). `scripts/z-gliser_probe.txt`
-  + `scripts/probe_gliser.py` — the coupled-core probe: double-run
-  byte-equality (WAV + PPM sha256) + worst-case tick cost (UIPROBE build).
-- Root-suite wiring: RepoB root discovery stays green (113 baseline grows via
-  the root-level manifest test added in this wave; the app suite runs via
+  keys → end). `scripts/z-gliser_probe.txt` +
+  `scripts/probe_gliser.py` — the coupled-core probe: FOUR witnesses:
+  (1) determinism double-run byte-equality (WAV + PPM sha256), isolated
+  against persisted state by construction (host storage is process-local RAM;
+  the script carries no SAVE/HOME surface — asserted); (2) coupled advance
+  over ≥20 beat buckets; (3) worst-case tick cost (UIPROBE build);
+  (4) persistence gating (`scripts/z-gliser_persist.txt`): mid-tune SAVE
+  withheld, settle+gap honoured (writes land exactly at 2000/4600 ms), dedupe
+  confirmed (third unchanged SAVE -> NO third erase, yet the lamp confirms),
+  SAVE-LED confirm pulses witnessed in the film log (BTN_SAVE bit derived from
+  platform.c, not hardcoded), post-stop tail RMS < 1 (release-on-stop makes
+  silence reachable).
+- Root-suite wiring: RepoB root discovery stays green (the baseline grows via
+  the root-level gliser manifest test added in the GO-B wave plus this wave's
+  persistence-witness additions; the app suite runs via
   `python3 -m unittest discover -s apps/gliser/tests`).
 
 ## 8. Identity + builder relay
@@ -188,15 +218,143 @@ Filled from the real run (see PR body): pi32v2 toolchain build with
 DECLARED profile; accounting lines feed the budget gates; package produced;
 stock-default posture PRE/POST parity byte-identical across four configs.
 
-## 10. Persistence decision (R5)
+## 10. Session persistence (R5 DISCHARGED)
 
-**The POC ships WITHOUT saves.** Zero storage calls in `app.c` (scan-tested).
-Why: (a) the coupled-minimum proof needs none — game state is RAM-only by
-design, exactly the studied DT pattern; (b) erase/save gating routes through
-the guarantee spine's silence-gate paths (`ag_erase_gate_wait` etc.), and
-exercising that machinery is a separate, riskier wave; (c) a SAVE button that
-promised persistence would be a lie. If a later wave adds storage, it routes
-through the existing gates — obligation recorded here, not implemented here.
+The previous posture of this section ("the POC ships WITHOUT saves; a SAVE
+button would be a lie") is **discharged by this wave**: real, versioned
+session persistence now exists, routed exclusively through the platform's own
+sanctioned writer discipline. The R5 risk-register row (§11) moves from
+"moot by design" to "implemented under the silence-gated discipline".
+
+### 10.1 What persists (schema v1)
+
+Eleven bytes, versioned and forward-compatible:
+
+| byte | field | range (allow-list) |
+|------|-------|--------------------|
+| 0 | schema epoch (`GL_SESS_VER` = 1) | must equal 1 |
+| 1 | record length (`GL_SESS_LEN` = 11) | must equal 11 |
+| 2 | tempo | 60..180 (`GL_TEMPO_LO/HI`) |
+| 3 | sea state | 0..`GL_SEA_HI` (4) |
+| 4 | pattern select | 0..`GL_PAT_HI` (2) |
+| 5 | lead trim | 0..`GL_TRIM_HI` (100) |
+| 6 | octave bias | 0..`GL_OCT_HI` (4) |
+| 7 | water-colour skin | 0..`GL_SKIN_HI` (2) |
+| 8 | lane-mute mask | 0..`GL_MUTE_HI` (4) |
+| 9 | FX toggle | 0..1 |
+| 10 | checksum: CRC-8 (poly 0x07, tableless) over bytes 0..9 | — |
+
+The shared `*_HI` ceiling defines are the SINGLE source of truth for both the
+knob clamps in `gl_panel()` and the record validator in `gl_sess_apply()` —
+the writable range and the accepted range cannot drift apart. A future schema
+bump refuses v1 records loudly by epoch; v1 refuses everything else by
+length/checksum/ranges. Tempo is clamped into the session range on encode (the
+kit allows 40..240 BPM; the session owns 60..180), so an unloadable value can
+never be stored. GAME state (boat cell, laps, wake trail) stays RAM-only by
+design: a saved session restores the SETUP, never the crossing — and the
+transport ALWAYS powers up halted (a restored session must not blast audio at
+boot).
+
+### 10.2 Where writes happen (absolute laws)
+
+- **No direct flash calls from engine logic — anywhere.** Storage routes
+  through the platform's own sanctioned writers `settings_save()` /
+  `settings_load()` ONLY, scan-tested: those symbols appear in engine code
+  solely inside the `GL-PERSIST BEGIN/END` markers, and no raw flash primitive
+  (`fl_erase4k`, `fl_write`, `st_read`, `FL_*`, `area_*`, `blob_*`, `slot_*`)
+  appears anywhere in `app.c`. The app suite enforces both scans
+  (`PersistScan`).
+- On spine-era bases `settings_save` -> `platform.c area_save` supplies the
+  culture for free: `[magic][length][crc32]` sector envelope with the HEADER
+  written LAST ("a cut save stays invalid", platform.c:268), erase gated by
+  `ag_erase_gate_wait()` (bounded `AG_SAVE_WAIT_MS`, WDT-fed, counted-forced
+  escape, platform.c:178-195). The builder stamps the sector magic from
+  app.json `store_magic` ("GLSR"), so another firmware's data at the same
+  sector is refused by magic mismatch before any inner layer runs (store.h
+  fork culture). On pre-spine pins the engine-side gates below carry the
+  discipline alone — documented dual-tree reality, not a gap.
+- **Main-loop only**: `gl_persist_poll()` rides `app_main()`'s cadence; the
+  audio ISR never touches storage; the LED confirm is deadline-driven here
+  (zero ISR-path pixels law).
+- **Silence gate** (writes happen only inside confirmed-quiet moments), in
+  order: transport stopped (`!clk_run`) AND engine-quiet (`gl_quiet()`: every
+  voice released — no note, amplitude, dip, parked note or target level; the
+  P2 fade done where the spine exists) AND, where `audio_guarantee.h` exists,
+  the platform's `output_silent()` (~300 ms CONFIRMED true silence on the
+  served output incl. tails, API.md:271-272) AND a 2 s settle after the last
+  parameter change (`GL_SESS_SETTLE_MS`, dinghy.c:586 precedent) AND a minimum
+  gap between ANY two writes (`GL_SESS_GAP_MS`). Probe witness 4
+  (`scripts/z-gliser_persist.txt`) behaviourally witnesses the ordering: a
+  SAVE pressed WHILE PLAYING does not land; the first write respects the
+  settle floor; a third unchanged SAVE dedupes (no erase) yet still confirms.
+- **Release-on-stop precondition**: `app_audio()` releases every voice when
+  the transport stops, so the confirmed-silence window is REACHABLE instead of
+  degenerating into forced erases. Measured: host WAV RMS pinned ~11313
+  post-HOME before this loop; exactly 0.0 after (`PersistScan` test + probe
+  witness 4 tail-RMS check).
+- **Wear doctrine** (platform.c:235: "save when nothing plays, not on every
+  knob step"; sectors wear ~100k erases): dirty-flag armed by parameter
+  changes ONLY (never per-knob-tick writes); whole-record signature dedupe (an
+  unchanged session never rewrites — the DT autosave_sig economy studied in
+  DT-DEEP-STUDY.md §4.2); bounded retries (`GL_SESS_RETRY_MS` back-off,
+  `GL_SESS_FAILS_MAX` consecutive failures drops the episode — DT AS_RETRY
+  precedent); read-back verification after every successful write (the dossier
+  §4.3 calls it cheap: re-read the sector and compare, so a write-protected or
+  failing part can never report SAVED). A save that did not happen is NOT
+  confirmed: no LED pulse on failure.
+
+### 10.3 UX flow (SAVE button + LED confirm)
+
+- **SAVE** arms a commit (`gl_sess_req`): NOW-or-at-next-silence-window is the
+  design choice — the press is honoured instantly as intent, but the ERASE
+  waits for the gates, because an erase mid-tune drops ~50 ms of sound per
+  sector and a music instrument must not click. Justification recorded here
+  per the mission contract.
+- While queued, the SAVE lamp shows the DIM layer (`fm1_led_key_glow`,
+  edge-triggered so the keymap is rescanned only on change).
+- On a TRUE commit (write succeeded AND read-back verified), `fm1_led_key()`
+  pulses the SAVE lamp solid for `GL_LED_CONFIRM_MS` (300 ms), main-loop-gated
+  only — the zero-ISR-path-pixels law. The dedupe path also confirms (the
+  record IS stored; it simply was not rewritten). Failure confirms NOTHING.
+- **HOME** doubles as a secondary trigger: docking arms an automatic save WHEN
+  SOMETHING CHANGED (`gl_sess_dirty`), staying inside the wear doctrine via
+  the same settle/gap/dedupe gates. Decision: implemented, documented here.
+
+### 10.4 Refusal layers (boot never crashes, never hangs)
+
+On boot (`gl_persist_boot`, called FIRST in `gl_boot` before anything paints)
+the record passes validated refusal layers; ANY failure leaves the compiled
+defaults standing (their static initialisers ARE the defaults):
+
+1. `settings_load` fails — absent sector, FOREIGN magic (another fork's
+   data), wrong length, platform CRC32 failure, flash unreadable;
+2. schema epoch mismatch (`r[0] != GL_SESS_VER`);
+3. length-envelope mismatch (`r[1] != GL_SESS_LEN` — truncated/extended);
+4. inner checksum failure (`r[10] != CRC-8(bytes 0..9)`);
+5. ANY field outside its allow-list range → the WHOLE record is refused
+   (validate-then-apply, copy-before-fail: state mutates only after EVERY
+   check passes — SubCore settings culture, sector_load discipline).
+
+Never a crash-boot, never a hang: one bounded sector read plus fixed-size
+field checks, no loop over untrusted data beyond that. The suite mirrors every
+layer independently (`SessionSchema.test_every_corruption_layer_refuses_whole_to_defaults`
+recomputes the checksum over mutated bodies so each allow-list refusal is
+proved to stand on its own) and the platform envelope culture is mirrored too
+(`test_platform_envelope_culture_magic_len_crc_header_last`: zlib.crc32 IS
+the platform's reflected 0xEDB88320 algorithm; foreign magic, length mismatch,
+CRC failure and header-cut images all refuse).
+
+### 10.5 Determinism-probe isolation
+
+The determinism double-run (probe witness 1) is isolated against persisted
+state BY CONSTRUCTION: the host fake-FM-1 keeps all storage in process-local
+RAM (`tests/host.c`: `host_set`/`host_blob`/`host_slot`, zero-initialised), so
+every run boots against a KNOWN BLANK SLATE — persisted state cannot leak
+between runs. Additionally the determinism script carries no SAVE/HOME surface
+(asserted by probe witness 4: `iso_ok`), so witnesses 1-3 renders are
+persistence-neutral even within a single run. The persistence witness runs in
+its OWN build directory with its own script; nothing it writes can reach the
+determinism runs.
 
 ## 11. Risk register dispositions (R1–R5)
 
@@ -206,7 +364,7 @@ through the existing gates — obligation recorded here, not implemented here.
 | R2 | walk-phase wall-clock drift / MIDI-lock [E] | **OUT OF SCOPE, handled by construction**: state advance is tick-domain exclusively (§6); no wall-clock×BPM walk phase exists. |
 | R3 | RNG feeds audio | **IMPLEMENTED**: zero RNG anywhere (const tables only); AUDIO-PATH marker-region scan test forbids entropy tokens; determinism double-run is the behavioural witness (§7). |
 | R4 | no priority inheritance / ISR size assumption | **INHERITED**: ISR-side additions are O(1) publish (bucket fill + index bump) inside the existing kit_clock cadence; all game logic main-loop; mirrors SubCore P1–P4 encoding; transplant inherits the assumption (survey §7(iv)). |
-| R5 | erase gating | **MOOT BY DESIGN**: zero storage calls (§10); spine gates never exercised; future-storage obligation recorded. |
+| R5 | erase gating | **DISCHARGED** (was: moot by design): session persistence now routes through the platform's silence-gated writer discipline — `settings_save`/`settings_load` only, scan-confined to the GL-PERSIST block; release-on-stop makes the confirmed-silence window reachable; settle + gap + dedupe + bounded retries honour the wear doctrine (§10). Spine gates exercised on spine-era bases via `ag_erase_gate_wait`; engine-side gates carry pre-spine pins. |
 
 ## 12. Paired-PR coordination
 

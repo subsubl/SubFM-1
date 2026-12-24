@@ -28,16 +28,18 @@ brain on this hardware — the machinery first, the polish later.
 | **PRESETS** (turn) | session presets: CALM / RUN / REGATTA bundles |
 | **OCT− / OCT+** | lead octave down / up |
 | **GLO** | tap tempo |
-| **HOME** | stop, and bring the boat back to the dock |
+| **HOME** | stop, bring the boat back to the dock — and remember your setup if you changed anything |
+| **SAVE** | remember your setup: tempo, sea state, pattern, levels, colours and mutes come back the next time you power on |
 | **FX** | spray and wake on / off |
 | **SEL** | HUD page: activity meter / about |
 | **ENV** (hold) | the lead keeps ringing while you hold it |
 | **MASTER** | volume (as always) |
 | MIDI in | notes play like the keys; a DAW's clock and transport lead the boat |
 
-A few buttons (LFO, EDIT, SAVE, ARP, SEQ, REC) deliberately do nothing in this
-version — there is no editor, no arpeggiator and no saving yet. They are listed
-with their reasons in `TECHNICAL.md` so nothing is silently missing.
+A few buttons (LFO, EDIT, ARP, SEQ, REC) deliberately do nothing in this
+version — there is no editor, no arpeggiator, no sequencer editing and no
+recording yet. They are listed with their reasons in `TECHNICAL.md` so nothing
+is silently missing.
 
 ## Watching the coupling
 
@@ -53,9 +55,14 @@ meter jump.
 - This is version **0.1**, a proof of concept, shipped as **beta**. It proves
   the coupling machinery end-to-end; it is not yet a finished game or a
   finished instrument.
-- **It does not save.** Everything lives in RAM; power off and the crossing
-  starts over. That is deliberate for this wave — saving needs care on this
-  hardware, and the proof comes first.
+- **Your setup is remembered; your crossing is not.** Press SAVE (or dock with
+  HOME after changing anything) and your tempo, sea state, pattern, levels,
+  colours and mutes come back next power-on. The SAVE lamp glows while it
+  waits for a quiet moment and flashes once it has truly stored them — it
+  never writes over your music. What is NOT kept: the boat's position, your
+  laps and the wake behind you — every power-on starts a fresh crossing from
+  the dock, by design. The engineering story (and why saving waits for
+  silence on this hardware) lives in `TECHNICAL.md`.
 - The scene survey found no speedboat-themed app among the 583 FM-1 firmwares
   catalogued on 2026-12-24 (the nearest neighbour was SURF SLOOP, a surf game
   riding music waves). GLISER claims that empty lane with entirely original
