@@ -79,7 +79,7 @@ reads only.
   `VoiceDynamics.test_dip_commits_parked_note` mirrors the fixed branch.
 - **Headroom**: per-lane sustain `GL_LVL` = 16000 Q15 (~−6 dBFS), mix trimmed
   `>>1`: four-lane worst case ≈ 28.7k < 32767 — no clip by construction
-  (measured host peak 24335 with the smoke script).
+  (measured host peak ~24k with the hello.txt acceptance matrix).
 - **P2 shed in shape** (spine-era device builds only): when `ag_shed_take`
   reports trouble, the master mix fades through the platform's own
   `ag_kill_fade_step` over `AG_KILL_FADE_FRAMES`, then resumes through the
@@ -140,7 +140,7 @@ platform layer, unused under `boards=[fm1]`.
   threshold separates the density ladder; weight saturation; clamp
   conservation invariant), glide/dip dynamics mirrors.
 - `scripts/hello.txt` — host acceptance matrix (boot → PLAY → beats → shots →
-  keys → end). `scripts/smoke.txt` — quick render. `scripts/z-gliser_probe.txt`
+  keys → end). `scripts/z-gliser_probe.txt`
   + `scripts/probe_gliser.py` — the coupled-core probe: double-run
   byte-equality (WAV + PPM sha256) + worst-case tick cost (UIPROBE build).
 - Root-suite wiring: RepoB root discovery stays green (113 baseline grows via
