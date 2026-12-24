@@ -225,8 +225,10 @@ class PersistScan(unittest.TestCase):
 
 
 class SessionSchema(unittest.TestCase):
-    """R5 schema v1, mirrored independently in pure python (house idiom: the
-    test mirrors recompute, they do not paste). Covers: the 11-byte record
+    """R5 schema v1 -- now the LEGACY epoch contract (G1 wave: v2 is current,
+    v1 records still LOAD for their parameters and migrate on the next armed
+    write). Mirrored independently in pure python (house idiom: the test
+    mirrors recompute, they do not paste). Covers: the 11-byte record
     layout + CRC-8 (poly 0x07) round-trip; every corruption-refusal layer
     (truncated / wrong epoch / checksum / each allow-list range) falling back
     to the compiled defaults; the platform envelope culture (magic+length+
@@ -438,17 +440,268 @@ class SessionSchema(unittest.TestCase):
 
     def test_field_order_matches_the_c_encoder(self):
         """Drift guard: the python mirror's byte positions must equal the C
-        encoder's assignment order (r[2]=tempo .. r[9]=fx, r[10]=chk)."""
+        encoder's assignment order. G1 wave: the C encoder emits schema v2
+        (ver2/len2/gver/slots/chk-at-LEN2-1) with the [2..9] parameter
+        positions IDENTICAL to v1's -- the prefix identity the migration
+        verdict rests on."""
         t = src()
         a = t.index("static void gl_sess_encode")
-        b = t.index("static int gl_sess_apply")
+        b = t.index("static int gl_sess_param_ranges")
         body = t[a:b]
-        expect = ["r[2] = (uint8_t)t;", "r[3] = gl_sea_state;", "r[4] = gl_pat_sel;",
+        expect = ["r[0] = (uint8_t)GL_SESS_VER2;", "r[1] = (uint8_t)GL_SESS_LEN2;",
+                  "r[2] = (uint8_t)t;", "r[3] = gl_sea_state;", "r[4] = gl_pat_sel;",
                   "r[5] = gl_lead_trim;", "r[6] = gl_oct_shift;", "r[7] = gl_palette;",
                   "r[8] = gl_mute;", "r[9] = gl_fx_on ? 1u : 0u;",
-                  "r[10] = gl_crc8(r, GL_SESS_LEN - 1u);"]
+                  "r[10] = (uint8_t)GL_GH_VER;",
+                  "r[GL_SESS_LEN2 - 1u] = gl_crc8(r, GL_SESS_LEN2 - 1u);"]
         for line in expect:
             self.assertIn(line, body, f"C encoder field order drifted: {line!r}")
+
+
+class SchemaV2(unittest.TestCase):
+    """G1 race-modes wave: schema v2 mirrored independently in pure python.
+    v2 = the v1 parameter prefix ([2..9], identical positions) + a ghost-slot
+    epoch byte + GL_GHOST_SLOTS bounded ghost-run records + trailing CRC-8.
+    Covers: round-trips (empty and full slots), the PREFIX IDENTITY the
+    migrate-verdict rests on, every v2 refusal layer WITH THE CHECKSUM
+    RECOMPUTED so each range refusal stands on its own, the boot-time
+    migrate-vs-refuse verdict (v1 loads params / ghosts empty / migrates on
+    the next armed write; anything else refuses whole), and the storage-budget
+    math bounds (record fits the sector envelope; stream length is pinned by
+    the race length; RAM mirrors stay trivial)."""
+
+    def consts(self) -> dict:
+        t = src()
+        out = {}
+        for name in ["GL_SESS_VER", "GL_SESS_LEN", "GL_SESS_VER2", "GL_GH_VER",
+                     "GL_RACE_BARS", "GL_GH_HDR", "GL_GHOST_SLOTS",
+                     "GL_TEMPO_LO", "GL_TEMPO_HI", "GL_SEA_HI", "GL_PAT_HI",
+                     "GL_TRIM_HI", "GL_OCT_HI", "GL_SKIN_HI", "GL_MUTE_HI",
+                     "GL_RUSH_ON", "GL_CHOP_PEN", "GL_SCORE_HI"]:
+            m = re.search(rf"#define {name}\s+(\d+)u", t)
+            if m is None:
+                self.fail(f"{name} define not found")
+            out[name] = int(m.group(1))
+        # derived constants recomputed here (independent of the C preprocessor)
+        out["GL_RACE_BEATS"] = out["GL_RACE_BARS"] * 4
+        out["GL_GH_SLOT"] = out["GL_GH_HDR"] + out["GL_RACE_BEATS"]
+        out["GL_SESS_LEN2"] = (11 + out["GL_GHOST_SLOTS"] * out["GL_GH_SLOT"] + 1)
+        return out
+
+    @staticmethod
+    def crc8(data: bytes) -> int:
+        c = 0
+        for byte in data:
+            c ^= byte
+            for _ in range(8):
+                c = ((c << 1) ^ 0x07) & 0xFF if c & 0x80 else (c << 1) & 0xFF
+        return c
+
+    def encode_v2(self, st: dict, ghosts: list, c: dict) -> bytes:
+        """Mirror of gl_sess_encode (v2): params + gver + slots + chk."""
+        tempo = min(max(st["tempo"], c["GL_TEMPO_LO"]), c["GL_TEMPO_HI"])
+        body = bytearray([c["GL_SESS_VER2"], c["GL_SESS_LEN2"], tempo,
+                          st["sea"], st["pat"], st["trim"], st["oct"],
+                          st["skin"], st["mute"], 1 if st["fx"] else 0,
+                          c["GL_GH_VER"]])
+        for g in ghosts:
+            if g is None:                       # empty slot: WHOLE slot zero
+                body += bytes(c["GL_GH_SLOT"])
+            else:
+                pat, mute, score, stream = g
+                assert len(stream) == c["GL_RACE_BEATS"]
+                body += bytes([pat, mute, score & 0xFF, (score >> 8) & 0xFF,
+                               len(stream)])
+                body += bytes(stream)
+        assert len(body) == c["GL_SESS_LEN2"] - 1
+        return bytes(body) + bytes([self.crc8(bytes(body))])
+
+    def decode_v2(self, buf: bytes, c: dict):
+        """Mirror of gl_sess_apply2: validate-then-apply; ANY failure refuses
+        the WHOLE record (None => defaults stand). Returns (params, ghosts,
+        migrated_flag) on success."""
+        if len(buf) != c["GL_SESS_LEN2"]:
+            return None
+        if buf[0] != c["GL_SESS_VER2"]:
+            return None
+        if buf[1] != c["GL_SESS_LEN2"]:
+            return None
+        if buf[10] != c["GL_GH_VER"]:
+            return None
+        if buf[c["GL_SESS_LEN2"] - 1] != self.crc8(buf[:c["GL_SESS_LEN2"] - 1]):
+            return None
+        if not (c["GL_TEMPO_LO"] <= buf[2] <= c["GL_TEMPO_HI"]):
+            return None
+        if buf[3] > c["GL_SEA_HI"] or buf[4] > c["GL_PAT_HI"]:
+            return None
+        if buf[5] > c["GL_TRIM_HI"] or buf[6] > c["GL_OCT_HI"]:
+            return None
+        if buf[7] > c["GL_SKIN_HI"] or buf[8] > c["GL_MUTE_HI"]:
+            return None
+        if buf[9] > 1:
+            return None
+        ghosts = []
+        for s in range(c["GL_GHOST_SLOTS"]):
+            g = buf[11 + s * c["GL_GH_SLOT"]: 11 + (s + 1) * c["GL_GH_SLOT"]]
+            steps = g[4]
+            score = g[2] | (g[3] << 8)
+            if steps > c["GL_RACE_BEATS"]:
+                return None
+            if steps == 0:
+                if any(g):                      # empty must be WHOLE-zero
+                    return None
+                ghosts.append(None)
+                continue
+            if g[0] > c["GL_PAT_HI"] or g[1] > c["GL_MUTE_HI"]:
+                return None
+            if score > c["GL_SCORE_HI"]:
+                return None
+            ghosts.append((g[0], g[1], score, list(g[c["GL_GH_HDR"]:])))
+        params = {"tempo": buf[2], "sea": buf[3], "pat": buf[4], "trim": buf[5],
+                  "oct": buf[6], "skin": buf[7], "mute": buf[8], "fx": buf[9]}
+        return params, ghosts
+
+    def boot_verdict(self, image: bytes, c: dict):
+        """Mirror of gl_persist_boot's two-step load + verdict:
+        ('v2', params, ghosts) | ('v1', params, EMPTY ghosts, migrate=True)
+        | None (whole refusal -> compiled defaults stand)."""
+        r2 = self.decode_v2(image, c)
+        if r2 is not None:
+            return ("v2",) + r2
+        if len(image) == c["GL_SESS_LEN"]:
+            old = SessionSchema()
+            r1 = old.decode(image, c)           # legacy contract, reused as-is
+            if r1 is not None:
+                return ("v1", r1, [None] * c["GL_GHOST_SLOTS"], True)
+        return None
+
+    # --- tests ---------------------------------------------------------------
+    def test_v2_roundtrip_empty_and_full_slots(self):
+        c = self.consts()
+        base = {"tempo": 120, "sea": 2, "pat": 2, "trim": 80, "oct": 2,
+                "skin": 0, "mute": 0, "fx": 1}
+        for ghosts in ([None, None],
+                       [(2, 0, 31, [0] * 16), (2, 0, 28, [3, 1] + [0] * 14)],
+                       [(2, 4, 0, [255] * 16), None]):
+            buf = self.encode_v2(base, ghosts, c)
+            self.assertEqual(len(buf), c["GL_SESS_LEN2"])
+            got = self.decode_v2(buf, c)
+            self.assertIsNotNone(got)
+            self.assertEqual(got[0], base)
+            self.assertEqual(got[1], ghosts)
+
+    def test_v1_v2_parameter_prefix_identity(self):
+        """The migration verdict rests on this: for the SAME state, the v1
+        encoder's [2..9] bytes equal the v2 encoder's [2..9] bytes -- loading
+        a v1 record as a v2 prefix misreads nothing."""
+        c = self.consts()
+        old = SessionSchema()
+        st = {"tempo": 143, "sea": 3, "pat": 1, "trim": 55, "oct": 3,
+              "skin": 2, "mute": 4, "fx": 0}
+        v1 = old.encode(st, old.consts())
+        v2 = self.encode_v2(st, [None, None], c)
+        self.assertEqual(v1[2:10], v2[2:10])
+        self.assertEqual(v1[0], c["GL_SESS_VER"])
+        self.assertEqual(v2[0], c["GL_SESS_VER2"])
+
+    def test_every_v2_corruption_layer_refuses_whole(self):
+        c = self.consts()
+        st = {"tempo": 120, "sea": 2, "pat": 2, "trim": 80, "oct": 2,
+              "skin": 0, "mute": 0, "fx": 1}
+        good = self.encode_v2(st, [(2, 0, 31, [1] * 16), None], c)
+        self.assertIsNotNone(self.decode_v2(good, c))       # sanity: good passes
+        refusals = {
+            "truncated": good[:-1],
+            "extended": good + b"\x00",
+            "wrong-epoch (future v3)": bytes([c["GL_SESS_VER2"] + 1]) + good[1:],
+            "ghost-epoch (gver 2)": good[:10] + bytes([c["GL_GH_VER"] + 1]) + good[11:],
+            "checksum (bit flip)": bytes([good[5] ^ 0x01]) + good[1:],
+            "checksum (corrupt chk)": good[:-1] + bytes([good[-1] ^ 0xFF]),
+        }
+        # slot allow-list violations with the checksum RECOMPUTED (each refusal
+        # proved to stand on its own, house idiom)
+        def mutated(idx, val):
+            bad = bytearray(good)
+            bad[idx] = val
+            bad[-1] = self.crc8(bytes(bad[:-1]))
+            return bytes(bad)
+        s0 = 11                       # slot 0 base
+        refusals["steps > RACE_BEATS"] = mutated(s0 + 4, c["GL_RACE_BEATS"] + 1)
+        refusals["slot pat > GL_PAT_HI"] = mutated(s0 + 0, c["GL_PAT_HI"] + 1)
+        refusals["slot mute > GL_MUTE_HI"] = mutated(s0 + 1, c["GL_MUTE_HI"] + 1)
+        bad = bytearray(good)
+        bad[s0 + 2] = 0xE8            # score = 0x03E8 = 1000 > GL_SCORE_HI (999)
+        bad[s0 + 3] = 0x03
+        bad[-1] = self.crc8(bytes(bad[:-1]))
+        refusals["score > GL_SCORE_HI"] = bytes(bad)
+        # empty slot carrying rubbish (steps==0 but non-zero elsewhere)
+        good2 = self.encode_v2(st, [None, (2, 0, 10, [0] * 16)], c)
+        bad = bytearray(good2)
+        bad[11 + 3] = 1               # slot 0 header byte non-zero, steps 0
+        bad[-1] = self.crc8(bytes(bad[:-1]))
+        refusals["empty slot not whole-zero"] = bytes(bad)
+        for name, buf in refusals.items():
+            self.assertIsNone(self.decode_v2(buf, c),
+                              f"v2 corruption '{name}' must refuse the whole record")
+
+    def test_boot_migrate_vs_refuse_verdict(self):
+        """The documented verdict, behaviourally mirrored: v1 image -> params
+        accepted, ghosts EMPTY, migrate flag set (next armed write encodes v2);
+        v2 image -> full acceptance; garbage/foreign-shape -> whole refusal."""
+        c = self.consts()
+        old = SessionSchema()
+        st = {"tempo": 96, "sea": 1, "pat": 0, "trim": 60, "oct": 1,
+              "skin": 1, "mute": 2, "fx": 1}
+        v1img = old.encode(st, old.consts())
+        verdict = self.boot_verdict(v1img, c)
+        self.assertIsNotNone(verdict)
+        self.assertEqual(verdict[0], "v1")
+        self.assertEqual(verdict[1], st)                 # params survive
+        self.assertEqual(verdict[2], [None, None])       # ghosts start EMPTY
+        self.assertTrue(verdict[3])                      # migrate-on-write flagged
+        # a migrated record encodes v2 with empty slots and round-trips
+        v2img = self.encode_v2(st, [None, None], c)
+        again = self.boot_verdict(v2img, c)
+        self.assertEqual(again[0], "v2")
+        self.assertEqual(again[1], st)
+        self.assertEqual(again[2], [None, None])
+        # garbage refuses whole in BOTH shapes
+        self.assertIsNone(self.boot_verdict(bytes([0xFF] * c["GL_SESS_LEN2"]), c))
+        self.assertIsNone(self.boot_verdict(b"", c))
+        self.assertIsNone(self.boot_verdict(v1img[:-1], c))     # cut v1 refuses
+        # a v2-shaped image with a v1 EPOCH byte refuses at the epoch layer
+        bad = bytearray(v2img)
+        bad[0] = c["GL_SESS_VER"]
+        bad[-1] = self.crc8(bytes(bad[:-1]))
+        self.assertIsNone(self.boot_verdict(bytes(bad), c))
+
+    def test_storage_budget_math_bounds(self):
+        """The G1 bounding law, witnessed on the parsed constants: the record
+        fits the platform sector envelope with room to spare; the ghost stream
+        length is pinned by the race length (a compile-time constant, so the
+        record length NEVER grows with play); the RAM mirrors stay trivial.
+        Erase-economy reasoning lives in TECHNICAL.md section 14 (ghost writes
+        ride the ONE gated settings_save chain -- zero new erase paths)."""
+        c = self.consts()
+        sector_capacity = 4096 - 12          # platform envelope: magic+len+crc32
+        self.assertLessEqual(c["GL_SESS_LEN2"], sector_capacity,
+                             "v2 record must fit one sector envelope")
+        self.assertLess(c["GL_SESS_LEN2"], sector_capacity // 10,
+                        "v2 record should stay a small fraction of the sector")
+        self.assertEqual(c["GL_RACE_BEATS"], c["GL_RACE_BARS"] * 4)
+        self.assertEqual(c["GL_GH_SLOT"], c["GL_GH_HDR"] + c["GL_RACE_BEATS"])
+        # worst-case ghost payload: both slots full
+        payload = c["GL_GHOST_SLOTS"] * c["GL_GH_SLOT"]
+        self.assertEqual(payload, c["GL_SESS_LEN2"] - 12)
+        # law constants sane (density feed sits ABOVE the busy threshold so a
+        # clean REGATTA groove stays flat water; penalty bounded)
+        self.assertGreater(c["GL_RUSH_ON"], 6)
+        self.assertGreaterEqual(c["GL_CHOP_PEN"], 1)
+        self.assertLessEqual(c["GL_CHOP_PEN"] * c["GL_RACE_BEATS"], c["GL_SCORE_HI"])
+        # drift guard: the C source carries the derived-length defines
+        t = src()
+        self.assertIn("#define GL_SESS_LEN2", t)
+        self.assertIn("#define GL_GH_SLOT", t)
 
 
 class ControlMapCompleteness(unittest.TestCase):

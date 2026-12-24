@@ -37,7 +37,10 @@
  *       the wear doctrine ("save when nothing plays, not on every knob
  *       step"). Boot refuses absent/foreign/corrupt/out-of-range records
  *       WHOLE and falls back to the compiled defaults -- never a crash-boot.
- *       Game state (boat, laps, wake) stays RAM-only by design.
+ *       Live crossing state (boat cell, in-race distance, wake) stays RAM-only
+ *       by design; the ONE exception the G1 race-modes wave adds is the best-run
+ *       GHOST records (schema v2, bounded storage, same gated writer chain --
+ *       see the schema comments below and TECHNICAL.md section 14).
  *   C5  every ISR-visible change glides: floor-guarded slews everywhere, no
  *       instantaneous swaps of rendered parameters (retrigger dips to zero).
  *   P2  shed honoured in shape where the spine exists (GLISER_SPINE): the master
@@ -181,6 +184,23 @@ static const uint32_t GL_SPR_ROWS[GL_SPR_H] = {
 #define GL_MUTE_HI        4u    /* ALGORITHM lane-mute 0..4    */
 #define GL_NOTE_LO        24u     /* MIDI C1: the GL_INC window floor                    */
 #define GL_NOTE_HI        79u     /* MIDI G5: the GL_INC window ceiling                  */
+/* ---- race modes (G1 wave): the regatta law ----------------------------------
+ * A race runs on the REGATTA pattern only, armed by REC: the countdown rides
+ * the kit's own bars (tick domain, never a wall clock), the race itself is
+ * GL_RACE_BARS bars long and finishes ON a bar edge, and the runner's
+ * per-beat player-event stream is recorded for ghost-boat replay (schema v2
+ * stores it -- GL_RACE_BARS therefore FIXES the persisted record length and
+ * lives here beside the knobs it governs). Density is the difficulty feed
+ * (the DT dossier Q8 lesson, studied-not-copied): a beat whose TOTAL events
+ * (pattern + player) reach GL_RUSH_ON stirs whitewater -- one cell faster
+ * AND a chop penalty at the finish. All arithmetic integer, O(1) per beat,
+ * main-loop domain only: the audio path is untouched by this wave. */
+#define GL_RACE_BARS      4u      /* race length in bars (bar-aligned finish) */
+#define GL_RUSH_ON        12u     /* beat event-density that stirs whitewater */
+#define GL_CHOP_PEN       2u      /* score points lost per chop event         */
+#define GL_SCORE_HI       999u    /* allow-list ceiling for a stored score    */
+#define GL_GHOST_SLOTS    2u      /* ghost boats kept: BEST + most recent     */
+#define GL_BANNER_MS      2500u   /* finish banner deadline (presentation)    */
 
 /* ---- palette-indirect inks (theme-neutral; owner skinnable later) ----------
  * Screen RGB565 via the gfx RGB() macro. Every pixel routes through these
@@ -577,12 +597,14 @@ AG_RESIDENT static void app_audio(int32_t *out, uint32_t n)
 
 /* ============================ GL-PERSIST BEGIN ==============================
  * Session persistence (R5 discharged; the architecture lives in TECHNICAL.md
- * section 10). The eight session parameters that make a setup recognisable --
- * tempo, sea state, pattern, lead trim, octave bias, water colour, lane mute,
- * FX toggle -- survive a power-off. The GAME state (boat cell, laps, wake
- * trail) stays RAM-only by design: a saved session restores the SETUP, never
- * the crossing, and the transport ALWAYS powers up halted (a restored session
- * must not blast audio at boot).
+ * section 10, the G1 race-mode evolution in section 14). The eight session
+ * parameters that make a setup recognisable -- tempo, sea state, pattern, lead
+ * trim, octave bias, water colour, lane mute, FX toggle -- survive a power-off,
+ * and since the G1 wave so do the bounded BEST-RUN GHOST RECORDS (schema v2).
+ * The LIVE crossing state (boat cell, in-race distance, wake trail) stays
+ * RAM-only by design: a saved session restores the SETUP and the record of
+ * your best runs, never a mid-race position, and the transport ALWAYS powers
+ * up halted (a restored session must not blast audio at boot).
  *
  * LAWS honoured here (absolute):
  *  - NO direct flash calls from engine logic, anywhere in this file: writes
@@ -633,32 +655,88 @@ AG_RESIDENT static void app_audio(int32_t *out, uint32_t n)
  *   [6]  oct     0..GL_OCT_HI            [7]  skin   0..GL_SKIN_HI
  *   [8]  mute    0..GL_MUTE_HI           [9]  fx     0..1
  *   [10] chk: CRC-8 (poly 0x07, tableless) over bytes [0..9]
- * The platform envelope (magic/length/CRC32) wraps this on device; the inner
- * epoch + checksum exist because the host's RAM storage verifies no CRC
- * (tests/host.c) and because a schema bump must REFUSE old records loudly
- * rather than misread them. A future schema refuses v1 records by epoch;
- * v1 refuses everything else by len/checksum/ranges. The app suite mirrors
- * this layout independently (apps/gliser/tests/test_gliser.py) and drift-
- * guards every constant against THIS source.
+ *
+ * Schema v2 (G1 race-modes wave) -- 54 bytes, the SAME parameter prefix plus
+ * bounded ghost-run records; this is what every write emits from now on:
+ *   [0]  ver  = GL_SESS_VER2 (2)         [1]  len  = GL_SESS_LEN2 (54)
+ *   [2..9] the eight session parameters -- IDENTICAL positions and meanings
+ *          as v1 (the prefix identity is drift-guarded by the app suite, so
+ *          "v1 loads as a v2 prefix" is a proved fact, not a hope)
+ *   [10] gver = GL_GH_VER (1): the ghost-slot layout epoch
+ *   [11 + s*GL_GH_SLOT ..] per slot s (GL_GHOST_SLOTS of them, GL_GH_SLOT =
+ *          GL_GH_HDR + GL_RACE_BEATS bytes each):
+ *          [pat][mute][score_lo][score_hi][steps][stream x GL_RACE_BEATS]
+ *          -- stream[beat] = the runner's PLAYER note events accrued in that
+ *          beat of the recorded run (a saturating 0..255 byte; realistic
+ *          values <= ~10). The boat trajectory itself is NEVER stored: it is
+ *          reconstructed deterministically by replaying the stream through
+ *          the same consumption arithmetic (tick domain only, R2 by
+ *          construction -- no wall clock anywhere in the replay path).
+ *   [GL_SESS_LEN2-1] chk: CRC-8 over bytes [0 .. LEN2-2]
+ * Empty slot rule: steps == 0 => the WHOLE slot must read zero (unambiguous
+ * emptiness). Valid slot allow-lists: pat <= GL_PAT_HI, mute <= GL_MUTE_HI,
+ * score <= GL_SCORE_HI, steps <= GL_RACE_BEATS.
+ *
+ * MIGRATE-VS-REFUSE verdict for v1 records (decided + justified here and in
+ * TECHNICAL.md section 14): a v1 record LOADS FINE for its session parameters
+ * and its ghosts simply start EMPTY -- it is NOT refused. Reasons: (a) the
+ * [2..9] prefix means exactly the same things in both epochs, so accepting
+ * it misreads nothing; (b) refusing would destroy an owner's saved setup for
+ * a feature that did not exist when they saved it; (c) "no ghost fields" is
+ * semantically TRUE for a v1 era ("no runs recorded yet"), not corrupt; (d)
+ * wear economy: migration rides the user's NEXT natural armed write (one
+ * erase, whole record), never a boot-time forced rewrite. Everything else
+ * keeps the loud-refusal discipline: a future v3 refuses v2 by epoch+length,
+ * v2 refuses v3 (and any truncated/extended/checksum-bad/out-of-range image)
+ * WHOLE, compiled defaults standing. The platform envelope carries the
+ * record LENGTH, so boot loads in two bounded steps: current epoch (54 B)
+ * first, legacy epoch (11 B) second -- a wrong-length request refuses at the
+ * envelope BEFORE any inner layer runs, which is exactly the culture we want.
+ * The app suite mirrors this layout independently
+ * (apps/gliser/tests/test_gliser.py) and drift-guards every constant against
+ * THIS source.
  */
-#define GL_SESS_VER         1u
-#define GL_SESS_LEN         11u
+#define GL_SESS_VER         1u    /* legacy epoch: v1 records still LOAD (migrate) */
+#define GL_SESS_LEN         11u   /* legacy v1 record length                      */
+#define GL_SESS_VER2        2u    /* current epoch: params + ghost-run records    */
+#define GL_GH_VER           1u    /* ghost-slot layout epoch                      */
+#define GL_RACE_BEATS       (GL_RACE_BARS * 4u)        /* beats per race = stream len */
+#define GL_GH_HDR           5u    /* slot header: pat, mute, score_lo, score_hi, steps */
+#define GL_GH_SLOT          (GL_GH_HDR + GL_RACE_BEATS)             /* 21 B per ghost */
+#define GL_SESS_LEN2        (11u + GL_GHOST_SLOTS * GL_GH_SLOT + 1u) /* 54 B */
 #define GL_SESS_SETTLE_MS   2000u   /* quiet period after the last change   */
 #define GL_SESS_GAP_MS      2000u   /* min gap between ANY two writes       */
 #define GL_SESS_RETRY_MS    1000u   /* back-off after a failed write        */
 #define GL_SESS_FAILS_MAX   5u      /* consecutive failures -> drop episode */
 #define GL_LED_CONFIRM_MS   300u    /* solid SAVE-LED pulse on a commit     */
 
-static uint8_t gl_sess_buf[GL_SESS_LEN];  /* canonical mirror of the accepted record */
-static uint8_t gl_cand[GL_SESS_LEN];      /* encode target for the next attempt      */
+static uint8_t gl_sess_buf[GL_SESS_LEN2];  /* canonical mirror of the accepted record */
+static uint8_t gl_cand[GL_SESS_LEN2];      /* encode target for the next attempt      */
+static uint8_t gl_sess_n;                  /* accepted record length: 11 (v1) | 54 (v2) */
+static uint8_t gl_sess_v1;                 /* a v1 record stands: the next armed write
+                                            * migrates it to v2 whole (params ride
+                                            * along; ghosts start EMPTY)              */
 static uint8_t gl_sess_have;              /* a record is loaded/written this power-on */
 static uint8_t gl_sess_dirty;             /* parameters changed since the last write  */
-static uint8_t gl_sess_req;               /* SAVE/HOME armed a commit                  */
+static uint8_t gl_sess_req;               /* SAVE/HOME/race-finish armed a commit     */
 static uint8_t gl_sess_fails;             /* consecutive failed-write counter          */
 static uint32_t gl_t_change;              /* fm1_ms of the last parameter change       */
 static uint32_t gl_t_written;             /* fm1_ms of the last successful write       */
 static uint32_t gl_t_retry;               /* fm1_ms before which a failure is not retried */
 static uint32_t gl_led_until;             /* SAVE-LED confirm-pulse deadline           */
+
+/* ---- ghost storage mirrors (committed run records; the playback side lives
+ * in the main-loop race block). One writer culture: these mutate ONLY via
+ * gl_ghost_commit() at a race finish and gl_persist_boot(), and they leave
+ * flash ONLY through gl_sess_encode() inside the gated chain below -- the
+ * ghosts ride the session record, so there is exactly ONE writer, ONE gate
+ * chain and ZERO new erase paths (wear-economy math: TECHNICAL.md section 14). */
+static uint8_t gl_gh_stream[GL_GHOST_SLOTS][GL_RACE_BEATS];  /* player events per beat */
+static uint8_t gl_gh_pat[GL_GHOST_SLOTS];                   /* signature: pattern     */
+static uint8_t gl_gh_mute[GL_GHOST_SLOTS];                  /* signature: lane mute   */
+static uint16_t gl_gh_score[GL_GHOST_SLOTS];                /* final score            */
+static uint8_t gl_gh_steps[GL_GHOST_SLOTS];                 /* beats recorded (0=empty)*/
+static uint8_t gl_gh_have;                                  /* bit i: slot i valid    */
 
 static void gl_mark_sess(void)            /* every parameter mutation funnels here */
 {
@@ -680,13 +758,17 @@ static uint8_t gl_crc8(const uint8_t *p, uint32_t n)
 }
 
 static void gl_sess_encode(uint8_t *r)
-{   /* live state -> canonical record. Tempo is clamped into the record range
-     * on the way out (the kit allows 40..240; the session owns 60..180). */
+{   /* live state -> canonical record (ALWAYS schema v2 from this wave on:
+     * a standing v1 record migrates on the next armed write, whole record,
+     * one erase -- never a boot-time rewrite). Tempo is clamped into the
+     * record range on the way out (the kit allows 40..240; the session owns
+     * 60..180). The [2..9] parameter positions are IDENTICAL to v1's. */
     uint32_t t = clk_tempo;
+    uint32_t s;
     if (t < GL_TEMPO_LO) t = GL_TEMPO_LO;
     if (t > GL_TEMPO_HI) t = GL_TEMPO_HI;
-    r[0] = (uint8_t)GL_SESS_VER;
-    r[1] = (uint8_t)GL_SESS_LEN;
+    r[0] = (uint8_t)GL_SESS_VER2;
+    r[1] = (uint8_t)GL_SESS_LEN2;
     r[2] = (uint8_t)t;
     r[3] = gl_sea_state;
     r[4] = gl_pat_sel;
@@ -695,16 +777,28 @@ static void gl_sess_encode(uint8_t *r)
     r[7] = gl_palette;
     r[8] = gl_mute;
     r[9] = gl_fx_on ? 1u : 0u;
-    r[10] = gl_crc8(r, GL_SESS_LEN - 1u);
+    r[10] = (uint8_t)GL_GH_VER;
+    for (s = 0; s < GL_GHOST_SLOTS; s++) {
+        uint8_t *g = r + 11u + s * GL_GH_SLOT;
+        uint32_t i;
+        if (gl_gh_steps[s]) {                    /* a committed run rides along */
+            g[0] = gl_gh_pat[s];
+            g[1] = gl_gh_mute[s];
+            g[2] = (uint8_t)(gl_gh_score[s] & 0xFFu);
+            g[3] = (uint8_t)(gl_gh_score[s] >> 8);
+            g[4] = gl_gh_steps[s];
+            for (i = 0; i < GL_RACE_BEATS; i++) g[GL_GH_HDR + i] = gl_gh_stream[s][i];
+        } else {                                 /* empty slot: WHOLE slot zero */
+            for (i = 0; i < GL_GH_SLOT; i++) g[i] = 0;
+        }
+    }
+    r[GL_SESS_LEN2 - 1u] = gl_crc8(r, GL_SESS_LEN2 - 1u);
 }
 
-static int gl_sess_apply(const uint8_t *r)
-{   /* validate-then-apply (copy-before-fail culture: state mutates only
-     * after EVERY check passes). 0 = accepted, -1 = whole record refused. */
-    if (r[0] != (uint8_t)GL_SESS_VER) return -1;               /* schema epoch   */
-    if (r[1] != (uint8_t)GL_SESS_LEN) return -1;               /* truncated/extd */
-    if (r[10] != gl_crc8(r, GL_SESS_LEN - 1u)) return -1;      /* inner checksum */
-    if (r[2] < GL_TEMPO_LO || r[2] > GL_TEMPO_HI) return -1;   /* allow-lists:   */
+static int gl_sess_param_ranges(const uint8_t *r)
+{   /* the eight allow-list checks shared by BOTH epochs (same ranges, same
+     * single-source-of-truth *_HI defines as the knob clamps) */
+    if (r[2] < GL_TEMPO_LO || r[2] > GL_TEMPO_HI) return -1;
     if (r[3] > GL_SEA_HI)  return -1;
     if (r[4] > GL_PAT_HI)  return -1;
     if (r[5] > GL_TRIM_HI) return -1;
@@ -712,6 +806,17 @@ static int gl_sess_apply(const uint8_t *r)
     if (r[7] > GL_SKIN_HI) return -1;
     if (r[8] > GL_MUTE_HI) return -1;
     if (r[9] > 1u)         return -1;
+    return 0;
+}
+
+static int gl_sess_apply1(const uint8_t *r)
+{   /* LEGACY v1 acceptance (migration verdict, block header): parameters only,
+     * ghosts start EMPTY. Validate-then-apply (copy-before-fail culture).
+     * 0 = accepted, -1 = whole record refused. */
+    if (r[0] != (uint8_t)GL_SESS_VER) return -1;               /* schema epoch   */
+    if (r[1] != (uint8_t)GL_SESS_LEN) return -1;               /* truncated/extd */
+    if (r[10] != gl_crc8(r, GL_SESS_LEN - 1u)) return -1;      /* inner checksum */
+    if (gl_sess_param_ranges(r)) return -1;
     clk_tempo = r[2];
     gl_sea_state = r[3];
     gl_pat_sel = r[4];
@@ -723,18 +828,122 @@ static int gl_sess_apply(const uint8_t *r)
     return 0;
 }
 
+static int gl_sess_apply2(const uint8_t *r)
+{   /* CURRENT v2 acceptance: params (prefix-identical to v1) + ghost slots.
+     * Every check runs BEFORE any mutation (validate-then-apply). */
+    uint32_t s;
+    if (r[0] != (uint8_t)GL_SESS_VER2) return -1;              /* schema epoch   */
+    if (r[1] != (uint8_t)GL_SESS_LEN2) return -1;              /* truncated/extd */
+    if (r[10] != (uint8_t)GL_GH_VER)   return -1;              /* ghost epoch    */
+    if (r[GL_SESS_LEN2 - 1u] != gl_crc8(r, GL_SESS_LEN2 - 1u))
+        return -1;                                             /* inner checksum */
+    if (gl_sess_param_ranges(r)) return -1;
+    for (s = 0; s < GL_GHOST_SLOTS; s++) {
+        const uint8_t *g = r + 11u + s * GL_GH_SLOT;
+        uint32_t k;
+        uint32_t steps = g[4];
+        uint32_t score = (uint32_t)g[2] | ((uint32_t)g[3] << 8);
+        if (steps > GL_RACE_BEATS) return -1;                  /* allow-lists:  */
+        if (steps == 0u) {
+            for (k = 0; k < GL_GH_SLOT; k++)                   /* empty => whole zero */
+                if (g[k]) return -1;
+            continue;
+        }
+        if (g[0] > GL_PAT_HI)  return -1;
+        if (g[1] > GL_MUTE_HI) return -1;
+        if (score > GL_SCORE_HI) return -1;
+        /* stream bytes are raw player-event counts saturated at 255 by the
+         * recorder itself: bounded by construction, so the LENGTH, signature
+         * and checksum layers above carry the refusal discipline (a per-byte
+         * range check on a uint8_t could never fire and would only add noise) */
+    }
+    /* every check passed -- now mutate (and only now) */
+    clk_tempo = r[2];
+    gl_sea_state = r[3];
+    gl_pat_sel = r[4];
+    gl_lead_trim = r[5];
+    gl_oct_shift = r[6];
+    gl_palette = r[7];
+    gl_mute = r[8];
+    gl_fx_on = r[9];
+    gl_gh_have = 0;
+    for (s = 0; s < GL_GHOST_SLOTS; s++) {
+        const uint8_t *g = r + 11u + s * GL_GH_SLOT;
+        uint32_t i;
+        if (!g[4]) continue;                                   /* empty slot */
+        for (i = 0; i < GL_RACE_BEATS; i++) gl_gh_stream[s][i] = g[GL_GH_HDR + i];
+        gl_gh_pat[s] = g[0];
+        gl_gh_mute[s] = g[1];
+        gl_gh_score[s] = (uint16_t)((uint32_t)g[2] | ((uint32_t)g[3] << 8));
+        gl_gh_steps[s] = (uint8_t)g[4];
+        gl_gh_have |= (uint8_t)(1u << s);
+    }
+    return 0;
+}
+
+static void gl_ghost_commit(uint8_t slot, uint8_t pat, uint8_t mute,
+                            uint16_t score, const uint8_t *stream, uint8_t steps)
+{   /* the ONE door into ghost storage (called at a race finish, main-loop
+     * domain): bounded refusal of nonsense first, then the RAM mirrors. The
+     * mirrors reach flash ONLY through the gated encode/poll chain below. */
+    uint32_t i;
+    if (slot >= GL_GHOST_SLOTS || steps > GL_RACE_BEATS || score > GL_SCORE_HI)
+        return;
+    if (!steps) return;                        /* an unfinished run is never stored */
+    for (i = 0; i < GL_RACE_BEATS; i++) gl_gh_stream[slot][i] = stream[i];
+    gl_gh_pat[slot] = pat;
+    gl_gh_mute[slot] = mute;
+    gl_gh_score[slot] = score;
+    gl_gh_steps[slot] = steps;
+    gl_gh_have |= (uint8_t)(1u << slot);
+#ifdef GLISER_DBG
+    fprintf(stderr, "DBG GHOST commit slot=%u pat=%u mute=%u score=%u steps=%u stream=",
+            (unsigned)slot, (unsigned)pat, (unsigned)mute,
+            (unsigned)score, (unsigned)steps);
+    for (i = 0; i < GL_RACE_BEATS; i++) fprintf(stderr, "%02X", gl_gh_stream[slot][i]);
+    fprintf(stderr, "\n");
+#endif
+}
+
 static void gl_persist_boot(void)
 {   /* boot-time load, called from gl_boot() BEFORE the first paint so a
      * restored session paints correctly. Any refusal leaves the compiled
-     * defaults standing (their static initialisers ARE the defaults). */
-    uint8_t r[GL_SESS_LEN];
+     * defaults standing (their static initialisers ARE the defaults).
+     * TWO BOUNDED LOAD STEPS because the platform envelope carries the
+     * record LENGTH: current epoch (v2, 54 B) first, legacy epoch (v1, 11 B)
+     * second -- a wrong-length image refuses at the envelope before any
+     * inner layer runs. A v1 acceptance marks gl_sess_v1: the NEXT armed
+     * write migrates the record to v2 whole (params ride along, ghosts
+     * empty); nothing is rewritten at boot, ever. */
+    uint8_t r[GL_SESS_LEN2] = {0};   /* zeroed: keeps the two-step load provably
+                                      * initialised for the compiler too (the
+                                      * writers fill it on success only) */
     uint32_t i;
     gl_sess_have = 0; gl_sess_dirty = 0; gl_sess_req = 0; gl_sess_fails = 0;
+    gl_sess_n = 0; gl_sess_v1 = 0;
     gl_t_written = 0; gl_t_retry = 0; gl_led_until = 0;
-    if (settings_load(r, sizeof r)) return;    /* absent/foreign/corrupt: defaults */
-    if (gl_sess_apply(r)) return;              /* epoch/len/checksum/range refusal */
-    for (i = 0; i < GL_SESS_LEN; i++) gl_sess_buf[i] = r[i];
+    if (settings_load(r, sizeof r)) {                       /* v2 attempt */
+        if (settings_load(r, GL_SESS_LEN)) {                /* legacy v1 probe */
+            if (gl_sess_apply1(r) == 0) {
+                for (i = 0; i < GL_SESS_LEN; i++) gl_sess_buf[i] = r[i];
+                gl_sess_n = (uint8_t)GL_SESS_LEN;
+                gl_sess_v1 = 1;                             /* migrate-on-write flag */
+                gl_sess_have = 1;
+#ifdef GLISER_DBG
+                fprintf(stderr, "DBG PERSIST boot v1-migrate\n");
+#endif
+            }
+            return;
+        }
+        return;    /* absent/foreign/corrupt in BOTH shapes: defaults stand */
+    }
+    if (gl_sess_apply2(r)) return;           /* epoch/gver/checksum/range refusal */
+    for (i = 0; i < GL_SESS_LEN2; i++) gl_sess_buf[i] = r[i];
+    gl_sess_n = (uint8_t)GL_SESS_LEN2;
     gl_sess_have = 1;
+#ifdef GLISER_DBG
+    fprintf(stderr, "DBG PERSIST boot %s\n", gl_sess_v1 ? "v1-migrate" : "v2");
+#endif
 }
 
 #if GLISER_SPINE
@@ -789,10 +998,16 @@ static void gl_persist_poll(void)
     if (fm1_ms - gl_t_change < GL_SESS_SETTLE_MS) return;      /* settle after change */
     if (gl_sess_have && fm1_ms - gl_t_written < GL_SESS_GAP_MS) return; /* wear throttle */
     gl_sess_encode(gl_cand);
-    if (gl_sess_have) {                               /* signature dedupe: an
-                                                         unchanged session never rewrites */
+    if (gl_sess_have && gl_sess_n == GL_SESS_LEN2) {   /* signature dedupe: an
+                                                         unchanged session never rewrites.
+                                                         A standing v1 record can NEVER
+                                                         dedupe against a v2 candidate
+                                                         (different shape by design): it
+                                                         falls through to the migrating
+                                                         write below -- one erase, whole
+                                                         record, params + empty ghosts. */
         uint32_t i, same = 1;
-        for (i = 0; i < GL_SESS_LEN; i++)
+        for (i = 0; i < GL_SESS_LEN2; i++)
             if (gl_cand[i] != gl_sess_buf[i]) { same = 0; break; }
         if (same) {
             /* already stored -- confirm (truthfully: the record IS in flash /
@@ -803,7 +1018,7 @@ static void gl_persist_poll(void)
             return;
         }
     }
-    if (settings_save(gl_cand, GL_SESS_LEN)) {
+    if (settings_save(gl_cand, GL_SESS_LEN2)) {
         /* the write failed (worn/absent flash): back off, bounded episodes,
          * and NEVER confirm a save that did not happen */
         if (++gl_sess_fails >= GL_SESS_FAILS_MAX) { gl_sess_req = 0; gl_sess_dirty = 0; }
@@ -814,11 +1029,11 @@ static void gl_persist_poll(void)
      * cheap -- adopt): re-read the sector and compare, so a write-protected or
      * failing part can never report SAVED. A mismatch counts as a failure. */
     {
-        uint8_t rb[GL_SESS_LEN];
+        uint8_t rb[GL_SESS_LEN2];
         uint32_t i, same = 1;
         if (settings_load(rb, sizeof rb)) same = 0;
         else
-            for (i = 0; i < GL_SESS_LEN; i++)
+            for (i = 0; i < GL_SESS_LEN2; i++)
                 if (rb[i] != gl_cand[i]) { same = 0; break; }
         if (!same) {
             if (++gl_sess_fails >= GL_SESS_FAILS_MAX) { gl_sess_req = 0; gl_sess_dirty = 0; }
@@ -828,8 +1043,10 @@ static void gl_persist_poll(void)
     }
     {
         uint32_t i;
-        for (i = 0; i < GL_SESS_LEN; i++) gl_sess_buf[i] = gl_cand[i];
+        for (i = 0; i < GL_SESS_LEN2; i++) gl_sess_buf[i] = gl_cand[i];
     }
+    gl_sess_n = (uint8_t)GL_SESS_LEN2;
+    gl_sess_v1 = 0;                                   /* migrated (or was v2 all along) */
     gl_sess_have = 1;
     gl_sess_req = 0;
     gl_sess_dirty = 0;
