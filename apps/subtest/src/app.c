@@ -205,6 +205,16 @@ static volatile uint32_t flg_ph_arm;                    /* A3 tool arm: 0 = the 
                                        dual-leg instrument LIVE (L = reference leg,
                                        R = phase-offset + integer-delayed twin). Same
                                        session-only doctrine. */
+static volatile uint32_t flg_soak_arm;                  /* B2 soak arm (MRK_FLAG aux 10):
+                                       0 = OFF .. 1 = ARMED. SESSION-ONLY by the structural
+                                       ARM-exclusion law proven in part 1: neither this flag
+                                       nor ANY soak progress counter rides st_persist_t --
+                                       an unattended loud automation comes back OFF after
+                                       power loss (A7 danger-mode doctrine extended). The
+                                       consumer is the main-loop soak stepper, NOT the
+                                       engine: the machine commands only canonical owner
+                                       channels (freq/zone seats, flg_band) and the
+                                       ratified EV_MRESUME/EV_MMUTE events. */
 static volatile uint32_t flg_ph_dly_ms;                 /* A3 integer delay on the R leg,
                                        0..50 ms. Sample conversion HALF-UP: n = (ms*44100
                                        + 500)/1000, clamped 2205 (< ring size 4096) --
@@ -3020,10 +3030,12 @@ enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MF
        MFMT_SUB, MFMT_SUBWAVE, MFMT_CTA, MFMT_REST, MFMT_PHDEG, MFMT_PHDLY,
        MFMT_ARM,
        MFMT_KEYMAP,
-       MFMT_VRMSEST, MFMT_CALDV, MFMT_ACTRM };   /* B4 additions (APPEND-ONLY: existing
+       MFMT_VRMSEST, MFMT_CALDV, MFMT_ACTRM,
+       MFMT_SOAKPROG, MFMT_SOAKARM, MFMT_SOAKLEFT, MFMT_SOAKCYC };   /* B4 additions (APPEND-ONLY: existing
                                    values unchanged): live Vrms estimate / calibration
-                                   entry / AC-trim toggle. B-wave appends further
-                                   formatters as their features land. */
+                                   entry / AC-trim toggle. B2 additions (APPEND-ONLY): soak
+                                   program name / arm state / phase countdown / cycle count.
+                                   B-wave appends further formatters as their features land. */
 /* P1 additions
                                    appended (existing values unchanged): polarity degrees / noise-band
                                    preset name. Adoption wave appends MFMT_CEIL (A5 output-ceiling
@@ -3231,6 +3243,27 @@ static const st_row_t ROWS_VOLTS[] = {
                                                          shelf OFF/ON; the approximation
                                                          is stated in the page note */
 };
+/* ---- B2 SOAK page (feat/subtest-bwave part 2): unattended endurance automation.
+ * FOUR rows at the 32 px pitch (IMD/VOLTS precedent: rows fill the page, no glyph).
+ * Row kinds follow the append-only registries ratified in parts 1-2: PROGRAM binds the
+ * EXISTING schema-2 seat aux slot (2 = st_soak_prog, persisted -- a SETUP choice); ARM
+ * extends the mailbox namespace at aux 10 (flg_soak_arm, SESSION-ONLY by the structural
+ * ARM-exclusion law: power loss comes back OFF, proven structurally in-suite); LEFT and
+ * CYCLES are READOUTS of kind MRK_READ (no ui_adjust branch => edits refuse by absence,
+ * the CALIB-page refusal doctrine verbatim -- they display machine state, never take it).
+ * The countdown is the phase deadline minus now, formatted as S.s seconds while a RUN or
+ * COOL phase is live; the cycle counter counts completed RUN->COOL->RUN cycles. Both are
+ * main-loop statics rendered at UI rate -- zero ISR contact, zero sample-path effect. */
+static const st_row_t ROWS_SOAK[] = {
+    {"PROGRAM", MRK_SEAT, 2,   MFMT_SOAKPROG, 0},     /* B2: LADDER / NOISE / MIXED
+                                                         (persisted preference, seat aux 2) */
+    {"ARM",     MRK_FLAG, 10,  MFMT_SOAKARM,  0},     /* B2: OFF / ARMED -- session-only
+                                                         mailbox flg_soak_arm (aux 10) */
+    {"LEFT",    MRK_READ, 255, MFMT_SOAKLEFT, 0},     /* live phase countdown "12.3s"
+                                                         (readout: refuses edits) */
+    {"CYCLES",  MRK_READ, 255, MFMT_SOAKCYC,  0},     /* completed cycles this session
+                                                         (readout: refuses edits) */
+};
 static const st_row_t ROWS_CTA[] = {
     {"PRESET",    MRK_FLAG, 7, MFMT_CTA, 0},        /* A4: the eleven-member study family
                                                        (mailbox flg_cta). Selecting a member
@@ -3248,7 +3281,7 @@ static const st_row_t ROWS_CTA[] = {
                                                        honesty row: what the packets ARE */
 };
 enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, PG_INFO,
-       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, NPAGES };
+       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, NPAGES };
 /* B4 appended PG_VOLTS at the TAIL (append-only law: persisted ui_page 0..16 keep their
  * meaning; the tail grew, nothing was inserted). The enum body is kept on contiguous
  * lines ON PURPOSE: the tail-literal guards in test_p1_features.py / test_adopt_features.py
@@ -3296,6 +3329,12 @@ static const st_page_t PAGES[NPAGES] = {
                                      the modeled shelf is engaged the strip is REPLACED by the
                                      approximation disclosure below -- honesty on-page, never
                                      buried in docs. */
+    {"SOAK",      ROWS_SOAK,     (uint8_t)(sizeof ROWS_SOAK / sizeof ROWS_SOAK[0]),
+                                     "PAUSES PROTECT THE SUB"},            /* B2 APPEND -- new
+                                     tail slot: persisted ui_page 0..17 keep their meaning. The
+                                     base note states WHY the machine pauses (the programmed
+                                     cooldown rests protect the driver -- mission honesty); while
+                                     armed the strip is REPLACED by the cadence disclosure below. */
 };
 
 static uint8_t menu_on, ui_page, ui_cur;
@@ -3351,6 +3390,161 @@ static void wk_arm(uint32_t mode)
     pub_wk = (mode << 8) | pat[0];
     wk_t_next = fm1_ms + dwell;                /* ...and its dwell starts now */
     force_repaint = 1;                         /* header chip / readout follow zone+freq */
+}
+
+/* ---- B2 SOAK MACHINE (feat/subtest-bwave part 2): unattended endurance automation.
+ * DOCTRINE (ratified here, recorded in TECHNICAL.md §20.4):
+ *  - The stepper is MAIN-LOOP ONLY, wall-clock gated like the P1b walkers: two integer
+ *    comparisons per pass, ZERO blocking work. platform_poll() feeds the 8 s watchdog
+ *    every main-loop iteration REGARDLESS of soak state -- the machine can never starve
+ *    it (mission law: "NEVER starve watchdog/idle path").
+ *  - Audio precedence law: the machine commands ONLY canonical owner channels -- the
+ *    glide-mediated KN/P seats and the dip-gated mailboxes (flg_band) -- plus the
+ *    ratified EV_PLAY/EV_CLRF/EV_MMUTE/EV_MRESUME events. It NEVER touches ISR state,
+ *    never steps anything into the audio path (C5: every transition rides INC_SLEW or
+ *    lands at an envelope zero), and the engine keeps precedence: any owner action
+ *    disarms it instantly (hand beats machine, deterministic priority below).
+ *  - Programmed cooldown pauses: each RUN segment ends with EV_MMUTE (bounded release
+ *    ramp to EXACT zero -- P4 law, the B1-ratified machinery reused verbatim), holds
+ *    SOAK_COOL_MS of programmed rest, then EV_MRESUME (attack-ramp re-entry) starts the
+ *    next cycle. The rest IS the feature: it protects the driver and it is what makes
+ *    the session unattended-safe. Disclosed on-page (armed note) and in README.
+ *  - ARM-EXCLUSION (part-1 structural law, kept): neither flg_soak_arm nor ANY progress
+ *    counter (phase/step/cycle/deadlines) rides st_persist_t -- power loss comes back
+ *    OFF (A7 danger-mode doctrine extended to automation). The scan-test proof in
+ *    test_bwave_features.py::SchemaTwoPersistence covers the record; the B2 source
+ *    guards extend it to the new statics.
+ *  - Persistence interplay: the PROGRAM preference (st_soak_prog, schema-2 seat) IS
+ *    persisted -- it is a SETUP choice, not progress. KN[0] churn during a soak keeps
+ *    resetting the settle window, so coalescing writes NOTHING mid-session and exactly
+ *    once after it ends (walker precedent, verbatim).
+ * Cadence (compiled ratification, no tempo surface exists on this instrument -- the
+ * BURST-row rationale applies): RUN 20 s / COOL 10 s per cycle, until the owner stops.
+ * Programs: LADDER = cyclic drop-ladder walk (committed LAD_RUNG rungs, committed
+ * WK_SEQ_MS dwell); NOISE = band-preset sweep (flg_band 0..3, dip-gated swaps, 2.5 s
+ * per band); MIXED = alternating LADDER / NOISE segments. */
+#define SOAK_RUN_MS   20000u   /* stimulus segment length */
+#define SOAK_COOL_MS  10000u   /* programmed cooldown pause between cycles */
+#define SOAK_BAND_MS   2500u   /* NOISE/MIXED-noise band dwell */
+#define SOAK_GRACE_MS   400u   /* engine-stop grace: owner stopped it, don't fight */
+enum { SOAK_IDLE = 0, SOAK_RUN = 1, SOAK_COOL = 2 };
+static uint8_t  soak_phase;               /* SOAK_IDLE / SOAK_RUN / SOAK_COOL */
+static uint8_t  soak_prog;                /* latched program at arm (0 LADDER..) */
+static uint8_t  soak_step;                /* sub-step index inside the segment */
+static uint32_t soak_t_next;              /* fm1_ms deadline of the NEXT phase change */
+static uint32_t soak_t_sub;               /* fm1_ms deadline of the next sub-step */
+static uint32_t soak_run_ms;              /* fm1_ms stamp of current RUN start (grace) */
+static uint32_t soak_cyc;                 /* completed cycles (displayed, session-only) */
+static uint32_t soak_prev_arm;            /* edge-detect shadow of flg_soak_arm */
+
+static void soak_disarm(void)
+{
+    soak_phase = SOAK_IDLE;
+    flg_soak_arm = 0;                     /* the row shows OFF: hand beats machine, visibly */
+    ui_dirty = 1;
+}
+
+/* B2 ARBITRATION HELPER: the one-call hand-beats-machine yield used where the
+ * B5/B6 relayout-branch channel discipline applies (that branch is guard-scanned
+ * for raw mailbox tokens -- keeping the flg_ read HERE preserves the discipline
+ * VERBATIM while the keymap guard PINS this helper's presence, so deleting the
+ * arbitration fails the suite instead of passing by absence). Same law as the
+ * sanctioned wk_disarm() yield one line below: a key landing under ISO/CHROMATIC
+ * is the owner's hand on the freq channel; the soak yields instantly. */
+static void soak_yield_if_armed(void)
+{
+    if (flg_soak_arm & 1u) soak_disarm();
+}
+
+/* Which family the CURRENT segment belongs to (MIXED alternates by cycle parity). */
+static uint8_t soak_noise_seg(void)
+{
+    return (uint8_t)(soak_prog == 1u || (soak_prog == 2u && (soak_cyc & 1u)));
+}
+
+static uint32_t soak_dwell(void)
+{
+    return soak_noise_seg() ? SOAK_BAND_MS : WK_SEQ_MS;
+}
+
+/* Write the seat/mailbox state for the current sub-step of the current program.
+ * Canonical channels ONLY (doctrine above); glide/dip mediation is the engine's job. */
+static void soak_apply(void)
+{
+    if (soak_noise_seg()) {
+        /* NOISE-family segment: zone to NOISE, band preset stepped. The corner trim
+         * (context seat) is deliberately NOT snapped -- the soak commands BANDS, the
+         * owner's trim stays theirs (BAND_SNAP-snap is the row's job, not the machine's). */
+        if (pub_zone != Z_NOISE) { KN[2] = 90; P[2] = 90; }   /* pattern-seat detent for Z_NOISE */
+        flg_band = (uint32_t)(soak_step & 3u);                /* dip-gated swap at envelope zero */
+    } else {
+        /* LADDER-family segment: zone to SINE, committed rung walk */
+        if (pub_zone != Z_SINE) { KN[2] = 10; P[2] = 10; }    /* wk_arm precedent, verbatim */
+        KN[0] = LAD_RUNG[soak_step % 6u]; P[0] = KN[0];
+        ev_post(EV_CLRF);                                     /* panel wins on touch (anchor) */
+    }
+}
+
+/* One main-loop pass. `keys` is the held-key bitmap (takeover source #1). */
+static void soak_tick(uint32_t keys)
+{
+    uint32_t arm = flg_soak_arm & 1u;
+    /* --- arm edge detection (row toggle ON/OFF; session-only flag) --- */
+    if (arm && !soak_prev_arm) {
+        soak_prog = (uint8_t)(st_soak_prog % 3u);             /* latch the persisted preference */
+        soak_phase = SOAK_RUN;
+        soak_step = 0;
+        soak_cyc = 0;
+        soak_run_ms = fm1_ms;
+        soak_t_next = fm1_ms + SOAK_RUN_MS;
+        if (!(pub_state & 1u)) ev_post(EV_PLAY);              /* stopped: start so it is audible
+                                                                 at once (EV_PLAY from STOP only
+                                                                 begins run -- wk precedent) */
+        ev_post(EV_CLRF);
+        wk_disarm();                                          /* ONE automation master: arming
+                                                                 the soak yields any walker (the
+                                                                 arbitration doctrine -- both
+                                                                 machines would otherwise fight
+                                                                 over KN[0]) */
+        soak_apply();                                         /* step 0 lands AT the arm edge */
+        soak_t_sub = fm1_ms + soak_dwell();
+        force_repaint = 1;
+    } else if (!arm && soak_prev_arm) {
+        soak_disarm();                                        /* owner toggled the row OFF */
+    }
+    soak_prev_arm = arm;
+    if (!arm) return;                                         /* IDLE: nothing to serve */
+
+    /* --- takeover: deterministic priority (hand beats machine, always) --- */
+    if (keys) { soak_disarm(); return; }
+    if (soak_phase == SOAK_RUN && !(pub_state & 1u) &&
+        fm1_ms - soak_run_ms > SOAK_GRACE_MS) { soak_disarm(); return; }
+
+    /* --- phase machine --- */
+    if (fm1_ms >= soak_t_next) {
+        if (soak_phase == SOAK_RUN) {
+            ev_post(EV_MMUTE);                                /* bounded ramp to EXACT zero (P4) */
+            soak_phase = SOAK_COOL;
+            soak_t_next = fm1_ms + SOAK_COOL_MS;
+        } else {                                              /* COOL -> next RUN cycle */
+            ev_post(EV_MRESUME);                              /* attack-ramp re-entry */
+            soak_cyc++;
+            soak_phase = SOAK_RUN;
+            soak_step = 0;                                    /* each cycle restarts its walk */
+            soak_run_ms = fm1_ms;
+            soak_t_next = fm1_ms + SOAK_RUN_MS;
+            soak_apply();                                     /* step 0 lands AT the resume edge */
+            soak_t_sub = fm1_ms + soak_dwell();
+        }
+        ui_dirty = 1;
+        force_repaint = 1;
+    }
+    if (soak_phase == SOAK_RUN && fm1_ms >= soak_t_sub) {
+        soak_step++;
+        soak_t_sub = fm1_ms + soak_dwell();
+        soak_apply();
+        ui_dirty = 1;
+    }
 }
 
 /* ---- STATE RECORDING (Workstream C, 2026-12-23): minimal honest persistence ----
@@ -3729,6 +3923,39 @@ static void st_row_value(const st_row_t *row, char *buf)
                                          engaged -- on-page honesty, keymap-clamp precedent. */
         scat(buf, (st_actrim & 1u) ? "ON" : "OFF");
         break;
+    case MFMT_SOAKPROG:                                      /* B2: the persisted soak program
+                                         preference (seat aux 2). Names only -- the machine
+                                         latches it at the ARM edge, never mid-session. */
+        scat(buf, st_soak_prog == 0 ? "LADDER" : st_soak_prog == 1 ? "NOISE" : "MIXED");
+        break;
+    case MFMT_SOAKARM:                                       /* B2: arm state. OFF/ARMED from
+                                         the session-only mailbox; the countdown row carries
+                                         the live phase detail. Buffer discipline: <= 5 chars
+                                         against >= 16-byte callers. */
+        scat(buf, (flg_soak_arm & 1u) ? "ARMED" : "OFF");
+        break;
+    case MFMT_SOAKLEFT: {                                    /* B2: live phase countdown, S.s
+                                         seconds -- the phase deadline minus now, clamped at
+                                         zero (a late render never shows negative time). IDLE
+                                         reads "IDLE"; COOL counts the programmed rest down.
+                                         Integer tenths: (ms/100)/10 formatting, no float. */
+        if (!(flg_soak_arm & 1u)) { scat(buf, "IDLE"); }
+        else {
+            uint32_t left_ms = (soak_t_next > fm1_ms) ? (soak_t_next - fm1_ms) : 0u;
+            char tmp[8];
+            /* seconds.tenths in fx10 form: whole = ms/1000, tenth = (ms/100)%10 */
+            fmt_fx10(tmp, (left_ms / 1000u) * 10u + (left_ms / 100u) % 10u);
+            if (soak_phase == SOAK_COOL) scat(buf, "R");     /* rest countdown marker */
+            scat(buf, tmp);
+            scat(buf, "s");
+        }
+        break;
+    }
+    case MFMT_SOAKCYC:                                       /* B2: completed cycles this
+                                         session (RUN->COOL->RUN counted at each resume).
+                                         Session-only by the ARM-exclusion law. */
+        fmt_u(buf, soak_cyc);
+        break;
     default:
         scat(buf, row->fixval ? row->fixval : "");
         break;
@@ -3755,6 +3982,9 @@ static void ui_adjust(int32_t delta)
         P[row->aux] = (uint32_t)x;
         if (row->aux == 0) ev_post(EV_CLRF);        /* the panel wins on touch: MIDI pitch off */
         if (row->aux == 0 && wk_mode) wk_disarm();  /* TONE AT / F1 TONE edits are freq takeovers */
+        if (row->aux == 0 && (flg_soak_arm & 1u)) soak_disarm();  /* B2: same law -- a seat edit
+                                                 is the owner's hand on the freq control; BOTH
+                                                 automation masters yield (one master doctrine) */
         if (row->aux == 1) ev_post(EV_CLRL);        /* MIDI level off */
         ui_dirty = 1;
     } else if (row->kind == MRK_UI) {
@@ -3789,7 +4019,8 @@ static void ui_adjust(int32_t delta)
                    : row->aux == 2 ? flg_ceil : row->aux == 3 ? flg_pulse
                    : row->aux == 4 ? flg_pink : row->aux == 5 ? flg_sub
                    : row->aux == 6 ? flg_tri : row->aux == 7 ? flg_cta
-                   : row->aux == 8 ? flg_rest : flg_ph_arm;
+                   : row->aux == 8 ? flg_rest : row->aux == 9 ? flg_ph_arm
+                   : row->aux == 10 ? flg_soak_arm : flg_ph_arm;
         uint32_t mx  = row->aux == 0 ? 1u : row->aux == 1 ? 3u
                    : row->aux == 2 ? 7u : row->aux == 7 ? 11u
                    : row->aux == 8 ? 4u : 1u;
@@ -3802,6 +4033,12 @@ static void ui_adjust(int32_t delta)
             } else if (row->aux == 1) {
                 flg_band = (uint32_t)v;
                 if (v) { KN[3] = (uint8_t)BAND_SNAP[v - 1u]; P[3] = (uint32_t)BAND_SNAP[v - 1u]; }
+                /* B2 ARBITRATION: the NOISE-family soak segment COMMANDS flg_band every
+                 * sub-step -- an owner band edit while a noise segment is live is a hand
+                 * on a machine channel, so the machine yields (hand beats machine). A
+                 * ladder-segment edit does NOT collide (the mailbox is inert in SINE
+                 * zone): the owner's choice stands until the program's next noise cycle. */
+                if (v && (flg_soak_arm & 1u) && soak_noise_seg()) soak_disarm();
             } else if (row->aux == 2) {
                 flg_ceil = (uint32_t)v;
             } else if (row->aux == 3) {
@@ -3824,11 +4061,21 @@ static void ui_adjust(int32_t delta)
                     KN[0] = (uint8_t)CTA_DET[v - 1u];
                     P[0] = (uint32_t)CTA_DET[v - 1u];
                     KN[2] = 65; P[2] = 65;
+                    /* B2 ARBITRATION: member selection forces zone BURST AND snaps the freq
+                     * seat -- both are machine channels under ANY soak program, so the
+                     * machine yields (v == 0 leaves the seats untouched: no collision, no
+                     * disarm -- the band doctrine verbatim). */
+                    if (flg_soak_arm & 1u) soak_disarm();
                 }
             } else if (row->aux == 8) {
                 flg_rest = (uint32_t)v;
-            } else {
+            } else if (row->aux == 9) {
                 flg_ph_arm = (uint32_t)v;          /* aux 9: the A3 tool arm */
+            } else if (row->aux == 10) {
+                flg_soak_arm = (uint32_t)v;        /* aux 10: B2 soak arm -- APPEND-ONLY
+                                                     extension of the mailbox namespace;
+                                                     unlisted aux beyond 10 REFUSES rather
+                                                     than guesses (stranger-controller law). */
             }
             ui_dirty = 1;
         }
@@ -4883,6 +5130,10 @@ static void st_draw_menu_page(void)
              * precedent for state-dependent disclosures). Width-audited: 24 chars x ~7.5 px
              * = ~180 px < 240 px canvas, same budget as the base note. */
             if (ui_page == PG_VOLTS && (st_actrim & 1u)) note = "SUB-20HZ TRIM IS A MODEL";
+            /* B2: while the soak machine is armed, the strip discloses the CADENCE it is
+             * running (the programmed rest is part of the feature, stated on-page like the
+             * B4 model disclosure). Width-audited: 18 chars x ~7.5 px = ~135 px < 240 px. */
+            if (ui_page == PG_SOAK && (flg_soak_arm & 1u)) note = "RUN 20S - REST 10S";
             uint32_t nw = (uint32_t)text_w(&FONT_S, note);
             /* ST_MID: describing text lifted one house-gray step above DIM (owner review r1 —
              * DIM-on-BG read faint at 240 px). DIM2 stays reserved for the deliberately-muted
@@ -5074,6 +5325,8 @@ static void app_main(void)
                     force_repaint = 1;
                 }
             if (rise27 && wk_mode) wk_disarm();
+            if (rise27) soak_yield_if_armed();   /* B2: full-matrix hand yield via the
+                                                 * guarded helper (channel discipline) */
         } else {
             /* the shipped ANCHORS grammar, VERBATIM below (frozen WAV-sha contract) */
         for (k = 0; k < NKEYS; k++)
@@ -5103,9 +5356,17 @@ static void app_main(void)
         }   /* end ANCHORS-mode frozen grammar (B5/B6 relayout branches take precedence above) */
 
         b = fm1_input_edges(&rel);
-        if (b & (1u << BTN_PLAY)) ev_post(EV_PLAY);    /* trigger / stop — everywhere, menu or not */
-        if (b & (1u << BTN_HOME)) { ev_post(EV_HOME); wk_disarm(); } /* silence-with-fade — global;
-                                            the walk dies with it (global law, no exceptions) */
+        if (b & (1u << BTN_PLAY)) { ev_post(EV_PLAY);
+            /* B2 ARBITRATION: an explicit PLAY press is owner transport intent -- it
+             * disarms the soak machine too (stop-during-run yields via the engine-stop
+             * grace path as well; this edge also covers stop-during-COOL, where the
+             * engine is silent BY DESIGN and the grace path cannot see it). Hand beats
+             * machine, deterministically, at the earliest possible pass. */
+            if (flg_soak_arm & 1u) soak_disarm(); }    /* trigger / stop — everywhere, menu or not */
+        if (b & (1u << BTN_HOME)) { ev_post(EV_HOME); wk_disarm(); soak_disarm(); } /* silence-with-fade — global;
+                                            the walk AND the soak machine die with it (global law, no
+                                            exceptions -- an unattended automation must never outlive
+                                            an explicit owner stop) */
         if (b & (1u << BTN_SEL)) {                     /* the ONE menu key: sound keeps running */
             menu_on = (uint8_t)(menu_on ? 0u : 1u);
             st_roll_snap();                            /* page change snaps the readout (c.3 rule) */
@@ -5160,10 +5421,17 @@ static void app_main(void)
              * continuously WHILE playing is not written until the instrument goes silent. */
             st_persist_force = 1;
         }
-        if ((b & (1u << BTN_ARP)) && !(b & (1u << BTN_HOME))) wk_arm(2); /* P1b LIVE: arpeggiated
+        if ((b & (1u << BTN_ARP)) && !(b & (1u << BTN_HOME))) {
+            if (flg_soak_arm & 1u) soak_disarm();   /* ARBITRATION: hand beats machine -- arming a
+                                                       walker while the soak is armed yields the
+                                                       soak FIRST (last hand action wins, symmetric
+                                                       with the soak arm edge yielding walkers) */
+            wk_arm(2); }                            /* P1b LIVE: arpeggiated
                                             figure over the rungs (HOME in the same pass wins --
                                             global law, no resurrection via a queued EV_PLAY) */
-        if ((b & (1u << BTN_SEQ)) && !(b & (1u << BTN_HOME))) wk_arm(1); /* P1b LIVE: the drop
+        if ((b & (1u << BTN_SEQ)) && !(b & (1u << BTN_HOME))) {
+            if (flg_soak_arm & 1u) soak_disarm();   /* same arbitration, verbatim */
+            wk_arm(1); }                            /* P1b LIVE: the drop
                                             ladder 120 -> 20 Hz, dwell per rung, chase-marked */
         /* Intentionally-unused buttons (documented rationale in TECHNICAL.md §buttons):
          * BTN_ENV(4):   envelope editing parked per owner masterplan ratification pending
@@ -5216,6 +5484,14 @@ static void app_main(void)
                     if (k == 0 && wk_mode) wk_disarm();   /* hand beats machine: a freq-knob turn
                                                              cancels the walk (the owner's own edit
                                                              then applies on top, glide-mediated) */
+                    if (k == 0 && (flg_soak_arm & 1u)) soak_disarm();  /* B2: same law, verbatim --
+                                                     a freq-knob turn during a soak session is owner
+                                                     intent to take over; the machine yields at once */
+                    if (k == 2 && (flg_soak_arm & 1u)) soak_disarm();  /* B2: KNOB3 is the ZONE seat --
+                                                     both machine families command it (SINE or NOISE),
+                                                     so a zone-knob turn is likewise a hand on a
+                                                     machine channel. The walk's zone-drift disarm is
+                                                     the precedent extended to the soak. */
                     int32_t x = (int32_t)KN[k] + e_;   /* fixed 1-detent = 1 unit: deterministic
                                                            for measurement (README deviation note);
                                                            TWOOP's velocity scaling deliberately absent */
@@ -5255,6 +5531,13 @@ static void app_main(void)
                 }
             }
         }
+
+        /* ---- B2 SOAK machine step (doctrine at soak_tick above). ONE call site, main-loop
+         * only, AFTER the walker block so an armed walk disarms cleanly on the same pass if
+         * arbitration fired; wall-clock gated, zero blocking work -- platform_poll() has
+         * already fed the watchdog this iteration, so the idle path can NEVER be starved
+         * (mission law). `keys` is the held-key bitmap: takeover source #1, verbatim. */
+        soak_tick(keys);
 
 #ifndef SUBTEST_NO_MIDI
         /* ---- B1 MIDI REMOTE CONTROL (owner-unparked candidate; the documented CC map).
@@ -5323,6 +5606,11 @@ static void app_main(void)
                         if (x > 127) x = 127;
                         if ((uint32_t)x != KN[0]) {
                             if (wk_mode) wk_disarm();          /* hand beats machine    */
+                            if (flg_soak_arm & 1u) soak_disarm();  /* B2: a remote freq step
+                                                                      is owner intent too -- the
+                                                                      soak machine yields (the
+                                                                      panel-knob precedent above,
+                                                                      extended to the wire) */
                             KN[0] = (uint8_t)x;
                             P[0] = (uint32_t)x;                /* glide-mediated (C5)   */
                             ev_post(EV_CLRF);                  /* the ladder wins on touch */
@@ -5548,7 +5836,11 @@ static void app_main(void)
         if (menu_on && (ui_page == PG_SWEEP || ui_page == PG_BURST || wk_mode ||
                         (ui_page == PG_TONE && (pub_state & 1u)) ||
                         (ui_page == PG_ALIGN && (flg_ph_arm & 1u)) ||
-                        (ui_page == PG_VOLTS && (pub_state & 1u))) &&
+                        (ui_page == PG_VOLTS && (pub_state & 1u)) ||
+                        /* B2: the SOAK page's countdown row keys to the machine's phase
+                         * deadlines, which do not dirty the UI by themselves -- same 100 ms
+                         * cadence while ARMED (IDLE shows the static "IDLE" readout). */
+                        (ui_page == PG_SOAK && (flg_soak_arm & 1u))) &&
             fm1_ms - t_menu_poll >= 100u) {
             t_menu_poll = fm1_ms;
             ui_dirty = 1;

@@ -101,7 +101,8 @@ The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, 
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
 the identity string to quote when you ask for help) — plus the working guides **POLARITY**,
 **PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, the **CTA** packet bench, the
-**ALIGN** phase tool, and the **VOLTS** estimate readout (all below).
+**ALIGN** phase tool, the **VOLTS** estimate readout, and the **SOAK** endurance runner
+(all below).
 
 **ROOM — what does my room want?** Dial your listening room's length, width and height
 (one detent = five centimetres, two to ten metres) and the page answers with the three
@@ -165,6 +166,27 @@ not an oscilloscope trace of every transient — and the AC TRIM row, when you s
 applies a model of what happens to very low frequencies below 20 Hz through a coupling
 network. That curve is an approximation of a typical corner, not a measurement of your
 particular system; while the trim is on, the note strip says so. Your meter always wins.
+
+**SOAK — let it run itself.** Some checks are about endurance, not instant reads: does
+the box stay composed over twenty minutes, how does it sound after it's warm? The SOAK
+page arms a machine that runs stimulus cycles for you — twenty seconds of tone, then a
+ten-second programmed rest, then the next cycle, around the clock until you act. Pick
+the program first (LADDER walks the classic drop ladder 120→80→60→40→30→20 Hz and back;
+NOISE sweeps the four band presets; MIXED alternates them cycle by cycle), then turn the
+ARM row on. The screen counts each phase down for you, ticks the completed cycles, and
+says plainly what the rhythm is while it runs. The rests are the feature, not a pause in
+it: they give the driver a break and keep an unattended session gentle. Two habits are
+built in for safety. First, any hand beats the machine — touch a key, turn the frequency
+or voice knob, press PLAY or HOME, or arm ARP/SEQ, and the soak yields instantly, with
+your edit applied on top; nothing ever fights you for the knobs. Second, power loss comes
+back OFF: the program choice is remembered, but a running session never resumes by
+itself after a reboot — a loud automation must be asked for, every time. On battery
+planning [E]: at the default gentle level expect hours of runtime on a full charge of
+the kind of pack this class of device carries (~2000 mAh-class); long unattended
+sessions are fine, but the honest number depends on your level and your speaker's draw,
+so treat any figure you hear elsewhere as an estimate until your own meter says
+otherwise. ([E] marks planning estimates, not measurements — same honesty rule as the
+VOLTS page.)
 
 Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
 with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the

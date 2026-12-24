@@ -687,9 +687,10 @@ def probes_a4(P, x):
     """A4 CTA-style packet-family physics on the z-a4_cta.txt render.
 
     Timeline constants are PINNED by tests/test_adopt_features.py reading BOTH files:
-      6000 trigger (reference SINE) | 7000 HOME fade | 8200 menu OPEN | 8350/8600/8850
-      THREE backward-wrap hops to CTA (0 -> 16 VOLTS -> 15 ALIGN -> 14 CTA; the hop
-      count grew with the tail -- B4 audit) | 9400..10400 preset walk (FIVE spaced
+      6000 trigger (reference SINE) | 7000 HOME fade | 8200 menu OPEN | 8350/8600/8850/9100
+      FOUR backward-wrap hops to CTA (0 -> 17 SOAK -> 16 VOLTS -> 15 ALIGN -> 14 CTA; the
+      hop count grew with the tail -- B2 audit; shot B re-timed 9000 -> 9300 so it captures
+      the page after the fourth hop, audio-neutral) | 9400..10400 preset walk (FIVE spaced
       single detents -> member 5:
       CTA_NOM[4] = 500 x10Hz = 50.0 Hz nominal; detent CTA_DET[4]=51 -> LADDER 504
       landed, +0.8% inside the generation-asserted 1.5%) | 11000 menu CLOSED | 11400

@@ -2041,6 +2041,119 @@ unchanged**. Package 612,263 B identity FM-1_650 (sha moved with content, as
 any code change does); version stays 0.3; app.json description 263 ≤ 280
 preserved; no tag/release acts.
 
+### 20.4 B2 — SOAK: unattended endurance automation (machine + cooldown pauses + [E] runtime notes)
+
+**Design decision (builder's call, ratified here).** B2 consumes the schema-2 seat
+`st_soak_prog` (aux 2, reserved in part-1) WITHOUT further schema growth, and appends
+ONE page at the enum tail (`PG_SOAK`, NPAGES 17→18; persisted ui_page 0..17 keep their
+meaning — every frozen-nav surface re-derived IN THIS SAME COMMIT: z-b4 gained a second
+backward hop (its ONE-hop wrap law now lands on SOAK), z-a3 gained hop #1 at 7400 ms,
+z-a4 gained hop #4 at 9100 ms with shot B re-timed 9000→9300, menu_tour's retired
+"16+1≡0 (mod 17)" wrap beat became a SOAK visit + shot (AA — the alphabet is exhausted,
+the millisecond IS the identity) + "17+1≡0 (mod 18)" wrap, SHOT_INTENT's stale 36150
+entry DELETED not left to pass by absence). Navigation is AUDIO-NEUTRAL: all four
+regression goldens re-rendered BYTE-IDENTICAL in this commit (z-b1 f0694933…, z-b4
+f27eae9e…, z-b5 a5074121…) — the re-derivation moved screens, never sound.
+
+**The machine.** Main-loop-only stepper `soak_tick(keys)`, wall-clock gated like the
+P1b walkers (two integer comparisons per pass, ZERO blocking work — the 8 s watchdog
+feed `platform_poll()` runs EVERY iteration regardless of soak state, structurally
+guaranteed by `SoakPageGuards.test_watchdog_structure_no_blocking_in_machine` +
+`test_single_call_site_and_unconditional_poll`: banned-token scan of the function body
+plus poll-before-machine index ordering). Cadence compiled-ratified, disclosed on-page
+while armed ("RUN 20S - REST 10S", width-audited ≤26 chars): RUN 20 000 ms / COOL
+10 000 ms; LADDER-family dwell WK_SEQ_MS 800 ms (committed LAD_RUNG rungs, CYCLIC —
+unlike the walker's one-shot hold-at-bottom, disclosed difference); NOISE-family dwell
+SOAK_BAND_MS 2500 ms (flg_band = step & 3, dip-gated swaps, zone snap KN[2]=90 when
+leaving other zones; the owner's corner trim is NEVER snapped — BAND_SNAP-snap is the
+row's job). Programs: 0 LADDER / 1 NOISE / 2 MIXED (parity alternation by completed
+cycle, `soak_cyc & 1`). Cooldown pauses reuse the B1-ratified machinery VERBATIM:
+RUN end posts EV_MMUTE (bounded release ramp landing on EXACT zero — P4), COOL holds
+programmed rest, resume posts EV_MRESUME (attack-ramp re-entry) — the rest IS the
+feature (driver protection + unattended safety), never a gap in the doctrine.
+
+**Arbitration (hand beats machine, at EVERY owner channel).** Arm-edge latches the
+persisted preference (`st_soak_prog % 3`) and yields any walker (one automation master,
+arming soak disarms walk); the reverse also holds (ARP/SEQ arming yields soak FIRST).
+Disarm triggers: keys held; engine stopped > 400 ms grace during RUN (owner stop);
+freq-knob turn (encoder drain, k==0 — walker precedent verbatim); ZONE-knob turn
+(k==2 — both families command the zone seat); TONE AT / F1 TONE seat edit (aux 0);
+band-row edit WHILE a noise segment is live (the mailbox is a machine channel then; a
+ladder-segment edit does not collide — disclosed asymmetry); CTA member selection
+(v != 0 forces zone BURST + snaps the freq seat — collision under ANY program);
+MIDI CC20/21 remote freq step (the wire is owner intent too — panel-knob precedent
+extended); ISO/CHROMATIC key landings via `soak_yield_if_armed()` (routed through the
+helper so the B5/B6 relayout-branch channel-discipline guard keeps ZERO raw flg_
+tokens AND now PINS the helper's presence — deleting the arbitration FAILS the suite
+instead of passing by absence); PLAY press (covers stop-during-COOL, where the engine
+is silent BY DESIGN and the grace path cannot see it); HOME (global silence law, no
+exceptions). Row OFF toggle disarms visibly (ARM reads OFF — hand beats machine,
+visibly).
+
+**ARM-exclusion (part-1 structural law, extended).** Neither `flg_soak_arm` nor ANY
+progress counter (phase/step/cycle/deadlines/run-stamp/arm-shadow) rides `st_persist_t`
+or pack()/recall(): power loss comes back OFF — an unattended loud automation must be
+asked for, every time (A7 danger-mode doctrine extended). The PROGRAM PREFERENCE does
+persist (setup choice, not progress). Proved structurally by
+`SoakPageGuards.test_arm_exclusion_scan_extension` (struct-body + pack-body forbidden-
+token scans beside the positive `r->soak_prog` pin).
+
+**Countdown UI.** LEFT row (`MRK_READ` — refuses edits by absence, CALIB doctrine):
+"IDLE" disarmed; else integer-tenths phase deadline minus now (`(ms/1000)*10 +
+(ms/100)%10` through `fmt_fx10`, clamped at zero — a late render never shows negative
+time), "R"-marked during COOL (the programmed rest counting down IS visible). CYCLES
+row: completed RUN→COOL→RUN cycles, session-only. The 100 ms poll gate covers the
+armed countdown (deadlines do not dirty the UI themselves). Persistence interplay:
+KN[0] churn during a session keeps resetting the settle window — the writer coalesces
+to silence gaps (render-time log witness: one commit inside the first COOL — a 10 s
+rest IS a legitimate silence gap the ratified writer may use — and one after STOP).
+
+**Proof ladder (real renders, calibrated-estimator methodology).** Script
+`scripts/z-b2_soak.txt` (pinned lockstep BOTH-files by `B2SoakLockstep`): trigger →
+menu open → ONE backward wrap hop onto SOAK (newest-neighbour law) → arm detent →
+full cycle witnessed → menu close mid-cycle-2 → owner takeover detent → STOP → ≥4.5 s
+silent tail. Suite `--suite b2` (probes_b2, 21 checks, ALL PASS on render sha
+446a9d19…): estimator selftests at the two hardest frequencies (20.0/120.4 Hz, ≤0.2%);
+boot silence EXACT zeros; baseline rung61 60.40 Hz; arm edge glide-bounded (174 LSB
+< 512 — C5); arm edge LOCATED empirically by departure scan (latency-independent
+anchor); **24/24 RUN1 targeted settled-tail rung landings within the ratified 1.5%
+budget**, one CONSECUTIVE six-edge circuit fully passed, all six rungs observed
+(120.4/79.3/60.4/39.8/29.8/20.0 Hz); **cooldown pause located EMPIRICALLY: longest
+exact-zero run 9967 ms at [28828, 38795] ms** (≥8500 required; onset/end inside bounded
+margins of the compiled deadlines 28800/38800; both ramps bounded 174 LSB — the pause
+arrives and leaves on ramps, never a cut either way); cycle-2 re-entry at rung 99
+(120.40 Hz) then motion to rung 76 (79.34 Hz) BEHIND THE CLOSED MENU (house law);
+menu-close continuity −23.8 dBFS deepest block; **takeover differential**: post-detent
+frequencies agree within 0.000% across ≥3 MISSED 800 ms edges AND park at 30.30 Hz —
+1.68% off the nearest rung centre against a 1.2% guard whose floor is the committed
+ladder's GLOBAL minimum off-centre distance (1.656%, detent 60 vs rung 61, computed
+off gen_tables): a live machine sits EXACTLY on a centre, the hand cannot — the offset
+IS the fingerprint; STOP ramp bounded (45 LSB), trailing exact silence 4968 ms.
+Determinism: double-render byte-equality (446a9d19… ×2). NOISE/MIXED families are NOT
+rendered (disclosed): schedule proved exhaustively by the pure-python mirror
+(`SoakMachineMirror`: exact deadlines, cyclic rung walk, band sweep, MIXED parity,
+takeover priority, grace window, countdown-formatter arithmetic pinned against the C
+source literal) + the channel-guard source pins; they ride the SAME canonical channels
+measured here.
+
+**Battery/runtime planning notes [E]** (estimated, host rig cannot measure device
+current draw — stated as such, cost-census convention): the FM-1 class carries a
+~2000 mAh-pack; at the default gentle level and moderate duty the soak cadence (67%
+acoustic duty incl. rests) is unattended-safe for hours-scale sessions [E]. The honest
+figure depends on commanded level and the speaker's draw; README states it as an
+estimate with the meter-wins rule, never as a measurement. Device confirmation owed
+(V-series bench), exactly like the VOLTS calibration entry.
+
+**Budget attribution** vs the 87,312-B part-1 baseline: image **89,536 B (+2,224**:
+machine + page + rows + formatters + arbitration hooks + statics**)**, RAM .data+.bss
+**27,136 B** (+32 vs the B4-era 27,104 as reported by the budget tool — soak statics
+absorbed within reported granularity; stated as-measured), pool **42,240 B unchanged**.
+Package 612,263 B identity FM-1_650 (sha 6234a095… moved with content, as any code
+change does); version stays 0.3; app.json description 263 ≤ 280 preserved verbatim;
+features list preserved; no tag/release acts. Frozen hello.wav contract re-verified
+INVARIANT on the FINAL tree: sha256
+0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a (1,993,216 frames).
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

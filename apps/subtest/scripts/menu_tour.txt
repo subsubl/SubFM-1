@@ -120,16 +120,23 @@
 33600 shot            # X: CALIB page — mains-first procedure steps + the delay-math cheat-sheet
 34000 enc 4 1         # -> CRAWL (11)
 34400 shot            # Y: CRAWL page — sub-placement crawl procedure ("you are the mic tonight")
-34800 enc 4 1         # -> ROOM (12)   [THE WRAP LAW, seventeen-page edition (B4 RE-DERIVED):
+34800 enc 4 1         # -> ROOM (12)   [THE WRAP LAW, EIGHTEEN-PAGE edition (B2 RE-DERIVED):
 34950 enc 4 1         # -> SUB (13)     forward past CRAWL runs through ROOM/SUB/CTA/ALIGN/
-35100 enc 4 1         # -> CTA (14)     VOLTS before wrapping back to MAIN. B4 appended
-35250 enc 4 1         # -> ALIGN (15)   PG_VOLTS(16): the old "15+1=16=0 (mod 16)" wrap beat
-35400 enc 4 1         # -> VOLTS (16)   is RETIRED -- 15+1=16 is now the VOLTS slot. One
-35550 shot            #    detent per hop; landings computed mod the LIVE enum (17).
+35100 enc 4 1         # -> CTA (14)     VOLTS/SOAK before wrapping back to MAIN. B2 appended
+35250 enc 4 1         # -> ALIGN (15)   PG_SOAK(17): the B4-era "16 + 1 = 17 = 0 (mod 17)"
+35400 enc 4 1         # -> VOLTS (16)   wrap beat is RETIRED -- 16+1=17 is now the SOAK slot,
+35550 shot            #    and the wrap takes one more hop (17+1=18=0 mod 18). One detent
+                      #    per hop; landings computed mod the LIVE enum (18).
                       # Z: VOLTS page (B4) — ESTIMATE refuses with "UNCAL" until calibrated;
                       #    LEVEL row carries the exact dBFS beside it; note strip states the
                       #    procedure. Gallery candidate for the B4 screen-evidence ladder.
-35750 enc 4 1         # -> MAIN (0)    [wrap: 16 + 1 = 17 = 0 (mod 17)]
-35950 btn 3           # SEL: close the menu — back to the play layer
-36150 shot            # U: final play page — house MAIN screen, restored defaults
-36600 end
+35750 enc 4 1         # -> SOAK (17)    [the retired wrap beat's landing IS the new tail slot]
+35900 shot            # AA: SOAK page (B2) — PROGRAM LADDER / ARM OFF / LEFT "IDLE" / CYCLES
+                      #    "0": the factory idle state of the endurance machine. No letter:
+                      #    the alphabet is exhausted (A..Z all committed across the waves),
+                      #    and the millisecond IS the shot identity in SHOT_INTENT. Gallery
+                      #    candidate for the B2 screen-evidence ladder.
+36100 enc 4 1         # -> MAIN (0)     [wrap: 17 + 1 = 18 = 0 (mod 18)]
+36300 btn 3           # SEL: close the menu — back to the play layer
+36500 shot            # U: final play page — house MAIN screen, restored defaults
+36950 end

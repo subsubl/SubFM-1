@@ -766,7 +766,12 @@ class KeymapPref(unittest.TestCase):
             self.assertNotIn(banned, block, f"relayout branch touches {banned!r}")
         for wanted in ("KM_ISO_DET[k]", "KM_CHR_DET[k]", "KN[0] = det;",
                        "P[0] = (uint32_t)det;", "ev_post(EV_CLRF)", "wk_disarm()",
-                       "force_repaint = 1", "rise27 = nt_all & ~prev_km"):
+                       "force_repaint = 1", "rise27 = nt_all & ~prev_km",
+                       # B2 PIN (authorized drift, same-commit culture): the full-matrix hand
+                       # yield must be PRESENT. It routes through soak_yield_if_armed() so the
+                       # branch keeps zero raw flg_ tokens -- deleting the arbitration now
+                       # FAILS this guard instead of passing by absence (false-green law).
+                       "soak_yield_if_armed()"):
             self.assertIn(wanted, block, f"relayout branch missing {wanted!r}")
 
     def test_seat_registry_clamps_mirror(self):
@@ -977,7 +982,9 @@ class VoltsPageGuards(unittest.TestCase):
     binds literals/structure in app.c that the mirror above depends on."""
 
     def test_page_appended_at_tail_with_rows_and_note(self):
-        self.assertIn("PG_ALIGN, PG_VOLTS, NPAGES };", APPC)
+        # AUTHORIZED DRIFT 2026-12-24 (B2): PG_SOAK appended after PG_VOLTS in the same
+        # commit as this literal refresh; VOLTS keeps its ratified slot and rows/note.
+        self.assertIn("PG_ALIGN, PG_VOLTS, PG_SOAK, NPAGES };", APPC)
         self.assertIn('{"VOLTS",     ROWS_VOLTS,', APPC)
         self.assertIn('"EST FROM ONE CAL AT 50HZ"', APPC,
                       "procedure note on-page (musician language, width-audited)")
@@ -1019,9 +1026,15 @@ class VoltsPageGuards(unittest.TestCase):
         body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
         names = [tok.strip() for tok in body.split(",") if tok.strip()]
         names = [re.sub(r"\s*=.*$", "", n).strip() for n in names]
-        self.assertEqual(names[-4], "MFMT_KEYMAP", "part-1 tail intact (KEYMAP last of part 1)")
-        self.assertEqual(names[-3:], ["MFMT_VRMSEST", "MFMT_CALDV", "MFMT_ACTRM"],
+        self.assertEqual(names[-8], "MFMT_KEYMAP", "part-1 tail intact (KEYMAP last of part 1)")
+        self.assertEqual(names[-7:-4], ["MFMT_VRMSEST", "MFMT_CALDV", "MFMT_ACTRM"],
                          "B4 formatters appended after the part-1 tail")
+        # B2 AUDIT (AUTHORIZED DRIFT): the guard binds the FULL current tail, never a stale
+        # prefix -- B2 appended four more formatters AFTER the B4 trio (append-only law:
+        # the B4 slots keep their meanings, the tail grew).
+        self.assertEqual(names[-4:], ["MFMT_SOAKPROG", "MFMT_SOAKARM", "MFMT_SOAKLEFT",
+                                      "MFMT_SOAKCYC"],
+                         "B2 formatters appended after the B4 trio (APPEND-ONLY)")
         self.assertIn('"UNCAL"', APPC)
         self.assertIn('"SUB-20HZ TRIM IS A MODEL"', APPC,
                       "approximation disclosure rides the note strip while engaged")
@@ -1108,6 +1121,8 @@ class B4VoltsLockstep(unittest.TestCase):
             "T4_TRIGGER": ("btn", ("12",)),
             "T4_MENU_OPEN": ("btn", ("3",)),
             "T4_WRAP_HOP": ("enc", ("5", "-1")),
+            "T4_WRAP_HOP2": ("enc", ("5", "-1")),   # B2 AUDIT: hop #2 SOAK(17)->VOLTS(16);
+                                                    #   the one-hop law re-derived one grow later
             "T4_CAL_START": ("enc", ("3", "1")),
             "T4_CAL_END": ("enc", ("3", "1")),
             "T4_LVL_START": ("enc", ("3", "-1")),
@@ -1145,15 +1160,20 @@ class B4VoltsLockstep(unittest.TestCase):
         self.assertEqual(len(shots), 6, "six gallery frames A..F across the story beats")
         # monotonic timeline
         self.assertEqual(sorted(self.events), list(self.events), "script monotonic in time")
-        # the wrap hop lands ONE detent before the tail's page enum grows again:
-        # MAIN(0) backwards == PG_VOLTS == NPAGES-1 under the LIVE enum (NPAGES-trap law)
+        # the wrap hops land ONE detent per hop before the tail's page enum grows again:
+        # MAIN(0) backwards == PG_SOAK == NPAGES-1 under the LIVE enum (NPAGES-trap law).
+        # B2 AUDIT: z-b4's navigation was re-derived in the SAME commit as this grow --
+        # TWO backward hops now carry it to VOLTS(16); navigation is audio-neutral, so the
+        # recorded WAV golden is invariant across the re-derivation (verified at delivery).
         m = re.search(r"enum \{ PG_MAIN = 0,(.*?)NPAGES \}", APPC, re.S)
         if m is None:
             self.fail("page enum not found")
         npages = len([tok for tok in re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S).split(",")
                       if tok.strip()]) + 1
         self.assertIn("PG_VOLTS", APPC)
-        self.assertEqual(npages, 17, "B4 made the table SEVENTEEN pages (live parse)")
+        self.assertEqual(npages, 18, "B2 made the table EIGHTEEN pages (live parse; "
+                         "AUTHORIZED DRIFT: the B4-era literal said SEVENTEEN -- refreshed in "
+                         "the same commit as the PG_SOAK append, per the drift-guard culture)")
         # probe windows must sit inside their phases (no window may straddle an event)
         self.assertLess(self.want("T4_CAL_START"), self.want("T4_CAL_END"))
         self.assertLess(self.want("T4_LVL_START"), self.want("T4_LVL_END"))
@@ -1164,6 +1184,319 @@ class B4VoltsLockstep(unittest.TestCase):
         self.assertLess(self.want("T4_TRIM_TOG"), self.want("T4_MENU_CLOSE"))
         self.assertGreater(self.want("B4_END_MS"), self.want("T4_STOP") + 3500,
                            "silent tail >= 3.5 s for the settle+silenGed writer")
+
+
+# ---------------------------------------------------------------------------
+# B2: SOAK MACHINE (unattended endurance automation) -- mirror + guards + lockstep
+# ---------------------------------------------------------------------------
+def _soak_consts():
+    """Parse the compiled soak cadence OUT OF SOURCE (never frozen literals for
+    BEHAVIOUR), then pin the ratified VALUES separately (cadence law: no tempo
+    surface exists on this instrument -- the BURST-row rationale applies -- so
+    the compiled integers ARE the ratification and must stay loud if edited)."""
+    out = {}
+    for name in ("SOAK_RUN_MS", "SOAK_COOL_MS", "SOAK_BAND_MS", "SOAK_GRACE_MS"):
+        m = re.search(r"#define\s+%s\s+(\d+)u" % name, APPC)
+        assert m, f"{name} define not found"
+        out[name] = int(m.group(1))
+    m = re.search(r"#define\s+WK_SEQ_MS\s+(\d+)u", APPC)
+    assert m, "WK_SEQ_MS define not found"
+    out["WK_SEQ_MS"] = int(m.group(1))
+    return out
+
+
+class SoakMachineMirror(unittest.TestCase):
+    """PURE-PYTHON mirror of soak_tick's decision logic (house pattern: every
+    firmware mechanism gets an exhaustive mirror beside its source guards).
+
+    Mirrored laws: arm-edge latch (program % 3), phase machine RUN->COOL->RUN
+    with EXACT compiled deadlines, cycle counting at each resume, cyclic rung
+    walk LAD_RUNG[step % 6] on the WK_SEQ_MS dwell, NOISE band sweep step & 3
+    on the SOAK_BAND_MS dwell with the zone snap, MIXED parity alternation by
+    cycle, takeover priority (keys > engine-stop grace > deadline expiry), and
+    the countdown formatter arithmetic (integer tenths, R marker, clamp)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.C = _soak_consts()
+
+    def _simulate(self, prog, arm_ms, horizon_ms, keys_at=(), stop_after=None):
+        """Run the phase machine forward; return (events, final_state).
+        events: list of (t_ms, kind, payload) for arm/sub-step/RUN-end/COOL-end/resume/disarm."""
+        C = self.C
+        run, cool = C["SOAK_RUN_MS"], C["SOAK_COOL_MS"]
+        lad_dwell, noise_dwell = C["WK_SEQ_MS"], C["SOAK_BAND_MS"]
+        lad_rung = [99, 76, 61, 38, 22, 0]          # committed LAD_RUNG (guard below pins it)
+        ev = []
+        prog = prog % 3
+        st = {"phase": "RUN", "step": 0, "cyc": 0, "prog": prog,
+              "t_next": arm_ms + run,
+              "t_sub": arm_ms + (noise_dwell if (prog == 1 or (prog == 2 and (0 & 1))) else lad_dwell),
+              "disarmed": False}
+        noise_seg = lambda cyc: (st["prog"] == 1) or (st["prog"] == 2 and (cyc & 1))
+        dwell = lambda: noise_dwell if noise_seg(st["cyc"]) else lad_dwell
+        ev.append((arm_ms, "arm", prog))
+        ev.append((arm_ms, "apply", lad_rung[st["step"] % 6] if not noise_seg(st["cyc"]) else ("band", st["step"] & 3)))
+        t = arm_ms
+        keys_set = set(keys_at)
+        while t < horizon_ms and not st["disarmed"]:
+            t += 1
+            if t in keys_set:
+                st["disarmed"] = True
+                ev.append((t, "disarm", "keys"))
+                break
+            if stop_after is not None and t >= stop_after and st["phase"] == "RUN":
+                # engine stopped by owner: grace window, then disarm (mirror of the C order)
+                if t - stop_after > C["SOAK_GRACE_MS"]:
+                    st["disarmed"] = True
+                    ev.append((t, "disarm", "engine-stop-grace"))
+                    break
+            if t >= st["t_next"]:
+                if st["phase"] == "RUN":
+                    ev.append((t, "mmute", None))
+                    st["phase"] = "COOL"
+                    st["t_next"] = t + cool
+                else:
+                    ev.append((t, "mresume", None))
+                    st["cyc"] += 1
+                    st["phase"] = "RUN"
+                    st["step"] = 0
+                    st["t_next"] = t + run
+                    st["t_sub"] = t + dwell()
+                    ev.append((t, "apply", lad_rung[0] if not noise_seg(st["cyc"]) else ("band", 0)))
+            if st["phase"] == "RUN" and t >= st["t_sub"]:
+                st["step"] += 1
+                st["t_sub"] = t + dwell()
+                payload = lad_rung[st["step"] % 6] if not noise_seg(st["cyc"]) else ("band", st["step"] & 3)
+                ev.append((t, "apply", payload))
+        return ev, st
+
+    def test_ratified_cadence_values(self):
+        # AUTHORIZED PIN (not drift): the compiled integers ARE the ratification.
+        self.assertEqual(self.C, {"SOAK_RUN_MS": 20000, "SOAK_COOL_MS": 10000,
+                                  "SOAK_BAND_MS": 2500, "SOAK_GRACE_MS": 400,
+                                  "WK_SEQ_MS": 800},
+                         "compiled soak cadence changed -- this mirror's deadlines and the "
+                         "on-page disclosure ('RUN 20S - REST 10S') must be re-derived WITH it")
+
+    def test_ladder_deadlines_exact(self):
+        ev, st = self._simulate(0, 1000, 1000 + 3 * 30000 + 500)
+        ends = [t for t, k, _ in ev if k == "mmute"]
+        resumes = [t for t, k, _ in ev if k == "mresume"]
+        self.assertEqual(ends, [21000, 51000, 81000], "RUN segments end at arm+20000+30000k EXACTLY")
+        self.assertEqual(resumes, [31000, 61000, 91000], "COOL holds exactly 10000 ms")
+        self.assertEqual(st["cyc"], 3, "cycle counter ticks once per resume")
+
+    def test_ladder_rung_walk_cyclic(self):
+        ev, _ = self._simulate(0, 0, 20000)
+        rungs = [p for _, k, p in ev if k == "apply"]     # "arm" events carry the program, not a rung
+        self.assertEqual(rungs[:8], [99, 76, 61, 38, 22, 0, 99, 76],
+                         "cyclic drop-ladder walk LAD_RUNG[step % 6] (soak REPEATS its circuit "
+                         "-- unlike the walker's one-shot hold-at-bottom; disclosed difference)")
+
+    def test_noise_band_sweep_and_zone_snap(self):
+        # horizon 17400: captures exactly the seven applications through the
+        # 15000 ms edge (the loop body can fire AT t == horizon -- kept clear)
+        ev, _ = self._simulate(1, 0, 17400)
+        bands = [p[1] for _, k, p in ev if k == "apply" and isinstance(p, tuple)]
+        self.assertEqual(bands, [0, 1, 2, 3, 0, 1, 2], "NOISE family sweeps flg_band = step & 3 "
+                         "on the 2500 ms dwell (zone snap KN[2]=90 mirrors the C channel law)")
+
+    def test_mixed_parity_alternation(self):
+        ev, _ = self._simulate(2, 0, 3 * 30000 + 1000)
+        # cycle 0 (even): ladder family; cycle 1 (odd): noise; cycle 2: ladder again
+        first_applies = [p for _, k, p in ev if k == "apply"][:3]
+        self.assertTrue(all(isinstance(x, int) for x in first_applies), "MIXED cycle 0 = LADDER family")
+        res1 = [t for t, k, _ in ev if k == "mresume"][0]
+        after = [p for t, k, p in ev if k == "apply" and t >= res1][:3]
+        self.assertTrue(all(isinstance(x, tuple) for x in after), "MIXED cycle 1 = NOISE family (cyc & 1)")
+
+    def test_takeover_priority_keys_beat_deadline(self):
+        # keys held ONE ms before the RUN deadline still disarm FIRST (priority order
+        # mirrored from the C: the keys check precedes the phase machine entirely)
+        ev, st = self._simulate(0, 0, 25000, keys_at=(19999,))
+        kinds = [k for _, k, _ in ev]
+        self.assertNotIn("mmute", kinds, "no MMUTE posted -- the hand got there first")
+        self.assertEqual(kinds[-1], "disarm")
+        self.assertEqual(ev[-1][2], "keys")
+        self.assertTrue(st["disarmed"])
+
+    def test_grace_window_engine_stop(self):
+        ev, _ = self._simulate(0, 0, 25000, stop_after=5000)
+        d = [(t, p) for t, k, p in ev if k == "disarm"]
+        self.assertEqual(d, [(5401, "engine-stop-grace")],
+                         "owner engine-stop disarms only AFTER the 400 ms grace (trigger-latency "
+                         "cover; verbatim walker precedent)")
+
+    def test_countdown_formatter_mirror(self):
+        # mirror of MFMT_SOAKLEFT's integer-tenths arithmetic + fmt_fx10 contract
+        def fmt(left_ms, cool=False, armed=True):
+            if not armed:
+                return "IDLE"
+            left_ms = max(left_ms, 0)                      # clamp: a late render never shows negative
+            v = (left_ms // 1000) * 10 + (left_ms // 100) % 10
+            s = f"{v // 10}.{v % 10}s"
+            return ("R" + s) if cool else s
+        self.assertEqual(fmt(20000), "20.0s")
+        self.assertEqual(fmt(19950), "19.9s")
+        self.assertEqual(fmt(10000, cool=True), "R10.0s")
+        self.assertEqual(fmt(999), "0.9s")
+        self.assertEqual(fmt(100), "0.1s")
+        self.assertEqual(fmt(99), "0.0s")
+        self.assertEqual(fmt(0), "0.0s")
+        self.assertEqual(fmt(-5, cool=True), "R0.0s")
+        self.assertEqual(fmt(12345, armed=False), "IDLE")
+        # the C source must carry EXACTLY this arithmetic (drift between mirror and
+        # firmware fails HERE, loudly)
+        self.assertIn("(left_ms / 1000u) * 10u + (left_ms / 100u) % 10u", APPC)
+        self.assertIn('if (soak_phase == SOAK_COOL) scat(buf, "R");', APPC)
+
+
+class SoakPageGuards(unittest.TestCase):
+    """SOURCE GUARDS: the page/rows/formatters/wiring/arbitration/watchdog-structure
+    laws that silent drift would otherwise eat. False-green discipline: guards BIND
+    presence AND shape (wanted-literals), never absence alone."""
+
+    def test_rows_soak_literal(self):
+        blk = APPC[APPC.index("static const st_row_t ROWS_SOAK[]"):APPC.index("static const st_row_t ROWS_CTA[]")]
+        for lit in ('{"PROGRAM", MRK_SEAT, 2,', '{"ARM",     MRK_FLAG, 10,',
+                    '{"LEFT",    MRK_READ, 255,', '{"CYCLES",  MRK_READ, 255,'):
+            self.assertIn(lit, blk, f"ROWS_SOAK row drifted: {lit}")
+        self.assertEqual(blk.count("MRK_ROW"), 0)
+
+    def test_pages_entry_appended_after_volts(self):
+        i_volts = APPC.index('{"VOLTS",')
+        i_soak = APPC.index('{"SOAK",      ROWS_SOAK,')
+        self.assertGreater(i_soak, i_volts, "SOAK page entry must sit AFTER VOLTS (append-only)")
+        self.assertIn('"PAUSES PROTECT THE SUB"', APPC)
+
+    def test_mailbox_chain_append_only(self):
+        self.assertIn("row->aux == 10 ? flg_soak_arm : flg_ph_arm;", APPC,
+                      "read chain: aux 10 appended as the LAST fallback (aux 0..9 mappings untouched)")
+        i9 = APPC.index("row->aux == 9 ? flg_ph_arm")
+        i10 = APPC.index("row->aux == 10 ? flg_soak_arm")
+        self.assertLess(i9, i10, "append-only ORDER: aux 9 precedes aux 10 in the chain")
+        self.assertIn("} else if (row->aux == 10) {", APPC,
+                      "write branch appended; unlisted aux beyond 10 REFUSES (stranger-controller law)")
+
+    def test_formatters_bodies(self):
+        self.assertIn('scat(buf, st_soak_prog == 0 ? "LADDER" : st_soak_prog == 1 ? "NOISE" : "MIXED");', APPC)
+        self.assertIn('scat(buf, (flg_soak_arm & 1u) ? "ARMED" : "OFF");', APPC)
+        self.assertIn('if (!(flg_soak_arm & 1u)) { scat(buf, "IDLE"); }', APPC)
+        self.assertIn("case MFMT_SOAKCYC:", APPC)
+
+    def test_note_disclosure_width_audit(self):
+        self.assertIn('note = "RUN 20S - REST 10S";', APPC)
+        self.assertLessEqual(len("RUN 20S - REST 10S"), 26, "note-strip width budget (FONT_S ~7.5 px/char, 240 px canvas)")
+        self.assertLessEqual(len("PAUSES PROTECT THE SUB"), 26)
+
+    def test_poll_gate_includes_soak_armed(self):
+        self.assertIn("(ui_page == PG_SOAK && (flg_soak_arm & 1u))) &&", APPC,
+                      "100 ms poll gate must cover the armed countdown row (deadlines do not dirty the UI)")
+
+    def test_watchdog_structure_no_blocking_in_machine(self):
+        body = APPC[APPC.index("static void soak_tick(uint32_t keys)"):APPC.index("/* ---- STATE RECORDING")]
+        for banned in ("while", "for (", "delay", "settings_", "lcd_", "cv_", "fm1_led", "area_"):
+            self.assertNotIn(banned, body, f"soak_tick touches {banned!r} -- the machine is two integer "
+                                           "comparisons per pass; anything blocking starves the 8 s watchdog")
+        # allowed vocabulary sanity: the body may post events and yield walkers only
+        self.assertIn("ev_post(EV_MMUTE)", body)
+        self.assertIn("ev_post(EV_MRESUME)", body)
+        self.assertIn("wk_disarm()", body)
+
+    def test_single_call_site_and_unconditional_poll(self):
+        self.assertEqual(APPC.count("soak_tick(keys)"), 1, "ONE main-loop call site (dispatcher law)")
+        i_loop = APPC.index("for (;;) {\n        uint32_t keys")
+        i_poll = APPC.rindex("platform_poll();", 0, APPC.index("soak_tick(keys)"))
+        i_tick = APPC.index("soak_tick(keys)")
+        self.assertGreater(i_poll, i_loop, "the watchdog feed sits INSIDE the main loop, every iteration,")
+        self.assertLess(i_poll, i_tick, "BEFORE the machine runs -- soak state can never gate it")
+
+    def test_arbitration_hooks_present(self):
+        # hand beats machine, at EVERY owner channel (each hook carries its law-comment)
+        for lit in ("if (b & (1u << BTN_HOME)) { ev_post(EV_HOME); wk_disarm(); soak_disarm(); }",
+                    "if (row->aux == 0 && (flg_soak_arm & 1u)) soak_disarm();",
+                    "if (v && (flg_soak_arm & 1u) && soak_noise_seg()) soak_disarm();",
+                    "if (k == 0 && (flg_soak_arm & 1u)) soak_disarm();",
+                    "if (k == 2 && (flg_soak_arm & 1u)) soak_disarm();",
+                    "if (rise27) soak_yield_if_armed();",
+                    "if (flg_soak_arm & 1u) soak_disarm();  /* B2: a remote freq step"):
+            self.assertIn(lit, APPC, f"arbitration hook missing/drifted: {lit}")
+        # ARP/SEQ arming yields the soak FIRST (one automation master)
+        self.assertGreater(APPC.count("soak_disarm()"), 6, "hook census grew -- recount the arbitration matrix")
+
+    def test_arm_exclusion_scan_extension(self):
+        # part-1 structural law extended to the B2 statics: ARM state and ALL progress
+        # counters stay OUT of the record structurally -- power loss comes back OFF.
+        seg = APPC[APPC.index("typedef struct {", APPC.index("#define ST_PERSIST_EPOCH")):
+                   APPC.index("static uint8_t  st_persist_state")]
+        for banned in ("soak_arm", "soak_phase", "soak_step", "soak_cyc", "soak_t_next",
+                       "soak_t_sub", "soak_run_ms", "soak_prev_arm"):
+            self.assertNotIn(banned, seg, f"{banned} rode into st_persist_t -- ARM-EXCLUSION violated")
+        pack = APPC[APPC.index("static void st_persist_pack"):APPC.index("static void st_persist_pack") + 2200]
+        self.assertIn("r->soak_prog = (uint8_t)st_soak_prog;", pack,
+                      "the PROGRAM PREFERENCE persists (setup choice); live progress never does")
+        for banned in ("flg_soak_arm", "soak_phase", "soak_cyc"):
+            self.assertNotIn(banned, pack, f"pack() wrote {banned} -- ARM-EXCLUSION violated")
+
+
+class B2SoakLockstep(unittest.TestCase):
+    """TIMELINE LOCKSTEP: z-b2_soak.txt <-> scripts/bwave_probes.py --suite b2
+    (BOTH files read; edit together, always). Adopt-probes precedent."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.script = (SCRIPTS / "z-b2_soak.txt").read_text(encoding="utf-8")
+        cls.probe_src = (SCRIPTS / "bwave_probes.py").read_text(encoding="utf-8")
+        cls.events = {}
+        for line in cls.script.splitlines():
+            if line.strip().startswith("#") or not line.strip():
+                continue
+            m = re.match(r"^(\d+)\s+(\w+)\s*(.*?)\s*(?:#.*)?$", line)
+            if m:
+                cls.events[int(m.group(1))] = (m.group(2), m.group(3).split())
+        cls.consts = dict(re.findall(r"^(T2_\w+|B2_END_MS)\s*=\s*(\d+)", cls.probe_src, re.M))
+        cls.consts = {k: int(v) for k, v in cls.consts.items()}
+
+    def want(self, name):
+        self.assertIn(name, self.consts, f"probe constant {name} missing")
+        return self.consts[name]
+
+    def test_constants_match_script_events(self):
+        self.assertEqual(self.events[self.want("T2_TRIGGER")], ("btn", ["12"]))
+        self.assertEqual(self.events[self.want("T2_MENU_OPEN")], ("btn", ["3"]))
+        self.assertEqual(self.events[self.want("T2_WRAP_HOP")], ("enc", ["5", "-1"]))
+        self.assertEqual(self.events[self.want("T2_ARM_TOG")], ("enc", ["3", "1"]))
+        self.assertEqual(self.events[self.want("T2_MENU_CLOSE")], ("btn", ["3"]))
+        self.assertEqual(self.events[self.want("T2_TAKEOVER")], ("enc", ["2", "1"]))
+        self.assertEqual(self.events[self.want("T2_STOP")], ("btn", ["12"]))
+
+    def test_cadence_cross_check(self):
+        C = _soak_consts()
+        self.assertEqual(self.want("T2_RUN_END_NOM"), self.want("T2_ARM_TOG") + C["SOAK_RUN_MS"],
+                         "nominal RUN-end = arm edge + compiled SOAK_RUN_MS")
+        self.assertEqual(self.want("T2_RESUME_NOM"), self.want("T2_RUN_END_NOM") + C["SOAK_COOL_MS"],
+                         "nominal resume = RUN-end + compiled SOAK_COOL_MS (the probe locates both EMPIRICALLY)")
+
+    def test_monotonic_and_bookkeeping(self):
+        ts = sorted(self.events)
+        self.assertEqual(ts, sorted(set(ts)))
+        opens = sum(1 for t, (k, a) in self.events.items() if k == "btn" and a == ["3"])
+        self.assertEqual(opens, 2, "menu toggles tracked: open + close (even bookkeeping)")
+        shots = [t for t, (k, _) in self.events.items() if k == "shot"]
+        self.assertEqual(len(shots), 7, "seven screen frames: A..G (B2 evidence ladder)")
+        self.assertGreaterEqual(self.want("B2_END_MS") - self.want("T2_STOP"), 4500,
+                                "silent tail >= 4.5 s for the settle+silenGed writer")
+        # fold rule: the ARM toggle and the takeover are SINGLE detents (args are
+        # [enc-id, detents...] -- the LAST entry is the detent count; no multi-step
+        # walks exist in this story)
+        self.assertEqual(self.events[self.want("T2_ARM_TOG")][1][-1], "1")
+        self.assertEqual(self.events[self.want("T2_TAKEOVER")][1][-1], "1")
+
+    def test_probe_suite_wired(self):
+        self.assertIn('choices=("b1", "b2", "b4", "b5")', self.probe_src)
+        self.assertIn("rc = probes_b2(p, x, spread)", self.probe_src)
+        self.assertIn("def probes_b2(", self.probe_src)
 
 
 def cents_oob(band_idx, cents):

@@ -852,10 +852,11 @@ class A6RoomModes(unittest.TestCase):
     # ---- (3) source guards: append-only law, session-only choice, zero audio contact ----
     def test_page_appended_never_inserted(self):
         # A7 appended PG_SUB, A4 appended PG_CTA, A3 appended PG_ALIGN, B4 appended
-        # PG_VOLTS -- the append-only law survives every grow (pin refreshed for the
-        # B4 tail in the SAME commit as the enum grow; contents of 0..16 unchanged)
-        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, NPAGES };", APPC,
-                      "ROOM/SUB/CTA/ALIGN/VOLTS sit at the TAIL (persisted ui_page 0..16 keep meaning)")
+        # PG_VOLTS, B2 appended PG_SOAK -- the append-only law survives every grow
+        # (pin refreshed for the B2 tail in the SAME commit as the enum grow;
+        # contents of 0..17 unchanged)
+        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, NPAGES };", APPC,
+                      "ROOM/SUB/CTA/ALIGN/VOLTS/SOAK sit at the TAIL (persisted ui_page 0..17 keep meaning)")
         i = APPC.index('{"ROOM",')
         j = APPC.index('{"CRAWL",')
         self.assertGreater(i, j, "ROOM entry physically after CRAWL in the PAGES table")
@@ -1277,8 +1278,11 @@ class A4CtaBursts(unittest.TestCase):
     def test_dispatch_nine_mailboxes_and_snap(self):
         # A3 EXTENDED the chain nine -> eleven (aux 9 = flg_ph_arm); the guard tracks the
         # ratified shape -- it asserts the FULL current chain, never a stale prefix
-        self.assertIn("row->aux == 8 ? flg_rest : flg_ph_arm", APPC,
+        self.assertIn("row->aux == 8 ? flg_rest : row->aux == 9 ? flg_ph_arm", APPC,
                       "dispatch chain extended to eleven mailboxes (A4 nine + A3 arm)")
+        self.assertIn("row->aux == 10 ? flg_soak_arm : flg_ph_arm", APPC,
+                      "B2 appended aux 10 (flg_soak_arm) to the chain -- APPEND-ONLY: "
+                      "aux 0..9 mappings textually unchanged, unlisted aux refuses")
         self.assertIn("row->aux == 7 ? 11u", APPC, "PRESET row mx = 11 members")
         self.assertIn("row->aux == 8 ? 4u", APPC, "REST row mx = 4 ladder rungs")
         self.assertIn('{"PRESET",    MRK_FLAG, 7, MFMT_CTA, 0}', APPC)
@@ -1297,8 +1301,10 @@ class A4CtaBursts(unittest.TestCase):
     def test_page_tail_append_order(self):
         # AUTHORIZED DRIFT 2026-12-24 (B4): PG_VOLTS appended at the tail in the same
         # commit as this literal refresh; pages 0..16 keep their ratified meanings.
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, NPAGES };",
-                      APPC, "PG_VOLTS appended after PG_ALIGN (persisted ui_page 0..16 keep meaning)")
+        # AUTHORIZED DRIFT 2026-12-24 (B2): PG_SOAK appended at the tail in the same
+        # commit as this literal refresh; pages 0..17 keep their ratified meanings.
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, NPAGES };",
+                      APPC, "PG_SOAK appended after PG_VOLTS (persisted ui_page 0..17 keep meaning)")
         self.assertIn('{"CTA",       ROWS_CTA,', APPC)
         self.assertIn('"Study set, not conformance"', APPC,
                       "R10 honesty doctrine rides the page note")
@@ -1490,9 +1496,11 @@ class A3PhaseAlignment(unittest.TestCase):
         self.assertIn('{"TOOL",      MRK_FLAG, 9, MFMT_ARM, 0}', APPC)
         self.assertIn('{"OFFSET",    MRK_CELL, 3, MFMT_PHDEG, 0}', APPC)
         self.assertIn('{"DELAY",     MRK_CELL, 4, MFMT_PHDLY, 0}', APPC)
-        self.assertIn("row->aux == 8 ? flg_rest : flg_ph_arm", APPC,
-                      "dispatch chain now eleven mailboxes")
-        self.assertIn("PG_VOLTS, NPAGES };", APPC, "page appended at the tail (B4; A3's ALIGN no longer last)")
+        self.assertIn("row->aux == 8 ? flg_rest : row->aux == 9 ? flg_ph_arm", APPC,
+                      "dispatch chain extended (A4 nine + A3 arm); B2 appended aux 10")
+        self.assertIn("row->aux == 10 ? flg_soak_arm : flg_ph_arm", APPC,
+                      "B2 mailbox namespace extension -- APPEND-ONLY (aux 0..9 unchanged)")
+        self.assertIn("PG_VOLTS, PG_SOAK, NPAGES };", APPC, "page appended at the tail (B2; A3's ALIGN long gone from the tail)")
         self.assertIn('"C = 343 M/S - FLAT BAR CANCELS"', APPC,
                       "convention + hunt target ON the page note (mission text verbatim)")
         self.assertIn("case PG_ALIGN:", APPC, "glyph dispatch wired")

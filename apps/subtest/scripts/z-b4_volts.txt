@@ -7,12 +7,13 @@
 #     effect stated. An untracked toggle once sent a "flip" to the play-layer level knob.
 #   * Sound never stops for the menu (house law) -- the tone keeps sounding across open,
 #     navigate, calibrate, level-walk and close, so the probes can measure CONTINUITY.
-#   * Page navigation by KNOB4 backward hop exercises the append-only wrap law LIVE for the
-#     B4 slot itself: MAIN(0) -> KNOB4 -1 -> wraps to the LAST page = VOLTS(16), ONE hop.
-#     (z-a3 needed TWO hops and z-a4 THREE to reach their pages once VOLTS became the
-#     tail -- VOLTS is the newest neighbour, so one hop IS the law here.)
+#   * Page navigation by KNOB4 backward hops exercises the append-only wrap law LIVE for the
+#     B4 slot itself: MAIN(0) -> KNOB4 -1 -> wraps to the LAST page = SOAK(17) -> KNOB4 -1 ->
+#     VOLTS(16), TWO hops after the B2 tail grew (B2 AUDIT 2026-12-24: when this script was
+#     written VOLTS WAS the tail and ONE hop sufficed -- the newest-neighbour law is unchanged,
+#     the hop count grows with the tail, exactly as z-a3/z-a4 documented for their pages.)
 # Story: trigger the ratified SINE at the default seats, shot, OPEN the menu (sound keeps
-#   running), ONE backward hop lands on VOLTS -- factory state: ESTIMATE refuses with
+#   running), TWO backward hops land on VOLTS -- factory state: ESTIMATE refuses with
 #   "UNCAL" (the refusal state: it never guesses a number it did not calibrate), LEVEL
 #   carries the exact commanded dBFS beside it. Walk the cursor to CAL 50HZ and enter a
 #   twenty-five-detent calibration (fold rule: 25 spaced single detents, +1 dV each ->
@@ -41,7 +42,12 @@
 6000 btn 12                   # PLAY: trigger the ratified SINE at the default seats (reference tone running)
 6600 shot A-play-baseline     # A: play layer, tone running -- baseline window for the probe's frequency/RMS references
 7000 btn 3                    # menu OPEN (toggle 1: closed->open) -- sound keeps running (house law)
-7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop: page 0 -> 16 (VOLTS, the B4-appended tail) -- ONE hop, the newest-neighbour law
+7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 0 -> 17 (SOAK, the B2-appended tail) -- ONE hop, the newest-neighbour law
+7650 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #2: page 17 -> 16 (VOLTS) -- the B2 AUDIT: when B4 wrote this script the SAME
+                              #   single hop landed on VOLTS because VOLTS WAS the tail; appending PG_SOAK(17) re-derived the wrap so
+                              #   reaching VOLTS now takes TWO spaced single detents (the z-a3/z-a4 hop-grows-with-the-tail precedent,
+                              #   one grow later). Navigation is AUDIO-NEUTRAL: the recorded WAV golden is invariant across this
+                              #   re-derivation (verified by re-render + sha compare at delivery). Fold rule: 250 ms spacing.
 7900 shot B-volts-uncal       # B: VOLTS factory state -- ESTIMATE "UNCAL" (refusal), LEVEL exact dBFS, CAL "UNCAL", AC TRIM "OFF"
 8400 enc 2 1                  # cursor row 0 (ESTIMATE) -> row 1 (LEVEL)
 8800 enc 2 1                  # cursor row 1 (LEVEL) -> row 2 (CAL 50HZ)

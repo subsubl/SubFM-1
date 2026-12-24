@@ -34,18 +34,26 @@
 7000 btn 8           # HOME: bounded fade to exact zero (isolates the stage; the fade
                      #   itself is probe-measured -- P4 landing from a plain tone)
 8200 btn 3           # OPEN menu on MAIN (engine stopped: silent page)
-8350 enc 5 -1        # KNOB4 backward-wrap hop #1: page 0 -> 16 (VOLTS -- the B4-appended
+8350 enc 5 -1        # KNOB4 backward-wrap hop #1: page 0 -> 17 (SOAK -- the B2-appended
                      #   tail; MAIN's backwards neighbour IS the newest slot). ADOPTION-WAVE
-                     #   NOTE, one grow later: when written, CTA(14) WAS reachable in TWO
+                     #   NOTE, TWO grows later: when written, CTA(14) WAS reachable in TWO
                      #   hops (0->15->14); A3 appended PG_ALIGN(15), B4 appended PG_VOLTS(16),
-                     #   so the law is unchanged but the hop count grows with the tail:
-                     #   THREE spaced single detents 0 -> 16 -> 15 -> 14 (CTA), the page
-                     #   this story is about. (Frozen-contract audit caught the drift each
-                     #   time: a stale hop count walks the WRONG page's rows and diverges
-                     #   from the recorded baseline -- see TECHNICAL.md A4 incident.)
-8600 enc 5 -1        # KNOB4: page 16 -> 15 (ALIGN) -- fold-rule compliant single detent
-8850 enc 5 -1        # KNOB4: page 15 -> 14 (CTA) -- fold-rule compliant single detent
-9000 shot            # B: CTA page defaults (PRESET OFF / REST 0 MS / WINDOW HANN ~6.5 CYCLES)
+                     #   B2 appended PG_SOAK(17), so the law is unchanged but the hop count
+                     #   grows with the tail: FOUR spaced single detents
+                     #   0 -> 17 -> 16 -> 15 -> 14 (CTA), the page this story is about.
+                     #   (Frozen-contract audit caught the drift each time: a stale hop
+                     #   count walks the WRONG page's rows and diverges from the recorded
+                     #   baseline -- see TECHNICAL.md A4 incident.) Navigation is AUDIO-
+                     #   NEUTRAL here (the engine is faded out until the 11400 trigger), so
+                     #   the WAV golden is invariant across the re-derivation.
+8600 enc 5 -1        # KNOB4: page 17 -> 16 (VOLTS) -- fold-rule compliant single detent
+8850 enc 5 -1        # KNOB4: page 16 -> 15 (ALIGN) -- fold-rule compliant single detent
+9100 enc 5 -1        # KNOB4: page 15 -> 14 (CTA) -- fold-rule compliant single detent
+9300 shot            # B: CTA page defaults (PRESET OFF / REST 0 MS / WINDOW HANN ~6.5 CYCLES)
+                     #   -- B2 AUDIT re-time: the shot moved 9000 -> 9300 so it captures the
+                     #   page AFTER the fourth hop lands; no probe window or test pin keys
+                     #   this timestamp (shots are counted, not timed), and navigation is
+                     #   audio-neutral, so the measured baselines are unchanged.
 9400 enc 3 1         # PRESET +1 (member 1: 20.0 Hz) -- fold rule: one detent per event
 9650 enc 3 1         # PRESET +1 (member 2: 25.0 Hz)
 9900 enc 3 1         # PRESET +1 (member 3: 31.5 Hz)
