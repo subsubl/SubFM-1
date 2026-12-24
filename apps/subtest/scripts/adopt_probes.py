@@ -513,10 +513,154 @@ def probes_a6(P, x):
     return P
 
 
+def probes_a7(P, x):
+    """A7 subsonic mechanical sweep physics on the z-a7_sub.txt render.
+
+    Timeline constants are PINNED by tests/test_adopt_features.py reading BOTH files:
+      6000 trigger (audible reference) | 10600 MODE arm WHILE RUNNING (dip witness #1) |
+      11400 menu closed | 13000 KNOB1 +43 rungs (glide) | 16300 WAVE flip WHILE RUNNING
+      (dip witness #2) | 18500 HOME fade | 19500 end.
+    Instruments (calibrated, disclosed; external glitch_detect STEP classes remain
+    INADMISSIBLE -- p1_probes methodology):
+      * zero-crossing-rate frequency estimate over long windows (quantum = FS/(2N);
+        disclosed per window);
+      * predicted-level mirror from the COMMITTED tables: post-arm target = min
+        (GAIN[KN1], owner ceiling if set, CEIL_Q15[2] safety floor) -> RMS = peak/sqrt(2)
+        for the sine seat; the cap-composition claim is that the FLOOR binds here
+        (GAIN[100] > CEIL_Q15[2]), so rendered RMS must land near the floor prediction
+        and far below the pre-arm tier;
+      * crest-factor waveform discriminator: pure sine sqrt(2)~1.414 vs pure triangle
+        sqrt(3)~1.732 -- the WAVE flip must move the rendered crest into the triangle
+        band while frequency stays put (shared phase word);
+      * sliding 2 ms RMS minimum for the two dip witnesses (a stepped mode swap shows
+        NO hole; a dip-gated one always does)."""
+    import math
+
+    def seg(t0_ms, t1_ms):
+        return x[int(t0_ms * FS / 1000):int(t1_ms * FS / 1000)]
+
+    def rms(v):
+        return float(np.sqrt(np.mean(v * v))) if len(v) else 0.0
+
+    def zcr_hz(v):
+        n = len(v)
+        if n < 2:
+            return 0.0
+        s = np.sign(v - float(np.mean(v)))
+        crossings = int(np.sum(s[1:] != s[:-1]))
+        return crossings * FS / (2.0 * n)          # quantum disclosed: FS/(2n) per crossing
+
+    T = gt.build()                                  # committed tables = single source of truth
+
+    # 1. BOOT-SILENT CONTRACT (A5 law verbatim through this session): leading zeros.
+    lead = seg(0, 5990)
+    P.check("A7.boot_silence_leading_zeros", float(np.max(np.abs(lead))) == 0.0,
+            f"max|sample| over [0,5990) ms: {float(np.max(np.abs(lead))):.0f} (tol 0 -- "
+            "engine boots STOPPED; nothing sounded before the trigger)")
+    first_nz = None
+    for i in range(int(5990 * FS / 1000), min(len(x), int(6200 * FS / 1000))):
+        if x[i] != 0 or (i + 1 < len(x) and x[i + 1] != 0):
+            first_nz = i
+            break
+    P.check("A7.sound_starts_at_trigger", first_nz is not None and
+            5990 <= first_nz * 1000.0 / FS <= 6150,
+            f"first non-zero sample at {first_nz * 1000.0 / FS:.1f} ms (trigger 6000 + "
+            "block-granular placement; window [5990,6150])" if first_nz is not None
+            else "no sound ever started -- trigger never landed")
+
+    # 2. PRE-ARM REFERENCE TIER (audible, uncapped): level GAIN[100] -> predicted RMS.
+    ref = seg(6300, 7000)                            # attack (~10 ms) long done
+    gain100 = int(T["GAIN"][100])
+    pred_ref = gain100 / math.sqrt(2.0)
+    r_ref = rms(ref)
+    P.check("A7.reference_tier_matches_gain_table", abs(r_ref - pred_ref) <= 0.12 * pred_ref,
+            f"pre-arm RMS {r_ref:.0f} vs GAIN[100]-predicted {pred_ref:.0f} "
+            f"(deviation {abs(r_ref-pred_ref)/pred_ref*100:.1f}% <= 12% -- the ratified "
+            "level path is untouched by this act)")
+
+    # 3. CAP COMPOSES AFTER THE OWNER CEILING AND BINDS HERE: post-arm target must be
+    #    CEIL_Q15[2] (the -24 dBFS safety floor) because GAIN[100] > CEIL_Q15[2];
+    #    rendered RMS near the floor prediction AND far below the reference tier.
+    #    WINDOW DISCIPLINE: [11600,12900) -- after the arm dip settles, BEFORE the 13000
+    #    rung walk (frequency changes do not move the LEVEL, but clean windows keep the
+    #    estimator honest and the message unambiguous).
+    floor_q15 = int(T["CEIL_Q15"][2])
+    pred_sub = floor_q15 / math.sqrt(2.0)
+    sub = seg(11600, 12900)                           # settled sub tier, pre-rung-walk
+    r_sub = rms(sub)
+    P.check("A7.safety_floor_binds", abs(r_sub - pred_sub) <= 0.15 * pred_sub and
+            r_sub <= 0.35 * r_ref,
+            f"post-arm RMS {r_sub:.0f} vs CEIL_Q15[2]-predicted {pred_sub:.0f} "
+            f"(deviation {abs(r_sub-pred_sub)/pred_sub*100:.1f}% <= 15%) and "
+            f"{r_sub/r_ref*100:.0f}% of the reference tier {r_ref:.0f} (<= 35% -- the "
+            "hard floor BITES at default level; owner ceiling composes first and can "
+            "only lower, per the in-source composition order)")
+
+    # 4. SUB-FREQUENCY IS BELOW THE AUDIBLE FLOOR, ON ITS RUNG: ZCR over a 2 s window
+    #    (quantum +/-0.5 Hz disclosed): expect rung 37 => 3.7 Hz; gate [3.0,4.4] AND
+    #    strictly under the 20 Hz FX_LO floor (the design claim of the whole item).
+    f_sub = zcr_hz(sub)
+    P.check("A7.freq_on_rung_below_floor", 3.0 <= f_sub <= 4.4 and f_sub < 20.0,
+            f"ZCR frequency {f_sub:.2f} Hz over 2 s window (quantum +/-0.5 Hz): on "
+            "SUBLOG rung 37 (3.7 Hz) and BELOW the 20 Hz audible floor -- subsonic by "
+            "design, not by clamp accident")
+
+    # 5. RUNG STEP GLIDES (never steps): KNOB1 +43 at 13000 moves seat 61->104 (rung 92
+    #    => 9.2 Hz) through INC_SLEW portamento; sample-to-sample motion across the
+    #    glide window stays far under the tonal JUMP floor, and the settled frequency
+    #    lands on the new rung.
+    glide = seg(12950, 13300)
+    gd = float(np.max(np.abs(np.diff(glide))))
+    P.check("A7.rung_step_glide_no_click", gd < 64,
+            f"max |delta| across the glide window: {gd:.0f} LSB (tonal content at 9 Hz "
+            "and 2067-LSB peak moves ~3 LSB/sample by calculus; a stepped inc swap would "
+            "blow through any sane floor -- 64 is generous, disclosed)")
+    after = seg(13600, 15400)
+    f_after = zcr_hz(after)
+    P.check("A7.freq_lands_on_new_rung", 8.5 <= f_after <= 9.9,
+            f"ZCR frequency {f_after:.2f} Hz (quantum +/-0.55 Hz over 1.8 s): SUBLOG "
+            "rung 92 (9.2 Hz) -- the knob walked the rungs, glide-mediated (C5)")
+
+    # 6. CREST-FACTOR WAVEFORM DISCRIMINATOR: sine sqrt(2)=1.414 vs triangle sqrt(3)=
+    #    1.732. The WAVE flip at 16300 must move the crest into the triangle band while
+    #    frequency stays on rung 92 (shared phase word -- identical frequency behaviour).
+    tri = seg(17000, 18400)
+    crest_tri = float(np.max(np.abs(tri))) / rms(tri) if rms(tri) else 0.0
+    crest_sin = float(np.max(np.abs(sub))) / rms(sub) if rms(sub) else 0.0
+    f_tri = zcr_hz(tri)
+    P.check("A7.waveform_flips_crest_not_freq",
+            1.55 <= crest_tri <= 1.95 and 1.25 <= crest_sin <= 1.60 and
+            8.5 <= f_tri <= 9.9,
+            f"crest factor: sine seat {crest_sin:.3f} (band 1.25-1.60, theory 1.414) vs "
+            f"triangle seat {crest_tri:.3f} (band 1.55-1.95, theory 1.732); triangle "
+            f"frequency {f_tri:.2f} Hz still on rung 92 -- the flip changed the WAVEFORM "
+            "SEAT only, exactly as the shared-phase-word design promises")
+
+    # 7. TWO DIP WITNESSES (mode arms WHILE RUNNING land at the envelope zero): sliding
+    #    2 ms RMS minimum inside each press window must fall under 10% of both
+    #    surrounding steady tiers.
+    for name, (w0, w1), (tiers) in (
+            ("mode_arm", (10560, 10760), (rms(seg(10000, 10500)), rms(seg(11400, 12000)))),
+            ("wave_arm", (16260, 16460), (rms(seg(15600, 16200)), rms(seg(16800, 17400))))):
+        i0, i1 = int(w0 * FS / 1000), int(w1 * FS / 1000) - 88
+        hole = min(float(np.sqrt(np.mean(x[i:i + 88] ** 2))) for i in range(i0, i1))
+        P.check(f"A7.dip_bottom_{name}", hole < 0.10 * min(tiers),
+                f"{name}: sliding 2 ms RMS minimum {hole:.0f} < 10% of tiers "
+                f"{tiers[0]:.0f}/{tiers[1]:.0f} -- the swap landed at the envelope zero "
+                "(P2 taste; a step would show NO hole)")
+
+    # 8. HOME FADES TO EXACT ZERO (P4 landing from subsonic triangle):
+    tail = seg(19400, 19490)
+    P.check("A7.home_fades_to_exact_zero", float(np.max(np.abs(tail))) == 0.0,
+            f"max|sample| post-fade: {float(np.max(np.abs(tail))):.0f} (tol 0 -- musical "
+            "stop from a 9.2 Hz triangle, exact-zero landing)")
+    return P
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
-    ap.add_argument("--suite", required=True, choices=("a5", "a1", "a2", "a8", "a6"))
+    ap.add_argument("--suite", required=True, choices=("a5", "a1", "a2", "a8", "a6", "a7"))
     args = ap.parse_args()
     x, rate = _read(args.wav)
     if rate != FS:
@@ -532,6 +676,8 @@ def main():
         probes_a8(P, x)
     elif args.suite == "a6":
         probes_a6(P, x)
+    elif args.suite == "a7":
+        probes_a7(P, x)
     sys.exit(P.summary())
 
 

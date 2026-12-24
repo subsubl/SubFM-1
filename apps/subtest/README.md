@@ -93,7 +93,7 @@ set should: no surprises, no menus in the way):
 |---|---|
 | **KNOB 1** | Move the cursor between rows |
 | **KNOB 2** | Change the selected row — every tiny turn moves it one step |
-| **KNOB 3 / KNOB 4** | Page forward / page back through the thirteen pages |
+| **KNOB 3 / KNOB 4** | Page forward / page back through the fourteen pages |
 | **PLAY / HOME / keys** | Keep working exactly as above — the menu is a layer, not a cage |
 
 The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, **SWEEP**,
@@ -112,6 +112,18 @@ that row lights amber with a solid dot: that's the frequency you can tap right n
 feel the room answer. It's arithmetic, not magic and not a measurement — the room always
 has more modes than three; these are the ones the straight walls own. Nothing here makes
 a sound, so you can browse it mid-session with total silence.
+
+**SUB — feel the room before you hear it.** Some problems live below the bottom of the
+audible band: a woofer that isn't centered, a surround that whispers, a port that chuffs.
+The SUB page sends a slow tone from 1 to 15 Hz — frequencies you feel in your chest and
+see in the cone rather than hear — and lets you pick a smooth sine or a triangle. Two
+protections are built in and NOT adjustable upward: the level is hard-capped at −24 dB
+(the row says so, on the page, always), and the arm switches itself OFF whenever the
+instrument loses power, so a forgotten setting can never come screaming back. The page
+carries its own safety text: cone straight at rest with no rubbing, listen for leak at
+the slowest speeds, and port chuff should fade as you climb past 10 Hz. If anything
+rides or rubs — stop. The instrument's note strip says exactly that, because the first
+instruction of any mechanical test is knowing when to quit.
 
 Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
 with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the

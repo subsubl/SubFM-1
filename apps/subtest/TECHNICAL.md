@@ -1438,6 +1438,92 @@ page inventory refreshed eight→thirteen with the guide pages named; no mechani
 public surface (grep clean pre-commit).
 
 
+### A7 — subsonic mechanical sweep with hard safety floor (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: 1–15 Hz soft-ramped sine/triangle BELOW the audible floor,
+hard-wired to the A5 ceiling + on-page damage warning; cone-centering / surround-leak /
+port-chuff guidance; inc = f·2³²/44100 exactness PROVED on small integers. New page
+PG_SUB appended at the tail (append-only law; persisted ui_page 0..13 keep meaning; head
+chip n/14), rows MODE / WAVE / CAP, note strip "Stop if anything rides or rubs" (the
+first safety instruction IS the page note), glyph = three static guidance lines at the
+proven 16 px pitch (A6 geometry precedent; STATIC on purpose — safety text must not
+animate; width audit ≤30 chars @ FONT_S ≈ 225 px from x=6).
+
+* Engine: two new session-only mailboxes `flg_sub` / `flg_tri` (volatile u32, main-loop
+  writer / ISR block-rate reader, house concurrency pattern). CONSUMPTION DOCTRINE
+  identical to band/pulse/pink: RUNNING -> start_dip same-zone (swap lands at the
+  envelope zero), STOPPED -> silent land via zone_reset, releases/dips/HOME fades DEFER.
+  Latches `e->sub`/`e->tri` at zone_reset (the single canonical envelope-zero sync
+  point). Frequency pipeline: when `e->sub && zone==Z_SINE`, KNOB1 walks the committed
+  SUBLOG[128] rungs (1.0..15.0 Hz, 0.1 Hz units, log-spaced, NON-DECREASING by design —
+  merged low rungs disclosed at generation) INSTEAD of the audible LADDER; semitone/fine
+  trims and the FX band clamp are deliberately bypassed AT the branch (rungs are
+  ABSOLUTE — documented in-source; the clamp exists to keep AUDIBLE voices in 20..200 Hz
+  and subsonic lives below that floor BY DESIGN). Waveform: `s = e->tri ? TRIA[ph>>23]
+  : sst_sin(ph)` — same phase word, same indexing seat as the sine's coarse term, so
+  frequency behaviour is IDENTICAL and only the waveform seat changes; operand bound
+  ≤32767 keeps every downstream m15 proof intact. SOFT RAMP: the ST_RUN attack step is
+  `e->sub ? ATK_STEP>>2 : ATK_STEP` (~41 ms vs ~10 ms rise; additive law untouched,
+  bounds identical). HARD CAP composes AFTER the owner-ceiling block at the A5 chokepoint:
+  `if (e->sub && g_lvl_tgt > CEIL_Q15[2]) g_lvl_tgt = CEIL_Q15[2]` — both stages can
+  only LOWER, so the stricter of (owner choice, −24 dBFS safety floor) always wins and
+  the owner-set ceiling is never overridden upward (composition order pinned by test).
+  Cap value reuses invariant-gated CEIL_Q15[2] verbatim: ONE authority for protection
+  levels, no new constant to drift. Overflow audit shrinks at this end: max rung 150 ×
+  INC_X10_Q7 = 1.87e8 « 2^31 (vs the ratified 2000×constant = 2.49e9 proof).
+* SESSION-ONLY persistence doctrine (documented at declaration + tested): the flags byte
+  is schema-saturated (A8), and a damage-risk mode must come back OFF after power loss —
+  safe-boot philosophy extended to the dangerous surface. Neither mailbox touches the
+  persist record region (source-guard asserted).
+* Rail honesty: pub_state bit5 publishes the latched sub state; the zone-status rail
+  re-seats to its own scale (labels "1"/"15" via st_sub_fx_to_pos_milli, the bounded
+  mirror of the engine's rung walk) instead of lying with the audible 20–200 labels.
+* Matrix diff: PG_SUB gives KNOB1 (play-layer frequency: SUBLOG walk), KNOB2 (in-menu
+  adjust: MODE/WAVE), KNOB3/4 (page nav) their jobs; every other control unchanged.
+
+Proof ladder (verbatim-condensed): OWNER-MANDATED EXACTNESS PROOF first —
+`test_inc_exactness_below_20hz_all_rungs`: every one of the 128 committed SUBLOG rungs
+round-trips through inc=(f×1246612)>>7 and the display readback (inc×27563+2²⁷)>>28
+with WORST-CASE ERROR == 0 (re-proved against the committed table in-suite); SUBLOG/
+TRIA table gates re-run here (monotonicity, band edges, merge-count bound; triangle
+antisymmetry ±1 LSB, exact ±32767 peaks at the quarter seats, zeros at 0/256 — my first
+draft asserted the peak seat wrong and the TABLE caught ME, corrected in-test). Render
+proof z-a7_sub.txt (859,904 frames): probes `adopt_probes.py --suite a7` **11/11 PASS** —
+boot silence leading zeros exact; sound starts at trigger (5996.6 ms); pre-arm reference
+tier RMS 7143 vs GAIN[100]-predicted 7156 (0.2% ≤ 12% — ratified level path untouched);
+SAFETY FLOOR BINDS: post-arm RMS 1474 vs CEIL_Q15[2]-predicted 1462 (0.9% ≤ 15%) and 21%
+of the reference tier (≤35%); ZCR frequencies ON RUNG and BELOW THE FLOOR: 3.46 Hz (rung
+37, quantum ±0.5 disclosed) then 9.17 Hz after the +43-detent glide walk (rung 92; glide
+window max |delta| 3 LSB « 64 — C5 portamento proven on real audio); CREST-FACTOR
+waveform discriminator: sine seat 1.402 (theory √2=1.414, band 1.25–1.60) vs triangle
+seat 1.733 (theory √3=1.732, band 1.55–1.95) at UNCHANGED frequency 9.29 Hz — the flip
+changed the waveform seat only, exactly as the shared-phase-word design promises; BOTH
+dip witnesses proven (sliding 2 ms RMS minima 28 and 14 LSB < 10% of surrounding tiers —
+mode arm AND wave arm landed at the envelope zero); HOME fades to EXACT zero from the
+triangle. Determinism double-run byte-equal: sha256
+`03e6720fb17b82e3c7653e732c22af1291c871c935919e82fa7bf9863ccb7511`. Frozen-contract
+audit BEHAVIOURAL after the app.c change: hello / walkers / spectrum / polarity / a1 /
+a2 / a5 / a8 re-rendered — ALL EIGHT WAV SHAs IDENTICAL to recorded baselines; z-a6_room
+regression IDENTICAL (cdd7732d…); frozen hello.wav sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**.
+Suites: subtest **185 OK** (+12 A7 tests; four earlier pins deliberately updated where
+later acts reshaped shared truth: thirteen→fourteen-page enum assertion, MenuNavigation
+NPAGES=14/ROWS incl. the wave's added rows, wrap assertions, dispatch-chain shape pins
+for A2/A8) / repo **113 OK**. Budgets vs a6fab18 baseline: image **81856 B** of 581564
+(A7 delta **+2116** vs post-A6 79740: mailboxes + frequency/waveform branches + page
+rows + glyph + rail mapper + formatters), RAM .data+.bss **18816 B** of 98304 (**+0 B**
+vs post-A6 — the eng_t sub/tri latches landed inside existing struct padding; A6's +32
+stands as the wave's last RAM growth), pool **42240 B** ±0. `gen_tables --check` OK
+(SUBLOG/TRIA already committed in the table layer; A7 consumed them, generated nothing
+new). Vision self-assessment (dinghy-10200):
+head chips clean (MENU, 14/14, RUN indicator — sound kept running through the menu per
+house law), rows MODE=OFF / WAVE=SINE / CAP=-24 dB (FIXED) legible, note strip + all
+three guidance lines verbatim, ZERO overlap/clipping/corruption. README gains musician-
+language SUB paragraph ("feel the room before you hear it", protections stated, quit
+instruction) + page inventory fourteen; voice-split clean. Gallery set regeneration
+deferred to the wave-end pass (only moved frames regenerate).
+
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

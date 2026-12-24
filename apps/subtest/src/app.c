@@ -94,7 +94,10 @@ static void app_idle(void) {}
 static volatile uint32_t P[NP] = {61, 100, 10, 64};   /* knobs 0..127, main loop writes:
                                             60.5 Hz / -11.7 dB / SINE zone / mid context */
 static volatile uint32_t pub_inc;                    /* the sounding phase increment (display source) */
-static volatile uint32_t pub_state;                   /* bit0 run, bit1 fading, bit2 dip, bit3 midi-pitch */
+static volatile uint32_t pub_state;                   /* bit0 run, bit1 fading, bit2 dip, bit3 midi-pitch,
+                                       bit4 held (A1), bit5 subsonic latched (A7 -- the zone-status
+                                       rail re-seats itself to the 1-15 Hz scale instead of lying
+                                       with the audible 20-200 labels) */
 static volatile uint32_t pub_semi;                    /* key trim, biased +12 (0..24) */
 static volatile uint32_t pub_zone;                    /* pattern zone 0..4 */
 static volatile uint32_t pub_amp;                     /* loudest |sample| of the last rendered half, Q15:
@@ -122,6 +125,21 @@ static volatile uint32_t flg_pink;                     /* A8 true pink: 0 = OFF 
                                        flg_band/flg_pulse: RUNNING -> start_dip same-zone,
                                        STOPPED -> silent land via zone_reset, everything else
                                        DEFERS (ST_REL resurrection rule verbatim). */
+static volatile uint32_t flg_sub;                      /* A7 subsonic mechanical sweep: 0 = OFF
+                                       (the ratified 20-200 Hz ladder, byte-identical path) ..
+                                       1 = ON (KNOB1 walks the committed SUBLOG rungs,
+                                       1.0..15.0 Hz, BELOW the audible floor by design).
+                                       Main-loop-owned; consumed dip-gated exactly like
+                                       flg_band/flg_pulse. SESSION-ONLY: the persisted flags
+                                       byte is schema-saturated (A8 note), and a mode whose
+                                       abuse can damage a driver must come back OFF after
+                                       power loss -- safe-boot philosophy extended to the
+                                       dangerous surface, documented in TECHNICAL.md. */
+static volatile uint32_t flg_tri;                      /* A7 waveform select: 0 = SINE (ratified)
+                                       .. 1 = TRIANGLE (committed TRIA table, exact quarter
+                                       peaks / zero crossings / antisymmetry gated at
+                                       generation). Same consume doctrine, same session-only
+                                       rationale. */
 static volatile uint32_t flg_pulse;                    /* A2 polarity pulse train: 0 = OFF (the
                                        ratified counted burst, byte-identical path) .. 1 = ON
                                        (repeating ~1.5 Hz thump train). Main-loop-owned; the
@@ -816,6 +834,12 @@ typedef struct {
     uint16_t trim_q8;               /* A8 the solved per-anchor VOSS_TRIM factor latched at block
                                        rate: nc_eff = (nc*trim_q8+128)>>8, T=256 => nc EXACTLY
                                        (parity by construction; bounds proved at the use site) */
+    uint8_t sub;                    /* A7 subsonic mode latched 0/1 (mailbox flg_sub, SAME
+                                       dip-gated consume doctrine; SESSION-ONLY -- the flags
+                                       byte is schema-saturated and a damage-risk mode must
+                                       never auto-restore after power loss) */
+    uint8_t tri;                    /* A7 triangle-wave latch 0/1 (mailbox flg_tri, same
+                                       doctrine; sine remains the ratified default) */
     uint8_t pulse;                  /* A2 pulse-train mode latched 0/1 (mailbox flg_pulse, SAME
                                        dip-gated consume doctrine as band: zone_reset is the single
                                        latch point on every envelope-zero path -- trigger, silent
@@ -990,6 +1014,10 @@ static void zone_reset(eng_t *e)
      * trims over the LAST 65536 samples of a 131072-sample run: one full counter cycle
      * after the transient -- the engine's window starts at zero like the model's). */
     e->pink = (uint8_t)(flg_pink & 1u);
+    /* A7: sub/tri latches ride the same envelope-zero doctrine (one canonical sync
+     * point: trigger, silent zone swap, dip completion). */
+    e->sub = (uint8_t)(flg_sub & 1u);
+    e->tri = (uint8_t)(flg_tri & 1u);
     e->vrng = NOISE_SEED ^ 0x5A8C6A37u;      /* deterministic, distinct from the white seed */
     for (uint32_t q = 0; q < 16u; q++) e->vsrc[q] = 0;
     e->vcnt = 0; e->vprev = 0; e->vtot = 0;
@@ -1099,13 +1127,26 @@ static void block_update(eng_t *e)
     if (pos > (127u << 8)) pos = 127u << 8;
     i = pos >> 8;
     fr = pos & 255u;
-    if (i > 126u) i = 126u;
-    f = (uint32_t)LADDER[i] + (((uint32_t)LADDER[i + 1u] - (uint32_t)LADDER[i]) * fr >> 8);
-    f = (f * SEMITRIM[e->trim + 12]) >> 15;
-    if (e->zone == Z_SINE || e->zone == Z_IMD)
-        f = (f * TRIM[k4]) >> 15;
-    if (f < FX_LO) f = FX_LO;
-    if (f > FX_HI) f = FX_HI;
+    if (e->sub && e->zone == Z_SINE) {
+        /* A7 SUBSONIC: KNOB1 walks the committed SUBLOG rungs (1.0..15.0 Hz in 0.1 Hz
+         * units, log-spaced, NON-DECREASING -- merged low rungs disclosed at generation)
+         * INSTEAD of the audible LADDER. Semitone/fine trims and the FX band clamp are
+         * deliberately bypassed: the rungs are ABSOLUTE (the page says so), and the
+         * band clamp exists to keep the AUDIBLE voices in 20..200 Hz -- subsonic lives
+         * below that floor by design. Overflow audit: max rung 150 x INC_X10_Q7 1246612
+         * = 1.87e8 << 2^31 (the ratified 2000 x constant = 2.49e9 proof shrinks). */
+        uint32_t si = pos >> 8;
+        if (si > 127u) si = 127u;
+        f = (uint32_t)SUBLOG[si];
+    } else {
+        if (i > 126u) i = 126u;
+        f = (uint32_t)LADDER[i] + (((uint32_t)LADDER[i + 1u] - (uint32_t)LADDER[i]) * fr >> 8);
+        f = (f * SEMITRIM[e->trim + 12]) >> 15;
+        if (e->zone == Z_SINE || e->zone == Z_IMD)
+            f = (f * TRIM[k4]) >> 15;
+        if (f < FX_LO) f = FX_LO;
+        if (f > FX_HI) f = FX_HI;
+    }
     uint32_t itgt = (f * INC_X10_Q7) >> 7;
     if (e->mf_act && midi_inc_ovr) itgt = midi_inc_ovr;   /* already folded into band by the main loop */
     e->inc_tgt = itgt;
@@ -1129,6 +1170,16 @@ static void block_update(eng_t *e)
         if (ci && (uint32_t)e->g_lvl_tgt > (uint32_t)CEIL_Q15[ci])
             e->g_lvl_tgt = (int32_t)CEIL_Q15[ci];
     }
+    /* A7 SUBSONIC HARD CAP: composes AFTER the owner ceiling -- both stages can only
+     * LOWER the target, so the stricter of (owner choice, safety floor) always wins and
+     * the owner-set ceiling is never overridden upward. Cap value = CEIL_Q15[2]
+     * (-24 dBFS class), an invariant-gated committed step reused verbatim: ONE authority
+     * for protection levels, no new constant to drift. The per-sample g_lvl glide
+     * carries any transition (C5 strict). At 1-15 Hz excursion scales ~1/f^2 for a
+     * displacement-limited driver, which is why this floor exists at all -- the on-page
+     * guidance (cone centering / surround leak / port chuff) shares the duty. */
+    if (e->sub && (uint32_t)e->g_lvl_tgt > (uint32_t)CEIL_Q15[2])
+        e->g_lvl_tgt = (int32_t)CEIL_Q15[2];
     /* Sweep period recomputed EVERY block, ungated (measured: gating it on
      * zone==Z_SWEEP && st==ST_RUN left sw_den at its boot-zero through the first
      * dip-completion samples, and the catch-up loop below spun forever on den==0 —
@@ -1169,6 +1220,16 @@ static void block_update(eng_t *e)
     if ((flg_pink & 1u) != (uint32_t)e->pink) {
         if (e->st == ST_RUN) start_dip(e, e->zone);
         else if (e->st == ST_STOP && e->g_run <= 0) e->pink = (uint8_t)(flg_pink & 1u);
+    }
+    /* A7: identical doctrine for the subsonic and triangle mailboxes (RUN dips through,
+     * STOPPED silent, releases/dips/HOME fades DEFER). */
+    if ((flg_sub & 1u) != (uint32_t)e->sub) {
+        if (e->st == ST_RUN) start_dip(e, e->zone);
+        else if (e->st == ST_STOP && e->g_run <= 0) e->sub = (uint8_t)(flg_sub & 1u);
+    }
+    if ((flg_tri & 1u) != (uint32_t)e->tri) {
+        if (e->st == ST_RUN) start_dip(e, e->zone);
+        else if (e->st == ST_STOP && e->g_run <= 0) e->tri = (uint8_t)(flg_tri & 1u);
     }
     /* A8 trim index latched at CONTROL rate (never per sample): bucket centred on the
      * anchor, k4 in [0,127] => a in [0,16] -- exactly the 17-entry table's width. */
@@ -1227,8 +1288,14 @@ static void app_audio(int32_t *out, uint32_t n)
         } else if (e->st == ST_DIPI) {               /* dip in: 8 ms back to full, then run */
             if (e->dip_q8 >= (32768u << 8) - e->dip_step) { e->g_run = 32768; e->st = ST_RUN; }
             else { e->dip_q8 += e->dip_step; e->g_run = (int32_t)(e->dip_q8 >> 8); }
-        } else if (e->st == ST_RUN) {                /* attack ramp on entry (P3: faded re-entry) */
-            e->g_run += ATK_STEP;
+        } else if (e->st == ST_RUN) {                /* attack ramp on entry (P3: faded re-entry)
+                                                     * A7: 4x gentler while subsonic is latched
+                                                     * (~40 ms rise vs ~10 ms) -- the SKETCH's
+                                                     * "soft-ramp": mechanical comfort at the
+                                                     * bottom of the band, glide machinery
+                                                     * untouched (same additive law, smaller
+                                                     * step; bounds identical). */
+            e->g_run += e->sub ? (ATK_STEP >> 2) : ATK_STEP;
             if (e->g_run > 32768) e->g_run = 32768;
         } else if (e->st == ST_REL) {                /* release: bounded linear ramp (P4) */
             e->g_run -= REL_STEP;
@@ -1498,7 +1565,13 @@ static void app_audio(int32_t *out, uint32_t n)
             s = m15(sst_sin(e->ph), (int32_t)IMD_A1_Q15) + m15(sst_sin(e->ph2), (int32_t)IMD_A2_Q15);
         } else {                                     /* Z_SINE: the reference tone */
             e->ph += e->inc;
-            s = sst_sin(e->ph);
+            /* A7: triangle option -- direct-index the committed TRIA[512] (Q15, exact
+             * quarter peaks +/-32767, exact zero crossings, antisymmetry within +/-1 LSB,
+             * all gated at generation). Same phase word, same indexing seat as sst_sin's
+             * coarse term, so frequency behaviour is IDENTICAL; operand bound <= 32767
+             * keeps every downstream m15 proof intact. Sine remains the ratified default
+             * (flg_tri 0 => byte-identical path). */
+            s = e->tri ? (int32_t)TRIA[e->ph >> 23] : sst_sin(e->ph);
         }
         /* envelope composition: every intermediate is <= 32768 * 32768 >> 15 = 32768
          * (int32 safe by the m15 operand proof above). P1 adds the polarity gain:
@@ -1542,9 +1615,10 @@ static void app_audio(int32_t *out, uint32_t n)
      * alive), PLUS bit4 (16) names the held state for the head word and ctx caption. */
     pub_state = (e->st == ST_RUN ? 1u : 0u)
               | ((e->st == ST_HOME || e->st == ST_REL) ? 2u : 0u)
-              | (e->st == ST_DIPO || e->st == ST_DIPI ? 4u : 0u)
+              | ((e->st == ST_DIPO || e->st == ST_DIPI) ? 4u : 0u)
               | (e->mf_act ? 8u : 0u)
-              | (e->st == ST_FRZ ? (1u | 16u) : 0u);
+              | (e->st == ST_FRZ ? (1u | 16u) : 0u)
+              | (e->sub ? 32u : 0u);
     pub_semi = (uint32_t)e->trim + 12u;      /* biased for the screen (0..24) */
     pub_zone = e->zone;
     pub_amp = amp_max;                       /* the speakers' raw material (main loop only) */
@@ -2500,12 +2574,14 @@ enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
                                  main-loop-only; the ISR consumes mailboxes at block rate with
                                  glide mediation (C5), so nothing here touches audio state. */
 enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX,
-       MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE, MFMT_COLOUR, MFMT_MTR };   /* P1 additions
+       MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE, MFMT_COLOUR, MFMT_MTR,
+       MFMT_SUB, MFMT_SUBWAVE };   /* P1 additions
                                    appended (existing values unchanged): polarity degrees / noise-band
                                    preset name. Adoption wave appends MFMT_CEIL (A5 output-ceiling
                                    step name), MFMT_PULSE (A2 thump-train state), MFMT_COLOUR
-                                   (A8 noise source method) and MFMT_MTR (A6 room dimension in
-                                   metres) -- same discipline. */
+                                   (A8 noise source method), MFMT_MTR (A6 room dimension in
+                                   metres), MFMT_SUB / MFMT_SUBWAVE (A7 subsonic mode + wave
+                                   select) -- same discipline. */
 typedef struct {
     const char *label;
     uint8_t kind;
@@ -2638,9 +2714,18 @@ static const st_row_t ROWS_ROOM[] = {
     {"WIDTH",     MRK_CELL, 1, MFMT_MTR, 0},
     {"HEIGHT",    MRK_CELL, 2, MFMT_MTR, 0},
 };
+static const st_row_t ROWS_SUB[] = {
+    {"MODE",      MRK_FLAG, 5, MFMT_SUB, 0},       /* A7: subsonic arm (mailbox flg_sub;
+                                                      session-only, comes back OFF at boot) */
+    {"WAVE",      MRK_FLAG, 6, MFMT_SUBWAVE, 0},   /* A7: SINE <-> TRIANGLE (flg_tri) */
+    {"CAP",       MRK_FIX, 255, MFMT_FIX, "-24 dB (FIXED)"},  /* the hard floor, stated --
+                                                      honesty row: the protection is real
+                                                      and not owner-adjustable upward */
+};
 enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, PG_INFO,
-       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, NPAGES };   /* A6 APPEND: persisted
-                                     ui_page values 0..12 keep their meaning (append-only law). */
+       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, NPAGES };   /* A6/A7 APPEND:
+                                     persisted ui_page values 0..13 keep their meaning
+                                     (append-only law; the tail grew, nothing was inserted). */
 static const st_page_t PAGES[NPAGES] = {
     {"MAIN",      0,             0, 0},
     {"TONE",      ROWS_TONE,     (uint8_t)(sizeof ROWS_TONE / sizeof ROWS_TONE[0]),
@@ -2665,8 +2750,11 @@ static const st_page_t PAGES[NPAGES] = {
     {"CRAWL",     ROWS_CRAWL,    (uint8_t)(sizeof ROWS_CRAWL / sizeof ROWS_CRAWL[0]),
                                      "You are the mic tonight"},
     {"ROOM",      ROWS_ROOM,     (uint8_t)(sizeof ROWS_ROOM / sizeof ROWS_ROOM[0]),
-                                     "Sound speed 343 m/s"},   /* A6 APPEND -- last slot, matching
-                                     the enum: persisted ui_page 0..12 keep their meaning */
+                                     "Sound speed 343 m/s"},   /* A6 APPEND */
+    {"SUB",       ROWS_SUB,      (uint8_t)(sizeof ROWS_SUB / sizeof ROWS_SUB[0]),
+                                     "Stop if anything rides or rubs"},   /* A7 APPEND -- last
+                                     slot, matching the enum: persisted ui_page 0..13 keep
+                                     their meaning; the note IS the first safety instruction */
 };
 
 static uint8_t menu_on, ui_page, ui_cur;
@@ -2906,6 +2994,12 @@ static void st_row_value(const st_row_t *row, char *buf)
         scat(buf, " M");
         break;
     }
+    case MFMT_SUB:                                       /* A7: subsonic arm state */
+        scat(buf, (flg_sub & 1u) ? "ON 1-15 HZ" : "OFF");
+        break;
+    case MFMT_SUBWAVE:                                   /* A7: waveform select */
+        scat(buf, (flg_tri & 1u) ? "TRIANGLE" : "SINE");
+        break;
     case MFMT_MOV:
         scat(buf, ui_vals[0] ? "ON" : "OFF");
         break;
@@ -2967,12 +3061,14 @@ static void ui_adjust(int32_t delta)
          * like any knob write (upper-register-anchor precedent), so the preset lands BOTH
          * researched edges; trimming KNOB4 afterwards stays live. Preset FULL leaves the
          * user's corner untouched (no yank back). */
-        /* A5/A2/A8: aux selects the mailbox -- 0 polarity (max 1), 1 band (max 3), 2 ceiling
-         * (max 7), 3 pulse train (max 1), 4 true pink (max 1). One dispatch, five mailboxes;
-         * the engine-side consumption doctrine is identical for all of them (block-rate
+        /* A5/A2/A8/A7: aux selects the mailbox -- 0 polarity (max 1), 1 band (max 3),
+         * 2 ceiling (max 7), 3 pulse train (max 1), 4 true pink (max 1), 5 subsonic
+         * (max 1), 6 triangle wave (max 1). One dispatch, SEVEN mailboxes; the
+         * engine-side consumption doctrine is identical for all of them (block-rate
          * consume, glide or dip mediation, boot-silent landing). */
         uint32_t cur = row->aux == 0 ? flg_pol : row->aux == 1 ? flg_band
-                   : row->aux == 2 ? flg_ceil : row->aux == 3 ? flg_pulse : flg_pink;
+                   : row->aux == 2 ? flg_ceil : row->aux == 3 ? flg_pulse
+                   : row->aux == 4 ? flg_pink : row->aux == 5 ? flg_sub : flg_tri;
         uint32_t mx  = row->aux == 0 ? 1u : row->aux == 1 ? 3u
                    : row->aux == 2 ? 7u : 1u;
         int32_t v = (int32_t)cur + delta;
@@ -2988,8 +3084,12 @@ static void ui_adjust(int32_t delta)
                 flg_ceil = (uint32_t)v;
             } else if (row->aux == 3) {
                 flg_pulse = (uint32_t)v;
-            } else {
+            } else if (row->aux == 4) {
                 flg_pink = (uint32_t)v;
+            } else if (row->aux == 5) {
+                flg_sub = (uint32_t)v;
+            } else {
+                flg_tri = (uint32_t)v;
             }
             ui_dirty = 1;
         }
@@ -3286,6 +3386,20 @@ static void st_gauge_bar(int32_t x, int32_t y, int32_t w, uint32_t pos_milli)
  * only (precedent: st_spec_centre's 24-iteration scan). Overflow audit: (i*256+fr) <=
  * 127*256+255 = 32767; *1000 = 32,767,000 < 2^32; divisor 32512 = 127*256 exact.
  * Mirror-proved in tests/test_adopt_features.py (monotone, endpoints, 60.8 Hz -> 482). */
+/* A7 companion mapper: sub-mode frequency (10..150 x10Hz) -> rail position in milli.
+ * Mirrors the ENGINE's own walk: KNOB1 Q8 position selects rung si = pos>>8, so the
+ * honest UI inverse finds the smallest rung whose value is >= fx and seats it at
+ * si*1000/127. Merged low rungs collapse to the same seat (disclosed at generation);
+ * the bounded <=128-iteration scan is the same cost class as st_fx_to_pos_milli's. */
+static uint32_t st_sub_fx_to_pos_milli(uint32_t fx_x10)
+{
+    uint32_t i;
+    if (fx_x10 <= (uint32_t)SUBLOG[0]) return 0u;
+    if (fx_x10 >= (uint32_t)SUBLOG[127]) return 1000u;
+    for (i = 0; i < 128u; i++)
+        if ((uint32_t)SUBLOG[i] >= fx_x10) break;
+    return i * 1000u / 127u;
+}
 static uint32_t st_fx_to_pos_milli(uint32_t fx_x10)
 {
     uint32_t i, fr, j;
@@ -3432,7 +3546,9 @@ static void st_draw_status(uint32_t zone, uint32_t k4)
     } else {
         uint32_t pos;
         const char *lo_s, *hi_s;
-        if (zone == Z_SINE)       { pos = st_fx_to_pos_milli(st_fx_now());      lo_s = "20"; hi_s = "200"; }
+        if (zone == Z_SINE && (pub_state & 32u))
+                                   { pos = st_sub_fx_to_pos_milli(st_fx_now()); lo_s = "1";  hi_s = "15"; }
+        else if (zone == Z_SINE)   { pos = st_fx_to_pos_milli(st_fx_now());      lo_s = "20"; hi_s = "200"; }
         else if (zone == Z_SWEEP) { pos = pub_sw;                                lo_s = "20"; hi_s = "200"; }
         else                     { pos = k4 * 1000u / 127u;                     lo_s = "30"; hi_s = "3 kHz"; }
         if (pos > 1000u)
@@ -3668,6 +3784,23 @@ static void st_glyph_room(void)                  /* A6 ROOM: the three axial-mod
     cv_blit(0, 156);                                          /* under the 3-row note strip,
                                                                  clear of the footer ramp */
 }
+/* Width audit (FONT_S ~7.5 px/char): 30 chars max -> 225 px from x=6 -> ends 231 <= 236.
+ * Three guidance lines at the proven 16 px pitch (A6 room glyph geometry), blitted under
+ * the 3-row note strip, clear of the footer ramp. STATIC on purpose: safety text must not
+ * animate; the live state lives in the row values above it. */
+static void st_glyph_sub(void)
+{
+    static const char *guid[3] = {
+        "CONE STRAIGHT AT REST. NO RUB.",
+        "SLOW 1-5 HZ: LISTEN FOR LEAK",
+        "PORTS: CHUFF SHOULD FADE >10"
+    };
+    uint32_t g;
+    cv_begin(240, 48, st_tok(ST_BG));
+    for (g = 0; g < 3u; g++)
+        cv_text(6, (int32_t)(g * 16), &FONT_S, guid[g], st_tok(ST_MID));
+    cv_blit(0, 156);
+}
 static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed */
 {
     int32_t i, x;
@@ -3845,6 +3978,7 @@ static void st_draw_menu_page(void)
     case PG_BURST:   st_glyph_burst();   break;         /* beads + the quiet after  */
     case PG_NOISE:   st_glyph_noise();   break;         /* tilt wedge + corner      */
     case PG_ROOM:    st_glyph_room();    break;         /* A6: axial-mode answers  */
+    case PG_SUB:     st_glyph_sub();     break;         /* A7: safety guidance     */
     case PG_DISPLAY: st_glyph_display(); break;         /* backdrop thumbnails      */
     default: break;   /* IMD: four rows at 32 px pitch already fill the page        */
     }

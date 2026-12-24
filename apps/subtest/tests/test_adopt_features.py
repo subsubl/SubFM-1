@@ -536,9 +536,9 @@ class A2PulseTrain(unittest.TestCase):
     def test_row_and_dispatch(self):
         self.assertIn('{"PULSE",  MRK_FLAG, 3, MFMT_PULSE, 0}', APPC,
                       "BURST page owns the PULSE row (aux 3)")
-        # A8 extended the chain to five mailboxes; the pulse leg must still route aux 3
-        self.assertIn("row->aux == 3 ? flg_pulse : flg_pink", APPC,
-                      "MRK_FLAG dispatch carries the pulse leg (A8-generalised chain)")
+        # A7 extended the chain to seven mailboxes; the pulse leg must still route aux 3
+        self.assertIn("row->aux == 3 ? flg_pulse", APPC,
+                      "MRK_FLAG dispatch carries the pulse leg (A7-generalised chain)")
         self.assertIn('"ON 1.5 HZ"', APPC, "the honest rate label ships on the row")
         self.assertIn("PULSE trains till stopped", APPC,
                       "page note tells the owner the train runs until STOPPED")
@@ -671,8 +671,8 @@ class A8PinkNoise(unittest.TestCase):
         self.assertIn('"WHITE-ISH (ONE-POLE)"', APPC)
         self.assertIn('"TRUE PINK (VOSS)"', APPC,
                       "the honest method label ships ON the row (owner law)")
-        self.assertIn("row->aux == 3 ? flg_pulse : flg_pink", APPC,
-                      "dispatch generalised to five mailboxes")
+        self.assertIn("row->aux == 4 ? flg_pink : row->aux == 5 ? flg_sub : flg_tri", APPC,
+                      "dispatch generalised to seven mailboxes (A7); pink rides aux 4 explicitly")
 
     def test_persistence_bit7_schema_saturated(self):
         self.assertIn("| ((flg_pink & 1u) << 7));", APPC, "flags bit 7 carries the train... er, colour")
@@ -834,11 +834,14 @@ class A6RoomModes(unittest.TestCase):
 
     # ---- (3) source guards: append-only law, session-only choice, zero audio contact ----
     def test_page_appended_never_inserted(self):
-        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, NPAGES };", APPC,
-                      "PG_ROOM sits at the TAIL (persisted ui_page 0..12 keep meaning)")
+        # A7 appended PG_SUB after ROOM -- the append-only law survives both grows
+        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, NPAGES };", APPC,
+                      "PG_ROOM/PG_SUB sit at the TAIL (persisted ui_page 0..13 keep meaning)")
         i = APPC.index('{"ROOM",')
         j = APPC.index('{"CRAWL",')
         self.assertGreater(i, j, "ROOM entry physically after CRAWL in the PAGES table")
+        k = APPC.index('{"SUB",')
+        self.assertGreater(k, i, "SUB entry physically after ROOM (append order kept)")
 
     def test_dims_session_only_never_persisted(self):
         # documented choice: dims are session input; flags byte saturated; EPOCH stays 1
@@ -905,6 +908,204 @@ class A6RoomModes(unittest.TestCase):
         # owner law for A6: c = 343 m/s STATED ON-PAGE (the note strip carries it)
         self.assertIn('"Sound speed 343 m/s"', APPC,
                       "ROOM page note must state the sound-speed constant")
+
+# ================================================================= ADOPTION WAVE: A7
+class A7Subsonic(unittest.TestCase):
+    """A7 subsonic mechanical sweep (PG_SUB, SUBLOG/TRIA committed tables).
+
+    Runtime physics lives in scripts/adopt_probes.py --suite a7 (rendered by
+    scripts/z-a7_sub.txt; measured: boot silence, trigger placement, GAIN-table
+    reference tier, CEIL_Q15[2] safety-floor binding with composition order,
+    ZCR-on-rung frequencies 3.7/9.2 Hz BELOW the 20 Hz floor, glide-mediated rung
+    walk, crest-factor waveform flip sqrt(2)->sqrt(3) at unchanged frequency, two
+    dip witnesses, exact-zero HOME landing). This class pins the contract sides:
+    mirror math (the OWNER-MANDATED inc-exactness proof below 20 Hz), table gates
+    re-run here, cap composition order, source guards, session-only persistence
+    doctrine, timeline lockstep.
+    """
+
+    # ---- (1) THE OWNER-MANDATED PROOF: inc = f*2^32/44100 exactness at sub-20 Hz ----
+    def test_inc_exactness_below_20hz_all_rungs(self):
+        """Every committed SUBLOG rung (1.0..15.0 Hz) round-trips through the engine's
+        increment formula and the UI readback formula with ZERO tick error -- the phase
+        accumulator arithmetic is exact at every subsonic seat, on small integers only:
+          inc      = (f_x10 * INC_X10_Q7) >> 7         (engine, block_update)
+          fx_read  = (inc * DISP_INV + (1<<27)) >> 28  (st_fx_now, display path)
+        Worst-case error over ALL 128 rungs is asserted == 0 (measured at derivation
+        time and re-proved here against the committed table). Overflow audit rides
+        along: max rung 150 x 1246612 = 1.87e8 << 2^31 (the ratified 2000 x constant
+        = 2.49e9 proof shrinks at the subsonic end)."""
+        S = T["SUBLOG"]
+        INC_X10_Q7, DISP_INV, DISP_SHIFT = 1246612, 27563, 28
+        worst = 0
+        for v in S:
+            inc = (v * INC_X10_Q7) >> 7
+            fb = (inc * DISP_INV + (1 << (DISP_SHIFT - 1))) >> DISP_SHIFT
+            worst = max(worst, abs(fb - v))
+        self.assertEqual(worst, 0, "every subsonic rung must round-trip EXACTLY")
+        self.assertLess(150 * INC_X10_Q7, 2**31, "overflow audit at the top rung")
+        self.assertGreater(S[0], 0, "no division by zero anywhere downstream")
+
+    def test_sublog_table_gates_rerun(self):
+        S = T["SUBLOG"]
+        self.assertEqual(len(S), 128)
+        self.assertTrue(all(S[i] <= S[i + 1] for i in range(127)),
+                        "NON-DECREASING by design (merged low rungs disclosed)")
+        self.assertEqual((S[0], S[127]), (10, 150), "band edges 1.0 / 15.0 Hz")
+        merged = sum(1 for i in range(127) if S[i] == S[i + 1])
+        self.assertLessEqual(merged, 60, "merge disclosure sanity (count bounded)")
+
+    def test_tria_table_gates_rerun(self):
+        TR = T["TRIA"]
+        self.assertEqual(len(TR), 512)
+        self.assertEqual(max(TR), 32767, "exact positive quarter peak")
+        self.assertEqual(min(TR), -32767, "exact negative quarter peak")
+        # antisymmetry within +/-1 LSB about the half-cycle seat
+        for i in range(512):
+            self.assertLessEqual(abs(TR[i] + TR[(i + 256) % 512]), 1,
+                                 f"antisymmetry at {i}")
+        # seat geometry of a 512-entry triangle: zeros at 0/256 (the crossing seats),
+        # exact peaks at 128 (+) / 384 (-) -- the quarter seats, verified NOT assumed
+        self.assertEqual(TR[0], 0)
+        self.assertEqual(TR[256], 0, "exact zero crossing at the half-cycle seat")
+        self.assertEqual(TR[128], 32767, "exact positive peak at the quarter seat")
+        self.assertEqual(TR[384], -32767, "exact negative peak at three-quarter seat")
+
+    # ---- (2) cap composition: owner ceiling FIRST, safety floor SECOND, both lower-only ----
+    def test_cap_composition_order_and_binding(self):
+        # source order: the CEIL block must physically precede the sub block
+        i_ceil = APPC.index("uint32_t ci = flg_ceil & 7u;")
+        i_sub = APPC.index("if (e->sub && (uint32_t)e->g_lvl_tgt > (uint32_t)CEIL_Q15[2])")
+        self.assertLess(i_ceil, i_sub,
+                        "owner ceiling composes BEFORE the safety floor (stricter wins;"
+                        " the floor can never raise the owner's choice)")
+        # binding arithmetic at the default level seat: GAIN[100] > CEIL_Q15[2] so the
+        # floor BITES (the probe measures exactly this); mirror the min-chain:
+        C = T["CEIL_Q15"]
+        tgt = T["GAIN"][100]
+        ci = 0                                    # factory: owner ceiling OFF
+        if ci and tgt > C[ci]:
+            tgt = C[ci]
+        if tgt > C[2]:
+            tgt = C[2]
+        self.assertEqual(tgt, C[2], "floor binds at default level (probe gate 3 mirrors)")
+        # an owner who sets a TIGHTER ceiling keeps it (floor cannot override upward):
+        tgt = T["GAIN"][100]
+        ci = 1                                    # -30 dB class, tighter than the floor
+        if ci and tgt > C[ci]:
+            tgt = C[ci]
+        if tgt > C[2]:
+            tgt = C[2]
+        self.assertEqual(tgt, C[1], "tighter owner ceiling survives the floor (min-chain)")
+
+    def test_soft_ramp_quarter_step(self):
+        # the ST_RUN attack uses ATK_STEP>>2 while sub is latched (~4x gentler, ~41 ms)
+        self.assertIn("e->g_run += e->sub ? (ATK_STEP >> 2) : ATK_STEP;", APPC,
+                      "soft-ramp ternary present at the attack site")
+        self.assertEqual(74 >> 2, 18, "quarter step arithmetic")
+        rise_normal = 32768 / 74.0
+        rise_soft = 32768 / (74 >> 2)
+        self.assertGreater(rise_soft / rise_normal, 3.5, "~4x gentler (disclosed ratio)")
+
+    # ---- (3) source guards: mailboxes, latches, branches, rows, glyph ----
+    def test_mailboxes_and_latch_doctrine(self):
+        for name in ("flg_sub", "flg_tri"):
+            self.assertIn(f"static volatile uint32_t {name};", APPC,
+                          f"{name} mailbox declared (main-loop writer, ISR reader)")
+        # zone_reset latches BOTH at the envelope-zero sync point
+        i = APPC.index("e->sub = (uint8_t)(flg_sub & 1u);")
+        self.assertIn("e->tri = (uint8_t)(flg_tri & 1u);", APPC[i:i + 120])
+        # dip-gated consumption identical to pulse/pink doctrine
+        self.assertIn("if ((flg_sub & 1u) != (uint32_t)e->sub) {", APPC)
+        self.assertIn("if ((flg_tri & 1u) != (uint32_t)e->tri) {", APPC)
+        # SESSION-ONLY: neither mailbox may ride the persisted record (flags byte is
+        # schema-saturated; a damage-risk mode must come back OFF at power loss)
+        p0 = APPC.index("} st_persist_t;")
+        region = APPC[max(p0 - 1400, 0):p0 + 2600]
+        for banned in ("flg_sub", "flg_tri"):
+            self.assertNotIn(banned, region,
+                             f"{banned} must NOT touch persistence (session-only doctrine)")
+
+    def test_frequency_branch_bypasses_are_deliberate(self):
+        i = APPC.index("if (e->sub && e->zone == Z_SINE) {")
+        body = APPC[i:i + 900]
+        self.assertIn("f = (uint32_t)SUBLOG[si];", body, "SUBLOG replaces LADDER in sub mode")
+        self.assertIn("else {", body, "ratified audible path preserved verbatim in else")
+        # trims/clamp bypass documented AT the branch (honesty: rungs are ABSOLUTE)
+        self.assertIn("deliberately bypassed", body)
+
+    def test_triangle_branch_shared_phase_word(self):
+        self.assertIn("s = e->tri ? (int32_t)TRIA[e->ph >> 23] : sst_sin(e->ph);", APPC,
+                      "same phase word, same indexing seat -> identical frequency behaviour")
+
+    def test_rows_formatters_glyph_note(self):
+        self.assertIn('{"MODE",      MRK_FLAG, 5, MFMT_SUB, 0}', APPC)
+        self.assertIn('{"WAVE",      MRK_FLAG, 6, MFMT_SUBWAVE, 0}', APPC)
+        self.assertIn('"-24 dB (FIXED)"', APPC, "the hard floor is STATED on the page")
+        self.assertIn('"ON 1-15 HZ"', APPC)
+        self.assertIn('"TRIANGLE"', APPC)
+        self.assertIn('"Stop if anything rides or rubs"', APPC,
+                      "page note = first safety instruction")
+        self.assertIn("case PG_SUB:", APPC, "glyph dispatch wired")
+        for line in ("CONE STRAIGHT AT REST. NO RUB.",
+                     "SLOW 1-5 HZ: LISTEN FOR LEAK",
+                     "PORTS: CHUFF SHOULD FADE >10"):
+            self.assertIn(line, APPC, "guidance glyph line present")
+            self.assertLessEqual(len(line), 30, "width audit <= 30 chars @ FONT_S")
+
+    def test_rail_reseats_honestly(self):
+        # pub bit5 names the latched sub state; the rail switches scale labels instead
+        # of lying with audible ones (vision-law: the screen must tell the truth)
+        self.assertIn("| (e->sub ? 32u : 0u);", APPC, "pub_state bit5 published")
+        self.assertIn("st_sub_fx_to_pos_milli", APPC, "dedicated SUBLOG seat mapper")
+        self.assertIn('lo_s = "1";  hi_s = "15";', APPC, "rail labels re-seated 1..15")
+
+    # ---- (4) timeline lockstep: probe windows inside phases, script monotonic ----
+    def a7_events(self):
+        ev = []
+        path = HERE.parent / "scripts" / "z-a7_sub.txt"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            ev.append((int(parts[0]), parts[1], parts[2:]))
+        return ev
+
+    def test_a7_timeline_lockstep(self):
+        ev = self.a7_events()
+        ts = [t for t, _, _ in ev]
+        self.assertEqual(ts, sorted(ts))
+        d = {(t, k): args for t, k, args in ev}
+        self.assertEqual(d[(6000, "btn")], ["12"], "trigger at 6000")
+        self.assertEqual(d[(10600, "enc")], ["3", "1"], "MODE arm WHILE RUNNING (dip witness)")
+        self.assertEqual(d[(13000, "enc")], ["2", "43"], "play-layer rung walk +43")
+        self.assertEqual(d[(16300, "enc")], ["3", "1"], "WAVE flip WHILE RUNNING (dip witness)")
+        self.assertEqual(d[(18500, "btn")], ["8"], "HOME fade")
+        hops = [t for t, k, a in ev if k == "enc" and a == ["4", "1"]]
+        self.assertEqual(len(hops), 13, "thirteen page hops MAIN(0) -> SUB(13)")
+        self.assertEqual([k for _, k, _ in ev][-1], "end")
+
+    def test_probe_windows_inside_phases(self):
+        pr = (HERE.parent / "scripts" / "adopt_probes.py").read_text(encoding="utf-8")
+        # reference tier AFTER attack settles, BEFORE menu opens
+        self.assertIn("ref = seg(6300, 7000)", pr)
+        self.assertTrue(6000 + 100 < 6300 and 7000 < 7000 + 1)
+        # sub tier: after arm-dip settle (10600+~50), before rung walk (13000)
+        self.assertIn("sub = seg(11600, 12900)", pr)
+        self.assertTrue(10600 + 500 < 11600 and 12900 < 13000)
+        # rung-walk settled windows: glide+portamento < 100 ms; window starts 600 ms later
+        self.assertIn("glide = seg(12950, 13300)", pr)
+        self.assertIn("after = seg(13600, 15400)", pr)
+        self.assertTrue(13300 < 13600 and 15400 < 15500 + 1)
+        # triangle window after wave-flip dip (16300+~50) and before HOME (18500)
+        self.assertIn("tri = seg(17000, 18400)", pr)
+        self.assertTrue(16300 + 400 < 17000 and 18400 < 18500)
+        # dip windows straddle the presses; tail after fade completes (18500+800)
+        self.assertIn("(10560, 10760)", pr)
+        self.assertIn("(16260, 16460)", pr)
+        self.assertIn("tail = seg(19400, 19490)", pr)
+        self.assertTrue(18500 + 800 < 19400 and 19490 < 19500)
 
 # ============================================================ acceptance-render pick law
 class AcceptanceRenderPick(unittest.TestCase):
