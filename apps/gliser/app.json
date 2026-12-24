@@ -35,7 +35,7 @@
   ],
   "_provenance": {
     "engine_source": "original - written for this wave (GO-B prototype, 2026-12-24): one C file over SubCore's platform.c supplying app_audio() + app_main(); the fusion core is a fixed-size activity ring published from the audio ISR's transport ticks and consumed by the main loop with a 'far behind: the latest only' clamp. Patterns studied from ~/workspace/fm1-scene-survey/DT-DEEP-STUDY.md sections 1 and 5 and re-implemented from principles; zero pasted or substantially-paraphrased code from the studied forks (Dungeon-Tracker / Felucca / GhoulBox / Surf-Sloop). See CREDITS.md.",
-    "engine_sha256": "ef5a73a4f6dc05f83270930f352177711a1006e7f6c5ea9fdb672f1910c7cbe9",
+    "engine_sha256": "4d38152040af8dfd606be5a7ae2e922d59160df37d53a093fb730b2b75f90a15",
     "sprite_source": "scripts/gen_sprite.py - original authored ASCII (16x8 speedboat, 2 bits a pixel) compiled to packed rows per the survey's sprite-pipeline discipline; drift-guarded by apps/gliser/tests/test_gliser.py (--check)",
     "script_source": "apps/gliser/scripts/hello.txt (host acceptance matrix) + z-gliser_probe.txt (coupled-core probe script); probe driver scripts/probe_gliser.py",
     "identity_note": "DEV PLACEHOLDER ONLY per build conventions: product FM-1_650 / board_prefix FM-1_65 is the shared, never-published dev slot (TWOOP/SUBTEST precedent, docs/IDENTITIES.md - adjacency inert). NO new identity family is reserved by this wave and tools/caps_registry.json is untouched; release identity assignment + registry rows are owner-gated release-time acts. This branch ships DRAFTS only: no tags, no releases, no version-publish.",
