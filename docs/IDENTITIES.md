@@ -36,6 +36,7 @@ the gate blocks `FM-1_940` (sloopDX) and `FM-1_941`/`FM-1_943` (Bytemania) and p
 | App | Family | board_prefix | Dev identity | Shippable minors | Checked | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | twoop | FM-1_65x | `FM-1_65` | `FM-1_650` | `FM-1_651`..`FM-1_659` (releases 0.1..0.9) | 2026-12-23 | live hub catalog (updated 2026-12-23 01:21 UTC, 566 entries, 1110 specific claims, 7 reserved): all nine shippable minors FREE — zero occurrences anywhere in the catalog text; dev-only `FM-1_650` soft-flagged (occurs inside DABKE `FM-1_65001600/65004600` and Clair Piano `FM-1_6501000x` extended ids — dev builds are never published, so adjacency is inert) |
+| gliser | FM-1_17x | `FM-1_17` | `FM-1_170` | `FM-1_171`..`FM-1_179` (releases 0.1..0.9) | 2026-12-25 | live hub catalog (fetched 2026-12-25, cached `build/cache/hub-catalog-2026-12-25.json`): ALL TEN minors FREE incl. the dev minor, zero soft flags. Assigned 2026-12-25 per the owner hub-post directive (NOT a release-time collision probe — registration precedes any tag, per the rules below). Selection reasoning: a full 98-root sweep (roots 00–99 minus the base's owner-chosen 07x and SMK-territory 99x) against the same live catalog left exactly two roots fully clean — `FM-1_09x` and `FM-1_17x`; 17x taken, 09x declined for adjacency hygiene (it sits next to the fm-1-subcore standalone family 07x). The inherited shared root `FM-1_65` was UNUSABLE for a 0.1 release: the mechanical rule (board_prefix + release minor digit) would stamp `FM-1_651` = TWOOP's shipped identity, and bending gliser's first version upward would consume `FM-1_654`, which stays staged for a possible SUBTEST v0.4. Verbatim-condensed probe output archived in `apps/gliser/TECHNICAL.md` section 8. |
 
 ### Why not the originally-planned FM-1_94x (twoop was `FM-1_940` in fm-1-subcore)
 
@@ -120,8 +121,8 @@ registry identity at tag time — probe output archived in the app README bench-
 | twoop | 0.1 | FM-1_651 | shipped (twoop-v0.1, prerelease/beta) |
 | subtest | 0.2 | FM-1_652 | shipped (subtest-v0.2 tag, prerelease/beta channel, 2026-12-23) |
 | subtest | 0.3 | FM-1_653 | released at tag subtest-v0.3 (prerelease/beta until hardware bench EXP-1; probe FREE rc=0 2026-12-23T20:38:26Z, output archived in apps/subtest/TECHNICAL.md identity-probe-archive) |
+| gliser | 0.1 (planned) | FM-1_171 | REGISTERED 2026-12-25 per owner hub-post directive — own family FM-1_17x (dev FM-1_170), NOT the shared 65x root; probe ALL TEN minors FREE rc=0 against the live hub catalog (fetched 2026-12-25), output archived in apps/gliser/TECHNICAL.md section 8. NOT RELEASED: the tag/release act (gliser-v0.1) remains owner-gated; re-run the probe at tag time (probe != claim). |
 | (future apps) | — | FM-1_654… | register here BEFORE any tag |
 
-Notes: dev builds share prefix-derived dev product (both apps decode FM-1_650-family dev marks locally;
-dev identity is never published). SMK boards keep their own verified-free 99x families. New apps: add a
+Notes: dev builds share prefix-derived dev product (twoop and subtest both decode FM-1_650-family dev marks locally; dev identity is never published). Since 2026-12-25 gliser carries its OWN dev product FM-1_170 (family FM-1_17x) instead of borrowing the shared 65x dev slot. SMK boards keep their own verified-free 99x families. New apps: add a
 row here in the SAME PR that adds apps/<id>/, and re-run the probe at release time.
