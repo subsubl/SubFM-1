@@ -236,6 +236,98 @@ class SourceGuards(unittest.TestCase):
                                 f"R6 advice needs >=4 distinct human-guidance strings, got {quoted}")
         self.assertIn("st_advice_for(st_fx_now())", APPC, "advice line not wired to the live frequency")
 
+    def test_spec_lobe_embedded_as_uint16(self):
+        """TRUNCATION-GUARD regression: SPEC_LOBE's Q8 peak weight is 256 -- one past
+        uint8_t. A P1 edition emitted uint8 and the compiler truncated 256 -> 0 with a
+        warning nobody read: centre bars rendered at zero height, the SUN peak never lit,
+        and neither --check nor the Python mirrors could see it (both used the intended
+        value). The declaration type IS part of the contract now."""
+        self.assertIn("static const uint16_t SPEC_LOBE[10]", APPC,
+                      "SPEC_LOBE must embed as uint16_t (256 does not fit uint8_t)")
+        m = re.search(r"SPEC_LOBE\[10\] = \{([^}]*)\}", APPC, re.DOTALL)
+        self.assertIsNotNone(m)
+        vals = [int(v) for v in m.group(1).replace("\n", " ").split(",") if v.strip()]
+        self.assertEqual(vals[0], 256, "lobe peak weight truncated in the embedded block")
+        # systematic sweep: EVERY emitted static table must fit its declared C type
+        decls = re.findall(r"static const (uint8_t|uint16_t|int16_t|int32_t) (\w+)\[\d+\] = \{([^}]*)\}",
+                           APPC, re.DOTALL)
+        limits = {"uint8_t": 255, "uint16_t": 65535, "int16_t": 32767, "int32_t": 2147483647}
+        for ctype, name, body in decls:
+            for tok in body.replace("\n", " ").split(","):
+                tok = tok.strip()
+                if not tok:
+                    continue
+                v = int(tok, 0)
+                self.assertLessEqual(abs(v), limits[ctype],
+                                     f"{name}: value {v} overflows declared {ctype} (silent truncation)")
+
+
+class TourNavigation(unittest.TestCase):
+    """menu_tour.txt navigation ground truth -- the wrap-law regression guard.
+
+    Provenance: the P1 gallery audit caught the tour's middle section silently drifting
+    onto the guide pages after C3 grew NPAGES 8 -> 12 ("one hop past INFO" used to wrap
+    INFO(7)->MAIN(0) under eight pages; under twelve it lands POLARITY(8)). Shots P/Q/R
+    consequently captured the wrong scenes while every later annotation coincidentally
+    re-aligned -- a bug class no pixel diff names explicitly. This test SIMULATES ui_nav
+    semantics (page +/-1 modulo NPAGES per event -- fold law: magnitude never stacks --
+    cursor reset on page change) over the committed script and asserts every shot lands
+    on its annotated intent page, plus that every adjust/cursor event inside the middle
+    section happens on the DISPLAY page it assumes. Edit the tour without re-deriving
+    the arithmetic and THIS fails before any renderer does."""
+
+    NPAGES = 12                     # mirrors the PG_* enum tail in app.c (guarded below)
+    SHOT_INTENT = {                 # shot ms -> intended ui_page (None = play layer)
+        6400: None, 7000: None, 7900: None, 8680: None, 8950: None,
+        10900: None, 12200: None, 13200: None,          # A..H: play layer
+        14100: 0, 15000: 1, 15900: 2, 16800: 3, 17700: 4, 18600: 5, 19500: 6,
+        21200: 0,   # P: ANIM OFF on MAIN
+        24900: 0,   # Q: dusk+sun on MAIN
+        27800: 0,   # R: grid on MAIN
+        29900: 6,   # S: palette grey on DISPLAY
+        31200: 7,   # T: INFO
+        32000: 8, 32800: 9, 33600: 10, 34400: 11,       # V..Y: the guide tail
+        35700: None,# U: play layer (menu closed)
+    }
+
+    def test_enum_tail_is_twelve_pages(self):
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, NPAGES };", APPC)
+
+    def test_every_shot_lands_on_its_intended_page(self):
+        page, cur, menu_on = 0, 0, False
+        violations = []
+        shots = {}
+        for ln in (APP / "scripts" / "menu_tour.txt").read_text(encoding="utf-8").splitlines():
+            body = ln.split("#", 1)[0].strip()
+            if not body:
+                continue
+            p = body.split()
+            t, kind = int(p[0]), p[1]
+            if kind == "btn" and p[2] == "3":
+                menu_on = not menu_on                   # SEL toggles
+            elif kind == "btn" and p[2] == "8":
+                menu_on = False                         # HOME closes (global silence law)
+            elif kind == "enc" and menu_on:
+                eid, n = int(p[2]), int(p[3])
+                if eid == 4:                            # KNOB3: page forward (+1, fold)
+                    page = (page + 1) % self.NPAGES
+                    cur = 0
+                elif eid == 5:                          # KNOB4: page back (-1, fold)
+                    page = (page - 1) % self.NPAGES
+                    cur = 0
+                elif eid == 2:                          # KNOB1: cursor (magnitude taken)
+                    cur = max(0, cur + n)
+                elif eid == 3 and t >= 19900 and page != 6:
+                    violations.append((t, page))        # middle-section adjusts live on DISPLAY
+            elif kind == "shot":
+                shots[t] = page if menu_on else None
+        self.assertFalse(violations, f"adjust events off the DISPLAY page: {violations}")
+        unknown = set(shots) - set(self.SHOT_INTENT)
+        self.assertFalse(unknown, f"tour gained shots absent from the intent table: {sorted(unknown)}")
+        for t, want in self.SHOT_INTENT.items():
+            self.assertEqual(shots.get(t), want,
+                             f"shot {t}: simulated page {shots.get(t)} != intended {want}")
+
 
 if __name__ == "__main__":
     unittest.main()
