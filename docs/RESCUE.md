@@ -1,6 +1,6 @@
 # Backup & rescue — read before you flash anything
 
-*Single source: this file and [`site/rescue/index.html`](../site/rescue/index.html) carry the same content (the site has no build step, so they are maintained by hand — change one, change both). Last synced: 2026-12-23.*
+*Single source: this file and the hub's rescue page (`web/app/pages/rescue.vue`, Nuxt-routed since the 2026-12-24 migration — formerly `site/rescue/index.html`) carry the same content. The page text is maintained by hand alongside this file — change one, change both. Last synced: 2026-12-24.*
 
 Flashing community firmware is at your own risk. The good news: an FM-1 that takes a bad flash is very rarely lost — but only if you follow the one community norm below.
 

@@ -12,7 +12,8 @@ One monorepo where every app firmware builds on the same [SubCore](https://githu
 | --- | --- |
 | [`apps/`](apps/) | One directory per app: `app.json` identity, `src/app.c` engine, own logo. The only place an app lives. |
 | `firmware/subcore` | Git submodule → `subsubl/fm-1-subcore`, pinned to a tagged release. Every app overlays onto it at build time. |
-| [`site/`](site/) | The GitHub Pages hub: landing page with catalog-driven app cards, the vendored WebMIDI flasher (`site/flasher/`), rescue guidance (`site/rescue/`), and `catalog.json`. Static files only — zero build step. |
+| [`web/`](web/) | The GitHub Pages hub: Nuxt 4 + Vue 3 + Tailwind static export (`pnpm generate` → `pnpm assemble` → `web/dist-site/`, deployed by `.github/workflows/pages.yml`). One design system, template-driven app shells derived from the catalog, vendored runtimes mounted byte-intact (`site/emu` → `/emu/`, `site/flasher` → `/flasher-core/`). |
+| [`site/`](site/) | Pipeline-side hub data: `catalog.json` (generated + validated by `tools/`, committed by the Catalog bot), the vendored flasher (`site/flasher/`) and player runtime (`site/emu/`) sources, attribution fixtures (`site/data/`). Not uploaded directly any more — the workflow assembles them into the deploy artifact. |
 | [`tools/`](tools/) | Overlay builder, image→RGB565 asset converter (`img2subcore.py`), scaffolder, catalog maker/validator, desktop fallback installer. |
 | [`docs/`](docs/) | Building, adding an app (incl. the optional `asset_budget` ceilings), the catalog contract, rescue guidance, the preview loop, the catalog JSON Schema. |
 | [`tests/fixtures/`](tests/fixtures/) | Hand-made fixture catalogs for the validator. Fixture data is obviously fake and never presented as real. |
@@ -36,7 +37,7 @@ Builds need Linux x86-64 (or Docker on macOS/Windows — see `docs/BUILDING.md`)
 
 ## The hub & the web flasher
 
-The site at `https://subsubl.github.io/SubFM-1/` (Pages source: `site/`, deployed by CI) lists apps from `catalog.json`, verifies every package's SHA-256 before anything is written to a device, and embeds an open-source browser flasher.
+The site at `https://subsubl.github.io/SubFM-1/` (built from [`web/`](web/) by CI — Nuxt 4 static export assembled with the byte-intact vendored mounts from `site/`) lists apps from `catalog.json`, verifies every package's SHA-256 before anything is written to a device, and embeds an open-source browser flasher.
 
 **Flasher: [M-Flasher web edition](https://github.com/jvitkauskas/m-flasher) by Julius Vitkauskas (MIT), vendored at a pinned commit and modified by SubFM-1** (catalog picker, SHA-256 pre-install verification of catalog entries, `?fw=<id>` deep links). Every upstream safety guard is preserved; see [`site/flasher/VENDORED.md`](site/flasher/VENDORED.md).
 
@@ -46,14 +47,14 @@ Web MIDI works in **Chromium-based desktop browsers** (Chrome, Edge, and Brave/O
 
 - `tools/fm1_install.py` (vendored from SubCore, GPL-3.0-only) — desktop USB installer
 - [M-Flasher on a computer](https://github.com/jvitkauskas/m-flasher) — desktop app, also the route for a unit that won't start
-- [`site/rescue/`](site/rescue/) — backup & unbrick guidance, including the OCT- power-on USB-rescue route
+- [the hub's rescue guide](https://subsubl.github.io/SubFM-1/rescue/) (`web/app/pages/rescue.vue`, mirroring [`docs/RESCUE.md`](docs/RESCUE.md)) — backup & unbrick guidance, including the OCT- power-on USB-rescue route
 
 ### Playing without hardware (two tiers)
 
 Every app can also be **run fully in your browser**, like the Firmware Hub does — no synth on the desk:
 
 1. **Per-app sim (`play_url` / `sim_url` in the catalog):** a browser-playable link per app; our own WASM sims (built from the same C sources by CI, OberVave-pattern) land here as `sim_url` fields once the sim workstream ships. Cards show **▶ Play in browser** whenever either field exists.
-2. **Full-image emulation (self-hosted player):** every app card and detail page offers **▶ Play in browser** through SubFM-1's own [self-hosted player](site/play/) (`/play/?fw=<id>`) — the actual `.fwsc` image running under chip-level emulation, fetched same-origin from our SHA-256-verified mirror. The player runtime is [fm1-emu](https://github.com/joakimeriksson/fm1-emu) (MIT © 2026 Joakim Eriksson), **vendored byte-for-byte** from upstream's CI build of a pinned commit at [`site/emu/`](site/emu/VENDORED.md) (zero modifications; provenance + licence recorded there and in [`LICENSING.md`](LICENSING.md)); our chassis, catalog resolution and credits are SubFM-1's. Apps may opt out with `"emulator_fallback": false`.
+2. **Full-image emulation (self-hosted player):** every app card and detail page offers **▶ Play in browser** through SubFM-1's own self-hosted player (`/play/?fw=<id>`, `web/app/pages/play.vue`) — the actual `.fwsc` image running under chip-level emulation, fetched same-origin from our SHA-256-verified mirror. The player runtime is [fm1-emu](https://github.com/joakimeriksson/fm1-emu) (MIT © Joakim Eriksson), **vendored byte-for-byte** from upstream's CI build of a pinned commit at [`site/emu/`](site/emu/VENDORED.md) (zero modifications; provenance + licence recorded there and in [`LICENSING.md`](LICENSING.md)); our chassis, catalog resolution and credits are SubFM-1's. Apps may opt out with `"emulator_fallback": false`.
 
 The web flasher and the browser player are complementary: the flasher **writes to a real device** (SHA-256-checked, backup first); the player **runs the image in the browser**.
 
@@ -71,7 +72,7 @@ The validator rejects placeholder data: all-zeroes SHA-256, zero sizes, malforme
 
 ## First app: TWOOP
 
-**Two-operator FM, eight voices — the smallest thing that makes FM on an FM-1.** Four knobs, no menus, nothing saved between power-offs; host-testable without hardware (`tests/run_host.sh`). Details live on its hub page ([`site/app/twoop/`](site/app/twoop/)); v0.1 is released and listed in the catalog. Identity family: `FM-1_65x` (dev `FM-1_650`, releases `FM-1_651`–`FM-1_659`; see [`docs/IDENTITIES.md`](docs/IDENTITIES.md)).
+**Two-operator FM, eight voices — the smallest thing that makes FM on an FM-1.** Four knobs, no menus, nothing saved between power-offs; host-testable without hardware (`tests/run_host.sh`). Details live on its hub page ([`/app/twoop/`](https://subsubl.github.io/SubFM-1/app/twoop/), template-driven from the catalog); v0.1 is released and listed in the catalog. Identity family: `FM-1_65x` (dev `FM-1_650`, releases `FM-1_651`–`FM-1_659`; see [`docs/IDENTITIES.md`](docs/IDENTITIES.md)).
 
 ## Licensing
 
@@ -88,4 +89,4 @@ Felucca — Leo Kuroshita / Hügelton Instruments · SLOOP — isod89 · OberVav
 
 ## Disclaimer
 
-SubFM-1 is a community project. **"M-VAVE", "FM-1", "SMK-37" and "MKE-P37" belong to their owners; this project is not made or endorsed by them.** Installing firmware is at your own risk: always back up first, and read [`site/rescue/`](site/rescue/) before you flash anything.
+SubFM-1 is a community project. **"M-VAVE", "FM-1", "SMK-37" and "MKE-P37" belong to their owners; this project is not made or endorsed by them.** Installing firmware is at your own risk: always back up first, and read [the hub's rescue guide](https://subsubl.github.io/SubFM-1/rescue/) before you flash anything.
