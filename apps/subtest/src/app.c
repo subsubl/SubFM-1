@@ -1049,6 +1049,91 @@ static const uint16_t CHIRP_FX[200]__attribute__((unused)) = {
     1835, 1856, 1877, 1899, 1921, 1943, 1966, 1989
 };
 
+static const int32_t XOV_LP_Q30[180]__attribute__((unused)) = {
+    8669, 17338, 8669, -2135279807, 1061572659,
+    1073741824, 0, 0, 0, 0,
+    19450, 38901, 19450, -2129203795, 1055539772,
+    1073741824, 0, 0, 0, 0,
+    43578, 87156, 43578, -2120121889, 1046554377,
+    1073741824, 0, 0, 0, 0,
+    77146, 154292, 77146, -2111078226, 1037644985,
+    1073741824, 0, 0, 0, 0,
+    136381, 272763, 136381, -2099078940, 1025882642,
+    1073741824, 0, 0, 0, 0,
+    211910, 423821, 211910, -2087146312, 1014252130,
+    1073741824, 0, 0, 0, 0,
+    8683, 17367, 8683, -2138829710, 1065122620,
+    8683, 17367, 8683, -2138829710, 1065122620,
+    19499, 38997, 19499, -2134502827, 1060838998,
+    19499, 38997, 19499, -2134502827, 1060838998,
+    43740, 87481, 43740, -2128012708, 1054445845,
+    43740, 87481, 43740, -2128012708, 1054445845,
+    77527, 155055, 77527, -2121522935, 1048091221,
+    77527, 155055, 77527, -2121522935, 1048091221,
+    137278, 274555, 137278, -2112870635, 1039677921,
+    137278, 274555, 137278, -2112870635, 1039677921,
+    213644, 427288, 213644, -2104219405, 1031332157,
+    213644, 427288, 213644, -2104219405, 1031332157,
+    8683, 17367, 8683, -2138829710, 1065122620,
+    1073741824, 0, 0, 0, 0,
+    19499, 38997, 19499, -2134502827, 1060838998,
+    1073741824, 0, 0, 0, 0,
+    43740, 87481, 43740, -2128012708, 1054445845,
+    1073741824, 0, 0, 0, 0,
+    77527, 155055, 77527, -2121522935, 1048091221,
+    1073741824, 0, 0, 0, 0,
+    137278, 274555, 137278, -2112870635, 1039677921,
+    1073741824, 0, 0, 0, 0,
+    213644, 427288, 213644, -2104219405, 1031332157,
+    1073741824, 0, 0, 0, 0
+};
+/* A9 XOV crossover bank (feat/subtest-bwave part 2): COMMITTED OFFLINE -- designed here (RBJ cookbook, float host math ONLY at design time), quantised to int32 Q30, then simulated SAMPLE-EXACTLY in integer arithmetic (xov_sim = the very DIRECT-FORM-I recursion this engine walks) against a float oracle. NO runtime float coefficient guessing (house law). Layout: family-major, corner-minor, fixed MAX-segment stride -- index ((fi*XOV_NCORN+ci)* XOV_NSECMAX+k)*5+j gives b0,b1,b2,a1,a2 of section k for family fi at corner ci; unused section slots carry the EXACT IDENTITY (b0=2^Q30, rest 0 => y=x), so a mis-index degrades to passthrough, never silence. Families: LR12 (one critically-damped Q=0.5 section == two cascaded first-order stages, 12 dB/oct), LR24 (two cascaded Butterworth sections, 24 dB/oct), BW12 (one Butterworth section, power-complementary comparator; its voltage sum is deliberately NOT flat -- disclosed, never hidden). Corner semantics: leg gain at the corner = Q^nseg (-6.02 dB both LR families / -3.01 dB BW12); quantisation fidelity and corner shift gated in xov_gates(). Complementarity laws ratified per family: LR = signed voltage-sum flatness (best sigma measured per corner, consistency across all six corners gated; winners disclosed as evidence), BW12 = power sum |LP|^2+|HP|^2 = 1. Signal domain: true-amplitude int samples; products fit int64 with margin (gated bounded over burst+impulse drives on the whole committed grid). */
+
+static const int32_t XOV_HP_Q30[180]__attribute__((unused)) = {
+    1067648573, -2135297145, 1067648573, -2135279807, 1061572659,
+    1073741824, 0, 0, 0, 0,
+    1064621348, -2129242696, 1064621348, -2129203795, 1055539772,
+    1073741824, 0, 0, 0, 0,
+    1060104523, -2120209045, 1060104523, -2120121889, 1046554377,
+    1073741824, 0, 0, 0, 0,
+    1055616259, -2111232518, 1055616259, -2111078226, 1037644985,
+    1073741824, 0, 0, 0, 0,
+    1049675852, -2099351703, 1049675852, -2099078940, 1025882642,
+    1073741824, 0, 0, 0, 0,
+    1043785066, -2087570133, 1043785066, -2087146312, 1014252130,
+    1073741824, 0, 0, 0, 0,
+    1069423538, -2138847077, 1069423538, -2138829710, 1065122620,
+    1069423538, -2138847077, 1069423538, -2138829710, 1065122620,
+    1067270912, -2134541825, 1067270912, -2134502827, 1060838998,
+    1067270912, -2134541825, 1067270912, -2134502827, 1060838998,
+    1064050094, -2128100189, 1064050094, -2128012708, 1054445845,
+    1064050094, -2128100189, 1064050094, -2128012708, 1054445845,
+    1060838995, -2121677990, 1060838995, -2121522935, 1048091221,
+    1060838995, -2121677990, 1060838995, -2121522935, 1048091221,
+    1056572595, -2113145190, 1056572595, -2112870635, 1039677921,
+    1056572595, -2113145190, 1056572595, -2112870635, 1039677921,
+    1052323346, -2104646693, 1052323346, -2104219405, 1031332157,
+    1052323346, -2104646693, 1052323346, -2104219405, 1031332157,
+    1069423538, -2138847077, 1069423538, -2138829710, 1065122620,
+    1073741824, 0, 0, 0, 0,
+    1067270912, -2134541825, 1067270912, -2134502827, 1060838998,
+    1073741824, 0, 0, 0, 0,
+    1064050094, -2128100189, 1064050094, -2128012708, 1054445845,
+    1073741824, 0, 0, 0, 0,
+    1060838995, -2121677990, 1060838995, -2121522935, 1048091221,
+    1073741824, 0, 0, 0, 0,
+    1056572595, -2113145190, 1056572595, -2112870635, 1039677921,
+    1073741824, 0, 0, 0, 0,
+    1052323346, -2104646693, 1052323346, -2104219405, 1031332157,
+    1073741824, 0, 0, 0, 0
+};
+/* R-leg highpass chains -- same layout/semantics as XOV_LP_Q30 above. */
+
+static const uint16_t XOV_CNR_X10[6]__attribute__((unused)) = {
+    400, 600, 900, 1200, 1600, 2000
+};
+/* Committed corner grid, 0.1 Hz units: 40.0 / 60.0 / 90.0 / 120.0 / 160.0 / 200.0 Hz -- the sweepable span mandated by the mission. */
+
 #define CHIRP_NSEG 200u       /* B3: committed segment count */
 #define CHIRP_DWELL 882u     /* B3: samples per segment */
 #define CHIRP_TOTAL 176400u     /* B3: = 4.0000 s * FS EXACTLY (no remainder) */
@@ -1064,6 +1149,11 @@ static const uint16_t CHIRP_FX[200]__attribute__((unused)) = {
 #define IMD_A2_Q15 6553u
 #define NOISE_SEED 2654435769u    /* fixed: reproducible host renders */
 #define NOISE_RMS_Q15 8192              /* RMS target pre-gain (crest headroom) */
+#define XOV_NFAM 3u            /* A9: families in the committed bank */
+#define XOV_NCORN 6u           /* A9: corners per family */
+#define XOV_NSECMAX 2u          /* A9: max biquad sections per family (stride) */
+#define XOV_QSHIFT 30              /* A9: coefficient quantisation shift (Q30) */
+#define XOV_SHIFTS 12               /* A9: state-domain guard bits (bootstrap headroom) */
 /* === END GENERATED TABLES === */
 
 /* A4 rest-interval ladder (hand-written scalars, DISCLOSED placement: these live OUTSIDE
