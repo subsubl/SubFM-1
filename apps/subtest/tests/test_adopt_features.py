@@ -857,7 +857,7 @@ class A6RoomModes(unittest.TestCase):
         # contents of 0..18 unchanged)
         # AUTHORIZED DRIFT 2026-12-24 (B3): PG_REW appended at the tail in the same commit
         # as this literal refresh; pages 0..18 keep their ratified meanings.
-        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, NPAGES };", APPC,
+        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };", APPC,
                       "ROOM/SUB/CTA/ALIGN/VOLTS/SOAK/REW sit at the TAIL (persisted ui_page 0..18 keep meaning)")
         i = APPC.index('{"ROOM",')
         j = APPC.index('{"CRAWL",')
@@ -1170,14 +1170,18 @@ class A4CtaBursts(unittest.TestCase):
         d = {(t, k): tuple(a) for t, k, a in ev}
         self.assertEqual(d[(6000, "btn")], ("12",), "reference trigger at 6000")
         self.assertEqual(d[(7000, "btn")], ("8",), "HOME fade isolates the stage")
-        self.assertEqual(d[(8200, "btn")], ("3",), "menu OPEN (tracked)")
+        self.assertEqual(d[(8000, "btn")], ("3",), "menu OPEN (tracked; A9 re-time 8200->8000)")
         # B3 AUDIT (AUTHORIZED DRIFT): the backward-wrap chain GREW -- PG_REW(18) appended
         # means MAIN's backwards neighbour IS REW now, so FIVE spaced single detents carry
         # the story to CTA (0 -> 18 -> 17 -> 16 -> 15 -> 14). Re-derived in the SAME commit
         # as the enum grow; navigation is audio-neutral, WAV golden invariant.
-        for t in (8300, 8500, 8700, 8900, 9100):
+        # A9 AUDIT (AUTHORIZED DRIFT): PG_XOV(19) appended -> SIX hops now, on a 200 ms grid
+        # starting 8100 after the menu-open re-time (0 -> 19 -> 18 -> 17 -> 16 -> 15 -> 14).
+        # Re-derived in the SAME commit as the enum grow; navigation is audio-neutral, WAV
+        # golden invariant (verified by re-render + sha compare at delivery).
+        for t in (8100, 8300, 8500, 8700, 8900, 9100):
             self.assertEqual(d[(t, "enc")], ("5", "-1"),
-                             f"backward wrap hop @{t} ms (five-detent chain to CTA, B3 edition)")
+                             f"backward wrap hop @{t} ms (six-detent chain to CTA, A9 edition)")
         # FOLD RULE COMPLIANCE: every multi-step walk is spaced SINGLE-DETENT events.
         preset_walk = [(t, a) for t, k, a in ev if k == "enc" and a == ["3", "1"] and t < 11000]
         self.assertEqual(len(preset_walk), 5, "member 5 reached with five spaced detents")
@@ -1293,7 +1297,7 @@ class A4CtaBursts(unittest.TestCase):
         # aux 0..10 mappings are textually unchanged (append-only law).
         self.assertIn("row->aux == 10 ? flg_soak_arm", APPC,
                       "B2 aux 10 mapping intact (flg_soak_arm)")
-        self.assertIn("row->aux == 11 ? flg_rew_arm : flg_ph_arm;", APPC,
+        self.assertIn("row->aux == 11 ? flg_rew_arm\n                   : row->aux == 12 ? flg_xov_arm : flg_ph_arm;", APPC,
                       "B3 appended aux 11 (flg_rew_arm) as the LAST fallback -- APPEND-ONLY: "
                       "aux 0..10 mappings textually unchanged, unlisted aux beyond 11 refuses")
         self.assertIn("row->aux == 7 ? 11u", APPC, "PRESET row mx = 11 members")
@@ -1318,8 +1322,10 @@ class A4CtaBursts(unittest.TestCase):
         # commit as this literal refresh; pages 0..17 keep their ratified meanings.
         # AUTHORIZED DRIFT 2026-12-24 (B3): PG_REW appended at the tail in the same
         # commit as this literal refresh; pages 0..18 keep their ratified meanings.
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, NPAGES };",
-                      APPC, "PG_REW appended after PG_SOAK (persisted ui_page 0..18 keep meaning)")
+        # AUTHORIZED DRIFT 2026-12-24 (A9): PG_XOV appended at the tail in the same
+        # commit as this literal refresh; pages 0..19 keep their ratified meanings.
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };",
+                      APPC, "PG_XOV appended after PG_REW (persisted ui_page 0..19 keep meaning)")
         self.assertIn('{"CTA",       ROWS_CTA,', APPC)
         self.assertIn('"Study set, not conformance"', APPC,
                       "R10 honesty doctrine rides the page note")
@@ -1507,15 +1513,19 @@ class A3PhaseAlignment(unittest.TestCase):
 
     def test_cell_namespace_extension_and_dispatch(self):
         # MRK_CELL aux>=3 extends past the room trio WITHOUT touching aux 0..2
-        self.assertIn("row->kind == MRK_CELL && row->aux >= 3u", APPC)
+        self.assertIn("row->kind == MRK_CELL && (row->aux == 3u || row->aux == 4u)", APPC)
+        self.assertIn("row->kind == MRK_CELL && (row->aux == 5u || row->aux == 6u)", APPC,
+                      "A9 crossover sandbox: cell namespace extends past phase pair (append-only)")
         self.assertIn('{"TOOL",      MRK_FLAG, 9, MFMT_ARM, 0}', APPC)
         self.assertIn('{"OFFSET",    MRK_CELL, 3, MFMT_PHDEG, 0}', APPC)
         self.assertIn('{"DELAY",     MRK_CELL, 4, MFMT_PHDLY, 0}', APPC)
         self.assertIn("row->aux == 8 ? flg_rest : row->aux == 9 ? flg_ph_arm", APPC,
                       "dispatch chain extended (A4 nine + A3 arm); B2 appended aux 10, B3 aux 11")
-        self.assertIn("row->aux == 11 ? flg_rew_arm : flg_ph_arm;", APPC,
+        self.assertIn("row->aux == 11 ? flg_rew_arm\n                   : row->aux == 12 ? flg_xov_arm : flg_ph_arm;", APPC,
                       "B3 mailbox namespace extension -- APPEND-ONLY (aux 0..10 unchanged)")
-        self.assertIn("PG_VOLTS, PG_SOAK, PG_REW, NPAGES };", APPC, "page appended at the tail (B3; the tail grew again)")
+        # A9 AUDIT (AUTHORIZED DRIFT): PG_XOV appended at the tail in the same commit as
+        # this literal refresh; pages 0..19 keep their ratified meanings.
+        self.assertIn("PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };", APPC, "page appended at the tail (A9; the tail grew again)")
         self.assertIn('"C = 343 M/S - FLAT BAR CANCELS"', APPC,
                       "convention + hunt target ON the page note (mission text verbatim)")
         self.assertIn("case PG_ALIGN:", APPC, "glyph dispatch wired")

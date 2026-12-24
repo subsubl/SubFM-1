@@ -1605,8 +1605,7 @@ def emit_c(t):
         fmt_array("CHIRP_FX", "uint16_t", t["CHIRP_FX"], per_line=8,
                   suffix="__attribute__((unused))"),
         "",
-        fmt_array("XOV_LP_Q30", "int32_t", t["XOV_LP"], per_line=5,
-                  suffix="__attribute__((unused))"),  # stage-1: engine consumes from stage-2 on
+        fmt_array("XOV_LP_Q30", "int32_t", t["XOV_LP"], per_line=5),
         "/* A9 XOV crossover bank (feat/subtest-bwave part 2): COMMITTED OFFLINE --"
         " designed here (RBJ cookbook, float host math ONLY at design time), quantised"
         " to int32 Q30, then simulated SAMPLE-EXACTLY in integer arithmetic (xov_sim ="
@@ -1628,12 +1627,10 @@ def emit_c(t):
         " Signal domain: true-amplitude int samples; products fit int64 with margin"
         " (gated bounded over burst+impulse drives on the whole committed grid). */",
         "",
-        fmt_array("XOV_HP_Q30", "int32_t", t["XOV_HP"], per_line=5,
-                  suffix="__attribute__((unused))"),
+        fmt_array("XOV_HP_Q30", "int32_t", t["XOV_HP"], per_line=5),
         "/* R-leg highpass chains -- same layout/semantics as XOV_LP_Q30 above. */",
         "",
-        fmt_array("XOV_CNR_X10", "uint16_t", t["XOV_CNR_X10"], per_line=6,
-                  suffix="__attribute__((unused))"),
+        fmt_array("XOV_CNR_X10", "uint16_t", t["XOV_CNR_X10"], per_line=6),
         "/* Committed corner grid, 0.1 Hz units: 40.0 / 60.0 / 90.0 / 120.0 / 160.0"
         " / 200.0 Hz -- the sweepable span mandated by the mission. */",
         "",

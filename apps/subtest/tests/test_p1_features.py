@@ -309,8 +309,12 @@ class TourNavigation(unittest.TestCase):
         # B3 re-derivation: the tour tail gained the REW beat (millisecond identity, AA
         # precedent) and U moved again with the re-timed close. The old "36500: None"
         # entry is DELETED, not left to pass by absence (same false-green class).
-        36250: 18,  # REW page (B3 append) -- menu open on the newest tail slot
-        36850: None,# U: play layer (menu closed)
+        36250: 18,  # REW page (B3 append) -- menu open on the then-newest tail slot
+        # A9 re-derivation: the tour tail gained the XOV beat (millisecond identity, AA
+        # precedent) and U moved with the re-timed close. The old "36850: None" entry is
+        # DELETED, not left to pass by absence (same false-green class).
+        36600: 19,  # XOV page (A9 append) -- menu open on the newest tail slot
+        37200: None,# U: play layer (menu closed)
     }
 
     def test_enum_tail_is_fifteen_pages(self):
@@ -325,7 +329,9 @@ class TourNavigation(unittest.TestCase):
         # same commit as this literal refresh; pages 0..16 keep their ratified meanings.
         # AUTHORIZED DRIFT 2026-12-24 (B3 page append): PG_REW appended at the tail in the
         # same commit as this literal refresh; pages 0..17 keep their ratified meanings.
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, NPAGES };", APPC)
+        # AUTHORIZED DRIFT 2026-12-24 (A9 page append): PG_XOV appended at the tail in the
+        # same commit as this literal refresh; pages 0..19 keep their ratified meanings.
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };", APPC)
 
     def test_every_shot_lands_on_its_intended_page(self):
         page, cur, menu_on = 0, 0, False

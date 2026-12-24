@@ -42,9 +42,10 @@
 6000 btn 12                   # PLAY: trigger the ratified SINE at the default seats (reference tone running)
 6600 shot A-play-baseline     # A: play layer, tone running -- baseline window for the probe's frequency/RMS references
 7000 btn 3                    # menu OPEN (toggle 1: closed->open) -- sound keeps running (house law)
-7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 0 -> 18 (REW, the B3-appended tail) -- ONE detent, the newest-neighbour law
+7150 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #0: page 0 -> 19 (XOV, the A9-appended tail) -- A9 AUDIT: PG_XOV(19) appended, B4's three-hop law grew AGAIN (0 -> 19 -> 18 -> 17 -> 16); FOUR spaced single detents, fold rule 250 ms.
+7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 19 -> 18 (REW)
 7650 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #2: page 18 -> 17 (SOAK)
-7900 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #3: page 17 -> 16 (VOLTS) -- B3 AUDIT: B4's two-hop law grew AGAIN when PG_REW(18) appended (0 -> 18 -> 17 -> 16); THREE spaced single detents, fold rule 250 ms. Navigation is AUDIO-NEUTRAL: the recorded WAV golden is invariant across this re-derivation (verified by re-render + sha compare at delivery).
+7900 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #3: page 17 -> 16 (VOLTS) -- landing UNCHANGED by the re-derivation; navigation is AUDIO-NEUTRAL: the recorded WAV golden is invariant across this re-derivation (verified by re-render + sha compare at delivery). Navigation is AUDIO-NEUTRAL: the recorded WAV golden is invariant across this re-derivation (verified by re-render + sha compare at delivery).
 8150 shot B-volts-uncal       # B: VOLTS factory state -- ESTIMATE "UNCAL" (refusal), LEVEL exact dBFS, CAL "UNCAL", AC TRIM "OFF" (B3 re-time: 7900 -> 8150 so it captures the page AFTER the third hop lands; shots are counted, not timed, and no probe window keys this stamp)
 8400 enc 2 1                  # cursor row 0 (ESTIMATE) -> row 1 (LEVEL)
 8800 enc 2 1                  # cursor row 1 (LEVEL) -> row 2 (CAL 50HZ)

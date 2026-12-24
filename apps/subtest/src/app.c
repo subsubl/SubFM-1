@@ -232,6 +232,24 @@ static volatile uint32_t flg_rew_arm;                   /* B3 REW chirp arm (MRK
                                        leg: while the chirp owns the R leg, the A3 phase/delay
                                        tool yields (arbitration documented on-page + mirror-
                                        tested); arming either yields any walker/soak machine. */
+static volatile uint32_t flg_xov_arm;                   /* A9: crossover sandbox arm
+                                       (MRK_FLAG aux 12): 0 = OFF .. 1 = FILTERING. SAME
+                                       session-only doctrine as flg_rew_arm (B3): a shaper
+                                       must not outlive the session that armed it -- power
+                                       loss comes back OFF, structurally (nothing rides
+                                       st_persist_t). NO machine arbitration: XOV shapes
+                                       whatever plays and owns NO source (§20.6). */
+static volatile uint32_t flg_xov_fam;                   /* A9: family cell mirror (0..2:
+                                       LR12/LR24/BW12) -- written ONLY by the MRK_CELL
+                                       aux-5 branch, read ONLY dip-gated at the envelope
+                                       zero (C5/P4: coefficient swaps never land mid-cycle). */
+static volatile uint32_t flg_xov_cnr;                   /* A9: corner cell mirror (0..5:
+                                       the committed 40..200 Hz grid) -- same doctrine. */
+static uint16_t st_xov_fam;                             /* A9: session cells -- EPOCH stays
+                                       2; the schema-2 record is FULL and 3u would need its
+                                       own conversation (forward guard honoured). UI-side
+                                       truth; the engine sees the mirrors above. */
+static uint16_t st_xov_cnr;
 static volatile uint32_t flg_ph_dly_ms;                 /* A3 integer delay on the R leg,
                                        0..50 ms. Sample conversion HALF-UP: n = (ms*44100
                                        + 500)/1000, clamped 2205 (< ring size 4096) --
@@ -1049,7 +1067,7 @@ static const uint16_t CHIRP_FX[200]__attribute__((unused)) = {
     1835, 1856, 1877, 1899, 1921, 1943, 1966, 1989
 };
 
-static const int32_t XOV_LP_Q30[180]__attribute__((unused)) = {
+static const int32_t XOV_LP_Q30[180] = {
     8669, 17338, 8669, -2135279807, 1061572659,
     1073741824, 0, 0, 0, 0,
     19450, 38901, 19450, -2129203795, 1055539772,
@@ -1089,7 +1107,7 @@ static const int32_t XOV_LP_Q30[180]__attribute__((unused)) = {
 };
 /* A9 XOV crossover bank (feat/subtest-bwave part 2): COMMITTED OFFLINE -- designed here (RBJ cookbook, float host math ONLY at design time), quantised to int32 Q30, then simulated SAMPLE-EXACTLY in integer arithmetic (xov_sim = the very DIRECT-FORM-I recursion this engine walks) against a float oracle. NO runtime float coefficient guessing (house law). Layout: family-major, corner-minor, fixed MAX-segment stride -- index ((fi*XOV_NCORN+ci)* XOV_NSECMAX+k)*5+j gives b0,b1,b2,a1,a2 of section k for family fi at corner ci; unused section slots carry the EXACT IDENTITY (b0=2^Q30, rest 0 => y=x), so a mis-index degrades to passthrough, never silence. Families: LR12 (one critically-damped Q=0.5 section == two cascaded first-order stages, 12 dB/oct), LR24 (two cascaded Butterworth sections, 24 dB/oct), BW12 (one Butterworth section, power-complementary comparator; its voltage sum is deliberately NOT flat -- disclosed, never hidden). Corner semantics: leg gain at the corner = Q^nseg (-6.02 dB both LR families / -3.01 dB BW12); quantisation fidelity and corner shift gated in xov_gates(). Complementarity laws ratified per family: LR = signed voltage-sum flatness (best sigma measured per corner, consistency across all six corners gated; winners disclosed as evidence), BW12 = power sum |LP|^2+|HP|^2 = 1. Signal domain: true-amplitude int samples; products fit int64 with margin (gated bounded over burst+impulse drives on the whole committed grid). */
 
-static const int32_t XOV_HP_Q30[180]__attribute__((unused)) = {
+static const int32_t XOV_HP_Q30[180] = {
     1067648573, -2135297145, 1067648573, -2135279807, 1061572659,
     1073741824, 0, 0, 0, 0,
     1064621348, -2129242696, 1064621348, -2129203795, 1055539772,
@@ -1129,7 +1147,7 @@ static const int32_t XOV_HP_Q30[180]__attribute__((unused)) = {
 };
 /* R-leg highpass chains -- same layout/semantics as XOV_LP_Q30 above. */
 
-static const uint16_t XOV_CNR_X10[6]__attribute__((unused)) = {
+static const uint16_t XOV_CNR_X10[6] = {
     400, 600, 900, 1200, 1600, 2000
 };
 /* Committed corner grid, 0.1 Hz units: 40.0 / 60.0 / 90.0 / 120.0 / 160.0 / 200.0 Hz -- the sweepable span mandated by the mission. */
@@ -1280,6 +1298,13 @@ typedef struct {
                                        from-sample-0 sweep) */
     uint16_t rew_seg;               /* B3: current schedule segment 0..CHIRP_NSEG-1 */
     uint16_t rew_n;                 /* B3: samples consumed in the current segment */
+    /* ---- A9 XOV crossover sandbox (latched at the envelope zero like every
+     * shaping parameter -- C5/P4 doctrine; session-only, no persistence) ---- */
+    uint8_t xov_on;                  /* 0/1: chains engaged (mailbox flg_xov_arm) */
+    uint8_t xov_fam;                 /* family index 0..2 (LR12/LR24/BW12) */
+    uint8_t xov_cnr;                 /* corner grid index 0..5 (40..200 Hz) */
+    int32_t xst[2][2][4];            /* biquad states {x1,x2,y1,y2} per path; dim 2
+                                        MUST equal the emitted XOV_NSECMAX (mirror-tested) */
     uint32_t pkt_len;               /* A4 packet length in samples (= 13 half-cycles =
                                        6.5 cycles; 0 = lazy-init pending, set on the first
                                        packet sample so the derivation ALWAYS sees the
@@ -1437,9 +1462,62 @@ static uint32_t sweep_nsamples(uint32_t d127) { return (d127 * 44100u + 63u) / 1
 static uint32_t burst_cycles(uint32_t k4) { return 1u + (15u * k4) / 127u; }            /* 1..16 cycles */
 
 /* ---- state transitions (all envelope-mediated: P2/P4 taste) ---- */
+/* ===== A9 XOV: integer biquad walker (DIRECT-FORM-I, extended domain) =====
+ * EXACT mirror of gen_tables.xov_sim: Q30 coefficients from the COMMITTED tables,
+ * states in the <<XOV_SHIFTS domain (bootstrap headroom -- the plain domain
+ * deadlocks at low corners: measured, fixed, gated in stage-1), round-half-up at
+ * both steps. Overflow audit: |x| <= 32768 => x<<12 <= 2^27; |coef| <= 2^31;
+ * products <= 2^58; five-term sum < 2^61 << 2^63 (int64 accumulator). State
+ * bounds proven by the stage-1 gates (burst + impulse over the whole grid). */
+#define XOV_S 12                     /* must equal gen_tables XOV_SHIFTS (mirrored) */
+#define XOV_Q 30                     /* must equal gen_tables XOV_QSHIFT (mirrored) */
+static const uint8_t XOV_NSEG_MIRROR[3] = {1, 2, 1};   /* mirrors gen_tables
+                                      XOV_NSEG_PER_FAM {LR12, LR24, BW12} --
+                                      mirror-tested in the suite */
+
+static int32_t xov_step(int32_t x, const int32_t *c, int32_t *s)
+{
+    int64_t xs_ = (int64_t)x << XOV_S;
+    int64_t acc = (int64_t)c[0] * xs_ + (int64_t)c[1] * s[0]
+                + (int64_t)c[2] * s[1] - (int64_t)c[3] * s[2]
+                - (int64_t)c[4] * s[3] + (1 << (XOV_Q - 1));
+    int32_t yi = (int32_t)(acc >> XOV_Q);
+    int32_t y = (int32_t)((yi + (1 << (XOV_S - 1))) >> XOV_S);
+    s[1] = s[0]; s[0] = (int32_t)xs_;
+    s[3] = s[2]; s[2] = yi;
+    return y;
+}
+
+static int32_t xov_walk(const int32_t *cf, int32_t *st, int32_t x, uint8_t nseg)
+{
+    for (uint8_t k = 0; k < nseg; k++) x = xov_step(x, cf + 5 * k, st + 4 * k);
+    return x;
+}
+
+static void xov_flush(eng_t *e)
+{
+    for (int p = 0; p < 2; p++)
+        for (int k = 0; k < 2; k++)
+            for (int j = 0; j < 4; j++) e->xst[p][k][j] = 0;
+}
+
+static void xov_latch(eng_t *e)
+{
+    e->xov_on = (uint8_t)(flg_xov_arm & 1u);
+    e->xov_fam = (uint8_t)(flg_xov_fam & 3u);
+    if (e->xov_fam > 2u) e->xov_fam = 2u;      /* belt-and-braces clamp (UI mx = 2) */
+    e->xov_cnr = (uint8_t)(flg_xov_cnr & 7u);
+    if (e->xov_cnr > 5u) e->xov_cnr = 5u;      /* belt-and-braces clamp (UI mx = 5) */
+    xov_flush(e);   /* fresh deterministic start at EVERY latch (envelope zero) */
+}
+
 static void zone_reset(eng_t *e)
 {
     e->ph = 0; e->ph2 = 0;
+    /* A9: the XOV latch rides the SAME envelope-zero doctrine as band/pulse above --
+     * coefficient swaps and state flushes land HERE, never mid-cycle (C5/P4). One
+     * canonical sync point, every path (trigger, silent swap, dip completion). */
+    xov_latch(e);
     e->sw_pos = 0; e->sw_err = 0; e->sw_n = 0; e->sw_top = 0xFFFFFFFFu;
     e->bu_wraps = 0; e->bu_n = 0; e->bu_ph = 0;
     e->rng = NOISE_SEED; e->ny = 0;          /* fixed seed: reproducible renders (README evidence) */
@@ -1706,6 +1784,18 @@ static void block_update(eng_t *e)
     if ((flg_tri & 1u) != (uint32_t)e->tri) {
         if (e->st == ST_RUN) start_dip(e, e->zone);
         else if (e->st == ST_STOP && e->g_run <= 0) e->tri = (uint8_t)(flg_tri & 1u);
+    }
+    /* A9: identical doctrine for the crossover sandbox (RUN dips through the swap,
+     * STOPPED lands silently, releases/dips/HOME fades DEFER). Every leg of the
+     * request -- arm, family, corner -- re-checks each block; the latch itself lives
+     * in zone_reset (one canonical sync point). NOTE the deliberate contrast with
+     * the REW arm site: XOV shapes whatever plays and owns NO source, so it yields
+     * nothing and is yielded to by nobody (documented, §20.6). */
+    if (((flg_xov_arm & 1u) != (uint32_t)e->xov_on)
+        || ((flg_xov_fam & 3u) != (uint32_t)e->xov_fam)
+        || ((flg_xov_cnr & 7u) != (uint32_t)e->xov_cnr)) {
+        if (e->st == ST_RUN) start_dip(e, e->zone);
+        else if (e->st == ST_STOP && e->g_run <= 0) xov_latch(e);
     }
     /* A4: identical doctrine for the packet-family and rest mailboxes (RUN dips through,
      * STOPPED silent, releases/dips/HOME fades DEFER). A preset change WHILE RUNNING dips
@@ -2285,6 +2375,25 @@ static void app_audio(int32_t *out, uint32_t n)
                 e->rew_xf--;                             /* fade OUT */
             }
             xr = v + (((cv - v) * (int32_t)e->rew_xf) >> 10);
+        }
+        /* ===== A9 XOV crossover (committed integer biquads; L=LOWPASS, R=HIGHPASS)
+         * Unarmed: ZERO cost beyond one perfectly-predicted branch -- v/xr pass
+         * through byte-identical, so the frozen-contract path is invariant BY
+         * CONSTRUCTION (hello.wav golden re-verified at delivery). Armed: the
+         * programme walks the committed chains PER LEG (L lowpass, R highpass --
+         * the ratified complementary topology; the sigma/polarity law is disclosed
+         * in TECHNICAL.md §20.6). Detector taps UPSTREAM stay RAW by design (the
+         * calibrated estimators see the unfiltered programme; this is a listening
+         * sandbox, not a measurement path -- honest niche framing). Arbitration:
+         * NONE needed -- XOV shapes whatever plays; it owns no source. Arm/family/
+         * corner changes ride the dip-gated envelope-zero latch (C5). */
+        if (e->xov_on) {
+            uint32_t xb = ((uint32_t)e->xov_fam * XOV_NCORN + e->xov_cnr) * XOV_NSECMAX * 5u;
+            /* (int32_t*) casts: xst[2][2][4] is contiguous; xov_walk walks it
+             * as flat section rows (5-coef stride / 4-state stride). The cast
+             * is layout-proven, not a hope -- mirror-tested below. */
+            v = xov_walk(XOV_LP_Q30 + xb, (int32_t *)e->xst[0], v, XOV_NSEG_MIRROR[e->xov_fam]);
+            xr = xov_walk(XOV_HP_Q30 + xb, (int32_t *)e->xst[1], xr, XOV_NSEG_MIRROR[e->xov_fam]);
         }
         {
             int16_t xl = sat16(v);
@@ -3349,7 +3458,8 @@ enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MF
        MFMT_KEYMAP,
        MFMT_VRMSEST, MFMT_CALDV, MFMT_ACTRM,
        MFMT_SOAKPROG, MFMT_SOAKARM, MFMT_SOAKLEFT, MFMT_SOAKCYC,
-       MFMT_REWARM, MFMT_REWST, MFMT_REWPRG };   /* B4 additions (APPEND-ONLY: existing
+       MFMT_REWARM, MFMT_REWST, MFMT_REWPRG,
+       MFMT_XOVARM, MFMT_XOVFAM, MFMT_XOVCNR };   /* B4 additions (APPEND-ONLY: existing
                                    values unchanged): live Vrms estimate / calibration
                                    entry / AC-trim toggle. B2 additions (APPEND-ONLY): soak
                                    program name / arm state / phase countdown / cycle count.
@@ -3601,6 +3711,26 @@ static const st_row_t ROWS_REW[] = {
     {"SPAN",  MRK_FIX,  255, MFMT_FIX,    "20 TO 200 HZ"},   /* the committed decade, stated
                                                      as fact -- the schedule table IS the span */
 };
+/* A9: the crossover sandbox rows -- FOUR rows like every recent page append (the
+ * 32 px pitch x ~6-row geometry keeps four comfortable; the LAW row carries the
+ * honest disclosure IN MUSICIAN LANGUAGE). Session-only cells (aux 5/6), arm is a
+ * session mailbox (aux 12): power loss comes back OFF, structurally. */
+static const st_row_t ROWS_XOV[] = {
+    {"ARM",    MRK_FLAG, 12,  MFMT_XOVARM, 0},     /* A9: OFF / FILTERING -- session-only
+                                                     mailbox flg_xov_arm (aux 12); the
+                                                     ARM-exclusion doctrine extended to
+                                                     shapers: power loss returns OFF. */
+    {"FAMILY", MRK_CELL, 5,   MFMT_XOVFAM, 0},     /* A9: LR12 / LR24 / BW12 -- session
+                                                     cell aux 5, dip-gated consumption */
+    {"CORNER", MRK_CELL, 6,   MFMT_XOVCNR, 0},     /* A9: the committed 40..200 Hz grid
+                                                     (session cell aux 6; the Hz string
+                                                     reads the emitted table -- single
+                                                     source of truth) */
+    {"LAW",    MRK_FIX,  255, MFMT_FIX,    "LP LEFT - HP RIGHT"},  /* the complementary
+                                                     topology stated on-page; while ARMED
+                                                     the note strip says FILTERING BOTH
+                                                     LEGS (width-audited) */
+};
 static const st_row_t ROWS_CTA[] = {
     {"PRESET",    MRK_FLAG, 7, MFMT_CTA, 0},        /* A4: the eleven-member study family
                                                        (mailbox flg_cta). Selecting a member
@@ -3618,7 +3748,7 @@ static const st_row_t ROWS_CTA[] = {
                                                        honesty row: what the packets ARE */
 };
 enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, PG_INFO,
-       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, NPAGES };
+       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };
 /* B4 appended PG_VOLTS at the TAIL (append-only law: persisted ui_page 0..16 keep their
  * meaning; the tail grew, nothing was inserted). The enum body is kept on contiguous
  * lines ON PURPOSE: the tail-literal guards in test_p1_features.py / test_adopt_features.py
@@ -3679,6 +3809,13 @@ static const st_page_t PAGES[NPAGES] = {
                                      LANGUAGE (this pairs with room-analysis software you run
                                      separately -- it is a stimulus, not a measurement); while
                                      RUNNING the strip is REPLACED by the R-leg disclosure. */
+    {"XOV",       ROWS_XOV,     (uint8_t)(sizeof ROWS_XOV / sizeof ROWS_XOV[0]),
+                                     "SHAPE THE BASS, NOT MEASURE IT"},          /* A9 APPEND --
+                                     new tail slot: persisted ui_page 0..19 keep their meaning.
+                                     The base note is the honest niche framing in musician
+                                     language: this sandbox SHAPES what you hear (a listening
+                                     tool for taste), it does not MEASURE your room (that is
+                                     the REW page's job with external software). */
 };
 
 static uint8_t menu_on, ui_page, ui_cur;
@@ -4343,6 +4480,23 @@ static void st_row_value(const st_row_t *row, char *buf)
         if (pub_rew_st == 0u) scat(buf, "IDLE");
         else { fmt_u(buf, pub_rew_prog); scat(buf, "%"); }
         break;
+    case MFMT_XOVARM:                                        /* A9: OFF / FILTERING --
+                                         mailbox truth at UI rate */
+        scat(buf, (flg_xov_arm & 1u) ? "FILTERING" : "OFF");
+        break;
+    case MFMT_XOVFAM: {                                      /* A9: family name from
+                                         the session cell (clamped: the UI mx gates
+                                         it; the clamp is belt-and-braces) */
+        static const char *const XF[3] = {"LR12", "LR24", "BW12"};
+        scat(buf, XF[st_xov_fam > 2u ? 2u : st_xov_fam]);
+        break;
+    }
+    case MFMT_XOVCNR:                                        /* A9: corner, Hz -- the
+                                         committed grid is the SINGLE SOURCE OF TRUTH
+                                         (XOV_CNR_X10 emitted by gen_tables) */
+        fmt_u(buf, (uint32_t)(XOV_CNR_X10[st_xov_cnr > 5u ? 5u : st_xov_cnr] / 10u));
+        scat(buf, " Hz");                          /* review-r1 unit-casing law: Hz lower-case */
+        break;
     default:
         scat(buf, row->fixval ? row->fixval : "");
         break;
@@ -4408,7 +4562,8 @@ static void ui_adjust(int32_t delta)
                    : row->aux == 6 ? flg_tri : row->aux == 7 ? flg_cta
                    : row->aux == 8 ? flg_rest : row->aux == 9 ? flg_ph_arm
                    : row->aux == 10 ? flg_soak_arm
-                   : row->aux == 11 ? flg_rew_arm : flg_ph_arm;
+                   : row->aux == 11 ? flg_rew_arm
+                   : row->aux == 12 ? flg_xov_arm : flg_ph_arm;
         uint32_t mx  = row->aux == 0 ? 1u : row->aux == 1 ? 3u
                    : row->aux == 2 ? 7u : row->aux == 7 ? 11u
                    : row->aux == 8 ? 4u : 1u;
@@ -4478,10 +4633,21 @@ static void ui_adjust(int32_t delta)
                                                      L programme continues untouched BY DESIGN
                                                      (the bitwise-identity witness proves it). */
                 if (v) { wk_disarm(); soak_disarm(); }
+            } else if (row->aux == 12) {
+                flg_xov_arm = (uint32_t)v;         /* aux 12: A9 crossover arm --
+                                                     APPEND-ONLY extension (namespace
+                                                     now 0..12; unlisted beyond REFUSES
+                                                     rather than guesses -- stranger-
+                                                     controller law). NO machine
+                                                     arbitration: XOV is a SHAPER, not
+                                                     a sound source -- it never owns a
+                                                     channel, so walkers/soak/REW run
+                                                     through it (documented contrast
+                                                     with aux 11, §20.6). */
             }
             ui_dirty = 1;
         }
-    } else if (row->kind == MRK_CELL && row->aux >= 3u) {
+    } else if (row->kind == MRK_CELL && (row->aux == 3u || row->aux == 4u)) {
         /* A3: the cell namespace EXTENDS past the room trio (aux 0..2 stay ROOM --
          * append-only discipline): aux 3 = phase degrees (step 1 DEGREE -- the owner's
          * 1-degree promise, mx 360), aux 4 = delay ms (step 1, mx 50). Both mirror into
@@ -4500,11 +4666,34 @@ static void ui_adjust(int32_t delta)
             if (row->aux == 3u) flg_ph_deg = (uint32_t)v;
             else flg_ph_dly_ms = (uint32_t)v;
         }
-    } else if (row->kind == MRK_CELL) {
+    } else if (row->kind == MRK_CELL && (row->aux == 5u || row->aux == 6u)) {
+        /* A9: the cell namespace EXTENDS past the phase pair (aux 0..2 room, 3..4
+         * phase -- append-only discipline): aux 5 = crossover FAMILY (mx 2:
+         * LR12/LR24/BW12), aux 6 = CORNER index (mx 5: the 40..200 Hz grid). Step 1
+         * per detent = the next member (dial-resolution law). Both mirror into the
+         * engine mailboxes; consumption is dip-gated at the envelope zero (C5/P4:
+         * a coefficient swap never lands mid-cycle). NO persistence (session input;
+         * EPOCH stays 2 -- the schema-2 record is FULL, and 3u would need its own
+         * conversation: forward guard honoured). */
+        uint16_t *cell = row->aux == 5u ? &st_xov_fam : &st_xov_cnr;
+        uint32_t mx = row->aux == 5u ? 2u : 5u;
+        int32_t v = (int32_t)*cell + delta;
+        if (v < 0) v = 0;
+        if ((uint32_t)v > mx) v = (int32_t)mx;
+        if ((uint32_t)v != *cell) {
+            *cell = (uint16_t)v;
+            if (row->aux == 5u) flg_xov_fam = (uint32_t)v;
+            else flg_xov_cnr = (uint32_t)v;
+        }
+    } else if (row->kind == MRK_CELL && row->aux <= 2u) {
         /* A6: session-only calculator cells (room dimensions). Step 5 cm per detent
          * (delta is already folded to +/-1 by the nav rule), clamped to the legal
          * room range. NO engine contact, NO persistence (documented choice: dims are
-         * session input, the flags byte is saturated, EPOCH stays 1). */
+         * session input, the flags byte is saturated, EPOCH stays 1).
+         * A9 HARDENING: this branch now binds aux <= 2 EXPLICITLY -- a stray
+         * future aux beyond the XOV pair falls through EVERY branch and
+         * refuses (stranger-controller law); it can never index st_room_cm
+         * out of bounds. Append-only discipline: aux 0..2 unchanged. */
         int32_t v = (int32_t)st_room_cm[row->aux] + delta * (int32_t)ST_ROOM_STEP;
         if (v < (int32_t)ST_ROOM_LO) v = (int32_t)ST_ROOM_LO;
         if (v > (int32_t)ST_ROOM_HI) v = (int32_t)ST_ROOM_HI;
@@ -5540,6 +5729,10 @@ static void st_draw_menu_page(void)
              * lives (R leg only -- the honest framing the base note carries). Width-audited:
              * 22 chars x ~7.5 px = ~165 px < 240 px. */
             if (ui_page == PG_REW && pub_rew_st == 1u) note = "SWEEPING RIGHT CHANNEL";
+            /* A9: while the crossover is armed the strip discloses that BOTH legs
+             * are being shaped (the topology itself lives on the LAW row). Width-
+             * audited: 19 chars x ~7.5 px = ~143 px < 240 px. */
+            if (ui_page == PG_XOV && (flg_xov_arm & 1u)) note = "FILTERING BOTH LEGS";
             uint32_t nw = (uint32_t)text_w(&FONT_S, note);
             /* ST_MID: describing text lifted one house-gray step above DIM (owner review r1 —
              * DIM-on-BG read faint at 240 px). DIM2 stays reserved for the deliberately-muted

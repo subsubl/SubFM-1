@@ -14,6 +14,9 @@
 6000 btn 12                   # PLAY: identical trigger tier to the armed story
 6600 shot A-play-baseline     # A: play layer baseline (screen parity with the armed render)
 7000 btn 3                    # menu OPEN (identical navigation; audio-neutral)
+7150 enc 5 -1                 # backward wrap hop onto XOV(19) -- IDENTICAL navigation to the
+                              #   armed story (A9 AUDIT: the B3-era single hop grew to two spaced
+                              #   detents when PG_XOV(19) appended; audio-neutral, WAV-invariant)
 7400 enc 5 -1                 # backward wrap hop onto REW(18) -- page reached, NEVER armed
 7900 shot B-rew-idle          # B: REW at rest -- ARM "OFF" forever in this control
                              # (no detent at 8400: THIS is the differential)

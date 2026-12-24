@@ -986,7 +986,9 @@ class VoltsPageGuards(unittest.TestCase):
         # commit as this literal refresh; VOLTS keeps its ratified slot and rows/note.
         # AUTHORIZED DRIFT 2026-12-24 (B3): PG_REW appended after PG_SOAK in the same
         # commit; VOLTS/SOAK keep their ratified slots and rows/notes; pages 0..18 unchanged.
-        self.assertIn("PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, NPAGES };", APPC)
+        # A9 AUDIT (AUTHORIZED DRIFT): PG_XOV appended at the tail in the same commit as
+        # this literal refresh; pages 0..19 keep their ratified meanings.
+        self.assertIn("PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };", APPC)
         self.assertIn('{"VOLTS",     ROWS_VOLTS,', APPC)
         self.assertIn('"EST FROM ONE CAL AT 50HZ"', APPC,
                       "procedure note on-page (musician language, width-audited)")
@@ -1036,14 +1038,19 @@ class VoltsPageGuards(unittest.TestCase):
         # B3 AUDIT (AUTHORIZED DRIFT): the tail GREW AGAIN -- three REW formatters appended
         # AFTER the B2 quartet (append-only law: every earlier slot keeps its meaning).
         # The guard binds the FULL current tail, never a stale prefix.
-        self.assertEqual(names[-11], "MFMT_KEYMAP", "part-1 tail intact (KEYMAP last of part 1)")
-        self.assertEqual(names[-10:-7], ["MFMT_VRMSEST", "MFMT_CALDV", "MFMT_ACTRM"],
+        # A9 AUDIT (AUTHORIZED DRIFT): the tail GREW AGAIN -- three XOV formatters appended
+        # AFTER the REW trio (append-only law: every earlier slot keeps its meaning). The
+        # guard binds the FULL current tail, never a stale prefix.
+        self.assertEqual(names[-14], "MFMT_KEYMAP", "part-1 tail intact (KEYMAP last of part 1)")
+        self.assertEqual(names[-13:-10], ["MFMT_VRMSEST", "MFMT_CALDV", "MFMT_ACTRM"],
                          "B4 formatters appended after the part-1 tail")
-        self.assertEqual(names[-7:-3], ["MFMT_SOAKPROG", "MFMT_SOAKARM", "MFMT_SOAKLEFT",
-                                        "MFMT_SOAKCYC"],
+        self.assertEqual(names[-10:-6], ["MFMT_SOAKPROG", "MFMT_SOAKARM", "MFMT_SOAKLEFT",
+                                         "MFMT_SOAKCYC"],
                          "B2 formatters appended after the B4 trio (APPEND-ONLY)")
-        self.assertEqual(names[-3:], ["MFMT_REWARM", "MFMT_REWST", "MFMT_REWPRG"],
+        self.assertEqual(names[-6:-3], ["MFMT_REWARM", "MFMT_REWST", "MFMT_REWPRG"],
                          "B3 formatters appended after the B2 quartet (APPEND-ONLY)")
+        self.assertEqual(names[-3:], ["MFMT_XOVARM", "MFMT_XOVFAM", "MFMT_XOVCNR"],
+                         "A9 formatters appended after the B3 trio (APPEND-ONLY)")
         self.assertIn('"UNCAL"', APPC)
         self.assertIn('"SUB-20HZ TRIM IS A MODEL"', APPC,
                       "approximation disclosure rides the note strip while engaged")
@@ -1189,9 +1196,9 @@ class B4VoltsLockstep(unittest.TestCase):
         npages = len([tok for tok in re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S).split(",")
                       if tok.strip()]) + 1
         self.assertIn("PG_VOLTS", APPC)
-        self.assertEqual(npages, 19, "B3 made the table NINETEEN pages (live parse; "
-                         "AUTHORIZED DRIFT: the B2-era literal said EIGHTEEN -- refreshed in "
-                         "the same commit as the PG_REW append, per the drift-guard culture)")
+        self.assertEqual(npages, 20, "A9 made the table TWENTY pages (live parse; "
+                         "AUTHORIZED DRIFT: the B3-era literal said NINETEEN -- refreshed in "
+                         "the same commit as the PG_XOV append, per the drift-guard culture)")
         # probe windows must sit inside their phases (no window may straddle an event)
         self.assertLess(self.want("T4_CAL_START"), self.want("T4_CAL_END"))
         self.assertLess(self.want("T4_LVL_START"), self.want("T4_LVL_END"))
@@ -1399,12 +1406,18 @@ class SoakPageGuards(unittest.TestCase):
         i11 = APPC.index("row->aux == 11 ? flg_rew_arm")
         self.assertLess(i9, i10, "append-only ORDER: aux 9 precedes aux 10 in the chain")
         self.assertLess(i10, i11, "append-only ORDER: aux 10 precedes aux 11 (B3 tail)")
-        self.assertIn("row->aux == 11 ? flg_rew_arm : flg_ph_arm;", APPC,
-                      "read chain: aux 11 appended as the LAST fallback (unlisted aux beyond 11 refuses)")
+        # A9 AUDIT (AUTHORIZED DRIFT): the chain tail GREW AGAIN -- aux 12 (flg_xov_arm)
+        # appended AFTER aux 11; aux 0..11 mappings textually unchanged (append-only law).
+        i12 = APPC.index("row->aux == 12 ? flg_xov_arm")
+        self.assertLess(i11, i12, "append-only ORDER: aux 11 precedes aux 12 (A9 tail)")
+        self.assertIn("row->aux == 11 ? flg_rew_arm\n                   : row->aux == 12 ? flg_xov_arm : flg_ph_arm;", APPC,
+                      "read chain: aux 12 appended as the LAST fallback (unlisted aux beyond 12 refuses)")
         self.assertIn("} else if (row->aux == 10) {", APPC,
                       "write branch appended (B2)")
         self.assertIn("} else if (row->aux == 11) {", APPC,
-                      "write branch appended (B3); unlisted aux beyond 11 REFUSES (stranger-controller law)")
+                      "write branch appended (B3)")
+        self.assertIn("} else if (row->aux == 12) {", APPC,
+                      "write branch appended (A9); unlisted aux beyond 12 REFUSES (stranger-controller law)")
 
     def test_formatters_bodies(self):
         self.assertIn('scat(buf, st_soak_prog == 0 ? "LADDER" : st_soak_prog == 1 ? "NOISE" : "MIXED");', APPC)

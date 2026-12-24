@@ -57,7 +57,14 @@
 7500 enc 5 -1
 7700 enc 5 -1
 7900 enc 5 -1
-8000 shot B-align-defaults
+8100 enc 5 -1                 # A9 AUDIT: hop #5 added (0 -> 19 XOV -> 18 REW -> 17 SOAK -> 16
+                              #   VOLTS -> 15 ALIGN) when PG_XOV(19) appended -- the five-hop
+                              #   backward-wrap chain, re-derived in the SAME commit as the enum
+                              #   grow. Navigation is AUDIO-NEUTRAL: WAV golden invariant.
+8300 shot B-align-defaults    # A9 re-time: 8000 -> 8300 so the frame captures the page AFTER the
+                              #   fifth hop lands (shots are counted, not timed; no probe window
+                              #   keys this stamp -- the armed-trigger 8600 and everything audio
+                              #   downstream are UNTOUCHED)
 8600 enc 3 1
 9000 shot C-tool-armed
 9400 enc 2 1

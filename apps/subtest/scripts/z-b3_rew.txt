@@ -17,10 +17,14 @@
 6000 btn 12                   # PLAY: trigger the ratified SINE at the default seats (reference tier)
 6600 shot A-play-baseline     # A: play layer, tone running -- unarmed twin baseline (L == R exactly)
 7000 btn 3                    # menu OPEN (toggle 1: closed->open) -- sound keeps running (house law)
-7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 0 -> 18 (REW, the B3-appended tail)
-                              #   -- ONE detent, the newest-neighbour law: REW IS the tail now, so
-                              #   this story reaches its page in a SINGLE hop (every older script's
-                              #   hop count grew with each append -- the z-a3/z-a4/z-b2/z-b4 precedent)
+7150 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 0 -> 19 (XOV, the A9-appended
+                              #   tail) -- A9 AUDIT: PG_XOV(19) appended AFTER PG_REW(18), so REW is
+                              #   no longer the newest neighbour; the B3-era ONE-hop law GREW to two
+                              #   spaced single detents (0 -> 19 -> 18), re-derived in the SAME commit
+                              #   as the enum grow. Navigation is AUDIO-NEUTRAL: the recorded WAV
+                              #   golden is invariant across this re-derivation (verified by re-render
+                              #   + sha compare at delivery).
+7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #2: page 19 -> 18 (REW) -- the page reached
 7900 shot B-rew-idle          # B: REW factory state -- ARM "OFF" / STATE "OFF" / PROG "IDLE" /
                               #   SPAN "20 TO 200 HZ": the stimulus at rest. Session-only by the
                               #   ARM-exclusion law: power loss comes back OFF, structurally.

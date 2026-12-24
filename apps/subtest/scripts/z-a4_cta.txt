@@ -33,20 +33,26 @@
 6600 shot            # A: pre-story reference frame
 7000 btn 8           # HOME: bounded fade to exact zero (isolates the stage; the fade
                      #   itself is probe-measured -- P4 landing from a plain tone)
-8200 btn 3           # OPEN menu on MAIN (engine stopped: silent page)
-8300 enc 5 -1        # KNOB4 backward-wrap hop #1: page 0 -> 18 (REW -- the B3-appended
+8000 btn 3           # OPEN menu on MAIN (engine stopped: silent page) -- A9 re-time:
+                     #   8200 -> 8000 so the SIX-hop chain fits the ratified 200 ms grid
+                     #   ahead of the UNTOUCHED 9300 shot and 9400 walk (HOME fade ends
+                     #   ~7800; 200 ms clearance preserved). Audio-neutral: the engine is
+                     #   faded out until the 11400 trigger either way.
+8100 enc 5 -1        # KNOB4 backward-wrap hop #1: page 0 -> 19 (XOV -- the A9-appended
                      #   tail; MAIN's backwards neighbour IS the newest slot). ADOPTION-WAVE
-                     #   NOTE, THREE grows later: when written, CTA(14) WAS reachable in TWO
+                     #   NOTE, FOUR grows later: when written, CTA(14) WAS reachable in TWO
                      #   hops (0->15->14); A3 appended PG_ALIGN(15), B4 PG_VOLTS(16), B2
-                     #   PG_SOAK(17), B3 PG_REW(18), so the law is unchanged but the hop
-                     #   count grows with the tail: FIVE spaced single detents
-                     #   0 -> 18 -> 17 -> 16 -> 15 -> 14 (CTA), the page this story is about.
-                     #   (Frozen-contract audit caught the drift each time: a stale hop
-                     #   count walks the WRONG page's rows and diverges from the recorded
-                     #   baseline -- see TECHNICAL.md A4 incident.) Navigation is AUDIO-
-                     #   NEUTRAL here (the engine is faded out until the 11400 trigger), so
-                     #   the WAV golden is invariant across the re-derivation. Fold rule:
+                     #   PG_SOAK(17), B3 PG_REW(18), A9 PG_XOV(19), so the law is unchanged
+                     #   but the hop count grows with the tail: SIX spaced single detents
+                     #   0 -> 19 -> 18 -> 17 -> 16 -> 15 -> 14 (CTA), the page this story
+                     #   is about. (Frozen-contract audit caught the drift each time: a
+                     #   stale hop count walks the WRONG page's rows and diverges from the
+                     #   recorded baseline -- see TECHNICAL.md A4 incident.) Navigation is
+                     #   AUDIO-NEUTRAL here (the engine is faded out until the 11400
+                     #   trigger), so the WAV golden is invariant across the re-derivation
+                     #   (verified by re-render + sha compare at delivery). Fold rule:
                      #   200 ms spacing (this script's own ratified rhythm).
+8300 enc 5 -1        # KNOB4: page 19 -> 18 (REW) -- fold-rule compliant single detent
 8500 enc 5 -1        # KNOB4: page 18 -> 17 (SOAK) -- fold-rule compliant single detent
 8700 enc 5 -1        # KNOB4: page 17 -> 16 (VOLTS) -- fold-rule compliant single detent
 8900 enc 5 -1        # KNOB4: page 16 -> 15 (ALIGN) -- fold-rule compliant single detent
@@ -54,6 +60,7 @@
 9300 shot            # B: CTA page defaults (PRESET OFF / REST 0 MS / WINDOW HANN ~6.5 CYCLES)
                      #   -- B2 AUDIT re-time: the shot moved 9000 -> 9300 so it captures the
                      #   page AFTER the hops land; B3 kept 9300 (the fifth hop lands 9100,
+                     #   A9 KEPT 9300: the sixth hop lands 9100 too on the shifted grid --
                      #   200 ms clear). No probe window or test pin keys this timestamp
                      #   (shots are counted, not timed), and navigation is audio-neutral,
                      #   so the measured baselines are unchanged.
