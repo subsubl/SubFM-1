@@ -25,6 +25,15 @@ Suites:
        (house law made audible); unknown CC 99 changes NOTHING audible (refusal
        culture); the pre-existing note-on fold path survives the dispatch
        rewrite (NOTE_INC[93] -> 110.0 Hz regression).
+  b5 : KEYMAP PREFERENCE DIMENSION (B5/B6) — boot silence holds with the relayout
+       dispatch present; menu navigation NEVER stops the sound; under ISO the
+       pressed key lands on the committed KM_ISO_DET rung (50 Hz region), under
+       CHROMATIC on the KM_CHR_DET rung (C2); every transition rides the glide
+       (C5 sample-delta floor); restoring ANCHORS brings the frozen trim-nudge
+       grammar back -- proved by DISCRIMINATION: the measured pitch matches the
+       SEMITRIM-derived relative move and is measurably distant from every
+       table-snap candidate for that key; STOP lands on exact zero and holds
+       through the silent tail where the schema-2 writer commits.
 Stdlib + numpy only. Exit 0 = all checks pass.
 """
 import argparse
@@ -63,6 +72,17 @@ T_PAGE_B = 20200     # trs  B0 24 3:   second page jump, second transport
 T_UNK = 21600        # midi B0 99 64:  unknown CC — ignored by law, nothing changes
 T_NOTEON = 24000     # midi 90 5D 100: note-on A3-fold regression (110.0 Hz)
 END_MS = 26500
+
+# --- B5/B6 timeline (z-b5_keymap.txt): PINNED by tests/test_bwave_features.py
+# reading BOTH files (same discipline as the B1 pins above) -------------------
+T5_TRIGGER = 6000      # btn 12: PLAY from cold boot (leading samples MUST be exact zeros)
+T5_MENU_OPEN = 7000    # btn 3: SEL opens the menu -- tone keeps running (house law)
+T5_MENU_CLOSE1 = 10800 # btn 3: close after ISO selected (key presses happen play-layer)
+T5_ISO_KEY = 11100     # keys 0x1000: bit 12 under ISO -> absolute snap (centre idx 5)
+T5_CHR_KEY = 13200     # keys 0x1000000: bit 24 under CHROMATIC -> snap to C2
+T5_NUDGE_KEY = 15900   # keys 0x80: bit 7 under RESTORED ANCHORS -> trim nudge (-3 st)
+T5_STOP = 17100        # btn 12: bounded release ramp to EXACT zero (P4 law)
+B5_END_MS = 20600      # end: silent tail feeds the settle+silenGed settings writer
 
 
 def _read_stereo(path):
@@ -312,10 +332,116 @@ def probes_b1(P, x, spread):  # noqa: N803 (house letter)
     return P.done()
 
 
+def probes_b5(P, x, spread):  # noqa: N803 (house letter)
+    """B5/B6 KEYMAP preference dimension, measured on the REAL z-b5 render.
+
+    Every expectation is DERIVED from the committed tables (single source of
+    truth: gen_tables), never hardcoded: the ISO/CHR landing frequencies come
+    from KM_ISO_DET/KM_CHR_DET through the ladder, the restored-grammar nudge
+    from the SEMITRIM Q15 factor table exactly as block_update applies it
+    ((f * SEMITRIM[trim+12]) >> 15). The discrimination gates prove WHICH
+    grammar was active at each press (table snap vs relative nudge are
+    measurably different frequencies), and every transition is audited against
+    the C5 sample-delta floor (nothing is ever stepped into the audio path)."""
+    km_iso_det, _km_iso_band, km_chr_det, _km_chr_fx, _km_grp = gt.keymap_tables()
+    semi = T["SEMITRIM"]
+
+    # 0. estimator selftest: synthetic half-scale 97.0 Hz sine (Q15-realistic
+    #    amplitude -- the estimator's SNR gate expects sample-scale content)
+    nsyn = int(0.8 * FS)
+    tsyn = np.arange(nsyn) / FS
+    f_self = freq_est(16384.0 * np.sin(2.0 * math.pi * 97.0 * tsyn), 0, 800)
+    P.check("selftest.freq_estimator", abs(f_self - 97.0) / 97.0 <= 0.002,
+            f"synthetic 97.0 Hz measured {f_self:.3f} Hz (budget 0.2%)")
+
+    # 1. boot silence holds with the relayout dispatch present: EXACT zeros up to
+    #    100 ms before the trigger. The renderer processes events on 256-frame
+    #    half-buffer boundaries, so the trigger's own attack PRE-ROLLS by up to
+    #    one block (~5.8 ms) BEFORE its nominal timestamp -- measured identically
+    #    in the frozen hello render (150 samples, same window). Check 1b pins
+    #    that pre-roll as bounded instead of hiding it (honesty over comfort).
+    i_safe = int((T5_TRIGGER - 100) * FS / 1000)
+    head_max = float(np.max(np.abs(x[:i_safe]))) if i_safe else 0.0
+    P.check("boot_silence.holds", head_max == 0.0,
+            f"max|sample| before {T5_TRIGGER-100} ms = {head_max:.1f} (EXACT zeros required)")
+    i_trig = int(T5_TRIGGER * FS / 1000)
+    pre = x[max(0, i_safe):i_trig]
+    nz_pre = int(np.nonzero(pre)[0].size)
+    P.check("boot.pre_roll_bounded", nz_pre <= 300,
+            f"{nz_pre} pre-roll samples inside the last 100 ms before trigger "
+            f"(<= 300 = one half-buffer of attack onset; hello-render parity)")
+
+    # 2. menu navigation NEVER stops the sound (house law made measurable):
+    #    deepest 128-sample block across the whole menu session stays clearly audible
+    r_menu = block_rms_min(x, T5_MENU_OPEN, T5_MENU_CLOSE1 + 3000)
+    db_menu = 20 * math.log10(max(r_menu, 1e-9) / 32768.0)
+    P.check("menu.sound_continuity", db_menu > -35.0,
+            f"deepest block during menu nav = {db_menu:.1f} dBFS (tone never stopped)")
+
+    # 3. ISO landing: bit 12 -> centre idx 5 (50 Hz region) -> committed rung
+    exp_iso = LADDER[km_iso_det[12]] / 10.0
+    d_iso = max_abs_delta(x, T5_ISO_KEY, T5_ISO_KEY + 500)
+    f_iso = freq_est(x, T5_ISO_KEY + 500, T5_ISO_KEY + 950)
+    P.check("iso.landing_on_table", f_iso > 0 and abs(f_iso - exp_iso) / exp_iso <= 0.015,
+            f"measured {f_iso:.2f} Hz vs KM_ISO_DET[12] rung {exp_iso:.2f} Hz (budget 1.5%)")
+    P.check("iso.glide_discipline_c5", d_iso < 512.0,
+            f"max sample-delta across the snap = {d_iso:.0f} LSB (< 512 JUMP floor -- glide carried it)")
+
+    # 4. CHROMATIC landing: bit 24 -> C2 (65.4 Hz nominal) -> committed rung
+    exp_chr = LADDER[km_chr_det[24]] / 10.0
+    d_chr = max_abs_delta(x, T5_CHR_KEY, T5_CHR_KEY + 500)
+    f_chr = freq_est(x, T5_CHR_KEY + 400, T5_CHR_KEY + 850)
+    P.check("chr.landing_on_table", f_chr > 0 and abs(f_chr - exp_chr) / exp_chr <= 0.015,
+            f"measured {f_chr:.2f} Hz vs KM_CHR_DET[24] rung {exp_chr:.2f} Hz (C2 = 65.4 Hz nominal)")
+    P.check("chr.glide_discipline_c5", d_chr < 512.0,
+            f"max sample-delta across the snap = {d_chr:.0f} LSB (< 512 floor)")
+
+    # 5. RESTORED ANCHORS grammar: the SAME matrix bit now performs its ratified
+    #    TRIM-NUDGE job -- a RELATIVE semitone move, derived exactly as the engine
+    #    applies it: (LADDER[current] * SEMITRIM[-3+12]) >> 15. The discrimination
+    #    gates separate it from every table-snap candidate for bit 7 (ISO centre,
+    #    CHR note, and the stationary pre-nudge pitch): three distinct numbers,
+    #    one measured -- grammar identity PROVED, not assumed.
+    exp_nudge = ((LADDER[km_chr_det[24]] * semi[9]) >> 15) / 10.0
+    cand_iso7 = LADDER[km_iso_det[7]] / 10.0
+    cand_chr7 = LADDER[km_chr_det[7]] / 10.0
+    d_nud = max_abs_delta(x, T5_NUDGE_KEY, T5_NUDGE_KEY + 700)
+    f_nud = freq_est(x, T5_NUDGE_KEY + 400, T5_NUDGE_KEY + 900)
+    margins = min(abs(f_nud - c) / c for c in (cand_iso7, cand_chr7, exp_chr) if c > 0)
+    P.check("anchors.nudge_is_relative_not_snap",
+            f_nud > 0 and abs(f_nud - exp_nudge) / exp_nudge <= 0.015 and margins >= 0.03,
+            f"measured {f_nud:.2f} Hz vs SEMITRIM-derived {exp_nudge:.2f} Hz (budget 1.5%); "
+            f"nearest rival candidate {margins*100:.1f}% away (ISO-snap {cand_iso7:.1f}, "
+            f"CHR-snap {cand_chr7:.1f}, stationary {exp_chr:.1f}) -- the frozen grammar is back")
+    P.check("anchors.nudge_glide_c5", d_nud < 512.0,
+            f"max sample-delta across the nudge = {d_nud:.0f} LSB (< 512 floor)")
+
+    # 6. STOP: bounded release ramp lands on EXACT zero and HOLDS (the silent tail
+    #    is where the settle+silenGed writer commits the schema-2 record -- the
+    #    keymap seat persisting, witnessed; no audio artefact may exist there)
+    i_stop = int((T5_STOP + 1100) * FS / 1000)
+    i_end = int(B5_END_MS * FS / 1000)
+    tail_max = float(np.max(np.abs(x[i_stop:i_end]))) if i_end > i_stop else -1.0
+    P.check("stop.exact_zero_tail", tail_max == 0.0,
+            f"max|sample| in {T5_STOP+1100}..{B5_END_MS} ms = {tail_max:.1f} (EXACT zeros; writer territory)")
+    d_rel = max_abs_delta(x, T5_STOP, T5_STOP + 900)
+    P.check("stop.release_click_free", d_rel < 512.0,
+            f"max sample-delta across the release ramp = {d_rel:.0f} LSB (< 512 floor -- P4 taste)")
+
+    # 7. render span witness: the script's END event fits inside the WAV, with a
+    #    10 ms frame-quantization budget (the host truncates at the final flush
+    #    boundary; measured shortfall on the committed render: 4 ms / 76 samples)
+    span_ms = len(x) / FS * 1000.0
+    P.check("render.span_witness", span_ms >= B5_END_MS - 10.0,
+            f"WAV spans {span_ms:.0f} ms >= scripted END {B5_END_MS} ms - 10 ms quantization budget")
+
+    return P.done()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
-    ap.add_argument("--suite", required=True, choices=("b1",))
+    ap.add_argument("--suite", required=True, choices=("b1", "b5"))
     args = ap.parse_args()
     x, spread, rate = _read_stereo(args.wav)
     if rate != FS:
@@ -323,6 +449,8 @@ def main():
     p = P()
     if args.suite == "b1":
         rc = probes_b1(p, x, spread)
+    elif args.suite == "b5":
+        rc = probes_b5(p, x, spread)
     sys.exit(rc)
 
 

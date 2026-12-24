@@ -1872,6 +1872,68 @@ INVARIANT across the whole B1 change (re-measured after every render): the dispa
 cold during acceptance renders (hello.txt carries no MIDI events — purity-guarded in the
 suite). Package identity FM-1_650 (dev) unchanged; version stays 0.3; no tag acts.
 
+### 20.2 B5+B6 — KEYMAP preference dimension (ONE coherent switchable design)
+
+**Design decision (builder's call, ratified here).** B5 (chromatic sub-bass notes)
+and B6 (ISO 1/3-octave relayout) are not two features but two VALUES of one
+preference dimension, shipped as a single row on DISPLAY (`KEYMAP`, fourth row,
+new `MRK_SEAT` row kind appending the kind enum after `MRK_CELL`) writing the
+schema-2 `st_keymap` seat: {0 = ANCHORS (DEFAULT, shipped semantics), 1 = ISO,
+2 = CHROMATIC}. One row, one persisted field, one drift-guard surface — instead of
+two parallel mechanisms that could disagree. The registry extends append-only
+(aux 1 actrim / 2 soak_prog / 3 cal_dv serve B4/B2 in their own commits; unlisted
+aux REFUSES rather than guesses).
+
+**Frozen-grammar law.** Mode 0 runs the shipped grammar BYTE-IDENTICALLY: the
+relayout branch gates on `st_keymap != 0` and the entire white-key nudge + upper-
+register anchor block lives verbatim in the else path. Proofs: frozen hello.wav
+sha256 `0c3bee8e…41a0a` re-measured INVARIANT after the change; the z-b1 MIDI
+proof render re-rendered at `f0694933…c54` INVARIANT (regression gate through the
+whole stack); source guards pin the anchor lines and the branch ordering.
+
+**Relayout semantics.** ISO(1)/CHROMATIC(2) claim the FULL 27-key matrix as
+ABSOLUTE frequency selectors: rising edge → committed detent table → KN[0]/P[0]
+through the SAME glide-mediated channel the anchors use (C5), EV_CLRF posted
+(ladder wins on touch), walkers yielded (hand beats machine). Tables are
+gen_tables-family artifacts (`keymap_tables()`: idx(k)=k*13//27 monotone
+surjection onto the 13 standard centres; chromatic = MIDI 12..38 from the A440
+reference), invariant-gated: monotonicity, full centre coverage, disclosed clamp
+counts (ISO: 5 keys — 16 Hz centre below floor, 250 Hz above ceiling, landing on
+band edges; CHR: 4 keys C0..D#0 clamped to the 20 Hz floor), span endpoints exact.
+The ON-PAGE note strip states both clamp truths dynamically (≤26-char strings,
+width-audited; TONE advice-line precedent).
+
+**LED language (NON-RGB owner law).** Relayout modes extend the held-key bright
+lane to all 27 bits (≤27 writes/pass, chase arbitration untouched) and add an
+ACTIVE-BAND indicator on the separate mono glow layer: ISO glows keys sharing the
+nearest-centre band of the sounding frequency (bounded scan of KM_ISO_CENT),
+chromatic glows the octave group (KM_GRP_LO thresholds). Budget delta reported
+honestly: ANCHORS mode writes ZERO key-glows (SEL landmark only — shipped
+behaviour byte-identical); relayout adds ≤27 glow writes/pass. Held keys suppress
+their own glow (bright wins the cell).
+
+**Host-rig proof (z-b5_keymap.txt + bwave_probes --suite b5, ALL 13 PASS).** Real
+render measurements: ISO bit-12 lands 50.40 Hz vs table rung 50.40 Hz (exact);
+CHR bit-24 lands 64.97 vs 65.00 Hz; restored-ANCHORS nudge measures 54.60 Hz =
+SEMITRIM-derived ((LADDER×SEMITRIM[9])>>15) with the nearest rival snap candidate
+16.0% away — grammar identity PROVED by discrimination, not assumed. Every
+transition audited against the C5 floor (max sample-delta 87/94/93/66 LSB < 512).
+Menu navigation never stops the sound (deepest block −21.9 dBFS). Boot silence
+exact to trigger−100 ms; the renderer's half-buffer attack PRE-ROLL (150 samples,
+hello-render parity) is pinned as bounded rather than hidden. STOP tail EXACT
+zero; host log witnessed `settings 0 saved (20 B)` at 17201 ms — the schema-2
+record committing in the silent tail, persistence end-to-end. Double-render
+determinism: sha256 `a5074121…90bf5` BYTE-EQUAL ×2.
+
+**Suite infrastructure.** test_menu_math.MenuNavigation upgraded to LIVE parsing
+of NPAGES + per-page row counts from source (NPAGES-trap law; the stale NPAGES=15
+mirror would have false-greened the moment pages appended). test_bwave_features
+gains KeymapPref (assignment law recomputed independently, glow predicates total
+over their domains, dispatch-branch channel discipline, seat clamps, geometry +
+note widths) and BOTH-FILES timeline pins for the b5 constants. Suites: 244 OK
+(subtest) + 113 OK (repo); gen_tables --check OK. Image 87,312 B (+1,136 vs
+baseline; tables + dispatch + rows), RAM/pool unchanged, FM-1_650 intact.
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

@@ -1,0 +1,64 @@
+# SUBTEST B5/B6 KEYMAP preference dimension — host-rig exercise script.
+# Grammar: SubCore tests/host.c read_script(). Panels only. Every shot is a candidate
+# for apps/subtest/docs/screens/ or the proof ladder. Timeline conventions: splash
+# ~1.2 s; interactive events start >= 6000 ms (TWOOP convention). Encoder ids:
+# ENC_KNOB1 = 2 .. ENC_KNOB4 = 5 (cursor / adjust / page-fwd / page-back); buttons:
+# BTN_SEL = 3, BTN_PLAY = 12. Mask bits are raw FM-1 note bits (bit 0 = F3 .. bit 26 = G5).
+# Fold law: ONE event = ONE step regardless of magnitude (host + firmware agree), so
+# multi-hop navigation is spaced single-detent events.
+#
+# WHAT THIS SCRIPT PROVES (measured by scripts/bwave_probes.py --suite b5 on the real WAV):
+#   1. The KEYMAP preference row lives on DISPLAY (4th row), adjustable ANCHORS -> ISO ->
+#      CHROMATIC -> back, persisted through the schema-2 seat (settings write fires in the
+#      silent tail: host log shows the 20-byte record).
+#   2. Under ISO, key bit 12 lands EXACTLY on the committed table value (centre idx 5,
+#      50 Hz region -> ladder rung 50.4 Hz) — riding the glide (C5: sample-delta floor).
+#   3. Under CHROMATIC, key bit 24 lands on C2 (65.4 Hz nominal -> rung 65.0 Hz).
+#   4. Restoring ANCHORS brings the shipped frozen grammar back: the SAME matrix bit now
+#      performs its ratified TRIM-NUDGE job (relative semitone move, provably NOT a table
+#      snap — the discrimination gate in the probe separates the three candidates).
+#   5. The dynamic note strip states the clamp truth in both relayout modes (shots C/D are
+#      the vision evidence: "16+250 LAND ON BAND EDGES" / "LOW 4 NOTES CLAMP TO 20 HZ").
+# DEVICE-LEVEL honesty (stated, never simulated here): physical key feel, LED glow lane
+# brightness on real hardware, and the panel scanner debounce behaviour are bench-domain;
+# the rig proves dispatch logic, landing values, glide discipline and grammar restoration.
+6000 btn 12           # PLAY: trigger SINE at the gentle defaults (~60.5 Hz) — reference tone
+6600 shot             # A: baseline tone under ANCHORS (pre-relayout reference window)
+7000 btn 3            # SEL: open the menu (sound keeps running — house law)
+7300 enc 4 1          # K3 fwd: MAIN -> TONE
+7550 enc 4 1          #        -> SWEEP
+7800 enc 4 1          #        -> BURST
+8050 enc 4 1          #        -> NOISE
+8300 enc 4 1          #        -> IMD
+8550 enc 4 1          #        -> DISPLAY (page 6 of the live enum)
+8900 enc 2 1          # K1 cursor: ANIMATION -> BACKDROP
+9150 enc 2 1          #                  -> PALETTE
+9400 enc 2 1          #                  -> KEYMAP (row 3 of 4)
+9750 shot             # B: DISPLAY page, KEYMAP row selected (gallery candidate)
+10100 enc 3 1         # K2 adjust: ANCHORS -> ISO 1/3 OCT
+10450 shot            # C: ISO active — note strip speaks the clamp truth (vision evidence)
+10800 btn 3           # SEL: close the menu (tone audibly continues)
+11100 keys 0x1000     # bit 12 press UNDER ISO: absolute snap to centre idx 5 (50 Hz region)
+11700 shot            # D: post-glide landing (probe window measures vs KM_ISO_DET[12] table)
+12000 keys 0x0        # release
+12300 btn 3           # SEL: reopen the menu (cursor persists on KEYMAP — ui_cur law)
+12600 enc 3 1         # K2 adjust: ISO -> CHROMATIC
+12900 btn 3           # SEL: close
+13200 keys 0x1000000  # bit 24 press UNDER CHROMATIC: absolute snap to C2 (65.4 Hz nominal)
+13800 shot            # E: post-glide landing (probe window vs KM_CHR_DET[24] table)
+14100 keys 0x0        # release
+14400 btn 3           # SEL: reopen
+14700 enc 3 -1        # K2 adjust: CHROMATIC -> ISO
+15000 enc 3 -1        #          -> ANCHORS (restored: the frozen grammar returns)
+15300 shot            # F: ANCHORS restored — default note strip ("Off draws still pictures")
+15600 btn 3           # SEL: close the menu
+15900 keys 0x80       # bit 7 press UNDER ANCHORS: the ratified TRIM-NUDGE (-3 semitones,
+                      # relative to the sounding pitch — NOT a table snap; the probe's
+                      # discrimination gate proves which grammar is active)
+16500 shot            # G: nudge behaviour restored (probe window: relative move, discriminable)
+16800 keys 0x0        # release
+17100 btn 12          # STOP: bounded release ramp to exact zero (P4 law)
+17800 shot            # H: release tail (silence approaching — the settings writer waits for quiet)
+20600 end             # silent tail >= 2.5 s past the ramp: the settle+silenGed writer commits
+                      # the schema-2 record (host log: "settings 0 saved (20 B)") — the
+                      # keymap/cal seats persisting, witnessed end-to-end.

@@ -860,6 +860,64 @@ static const uint16_t VOSS_TRIM[17] = {
  * hold. Source stays in the ratified +/-32768 domain, so every existing overflow
  * proof carries over unchanged. */
 
+static const uint16_t KM_ISO_CENT[13] = {
+    160, 200, 250, 315, 400, 500, 630,
+    800, 1000, 1250, 1600, 2000, 2500
+};
+/* Runtime band-lookup: the 13 standard ISO centres (x10 Hz), identical to
+ * ISO_CENTERS_X10 in gen_tables.py. The LED active-band predicate scans THIS
+ * table at UI rate (bounded integer compares, zero floats). */
+
+static const uint8_t KM_ISO_DET[27] = {
+    0, 0, 0, 0, 0, 12, 12, 25, 25, 38, 38, 51, 51, 63,
+    63, 76, 76, 89, 89, 101, 101, 115, 115, 127, 127, 127, 127
+};
+static const uint8_t KM_ISO_BAND[27] = {
+    0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
+    6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12
+};
+static const uint8_t KM_CHR_DET[27] = {
+    0, 0, 0, 0, 2, 5, 8, 11, 14, 18, 21, 24, 27, 30,
+    33, 37, 40, 43, 46, 49, 53, 56, 59, 62, 65, 69, 72
+};
+/* KM_CHR_FX carries the chromatic target frequencies for the PROBE/Test mirror
+ * (single source of truth lives here); the device builds its group predicate from
+ * KM_GRP_LO only, so the array is marked unused-on-device rather than carried dead
+ * quietly. Append-only emission: removing the marker would be a silent schema change. */
+static const uint16_t KM_CHR_FX[27]__attribute__((unused)) = {
+    164, 173, 184, 194, 206, 218, 231, 245, 260,
+    275, 291, 309, 327, 346, 367, 389, 412, 437,
+    462, 490, 519, 550, 583, 617, 654, 693, 734
+};
+static const uint16_t KM_GRP_LO[3] = {
+    164, 327, 654
+};
+/* B5/B6 KEYMAP relayout tables (preference dimension, ANCHORS default keeps the
+ * shipped grammar byte-identical). KM_ISO_*: the 27 keys map monotonically onto the
+ * 13 standard 1/3-octave centres (idx = k*13//27; every centre covered; redundancy
+ * across adjacent keys disclosed, monotonicity IS the contract). Out-of-band centres
+ * (16 Hz below the floor, 250 Hz above the ceiling) land on the BAND EDGE by
+ * nearest-detent -- 5 keys, invariant-counted and stated on-page. KM_CHR_*: the 27
+ * keys are the 27 semitones C0..D2 (A440 reference) for room-mode hunting; the 4
+ * notes below the 20.0 Hz floor clamp to it (invariant-counted, disclosed). All
+ * snap through the glide-mediated KN[0]/P[0] channel the anchors use (C5).
+ * KM_GRP_LO: octave-group thresholds for the LED active-band glow predicate.
+ * Every landing within one ladder rung of nominal; gates in invariants(). */
+
+static const uint8_t ACTRIM_Q8[20] = {
+    10, 29, 48, 67, 84, 100, 115, 128, 140, 151,
+    161, 170, 178, 185, 191, 197, 202, 206, 210, 213
+};
+/* B4 <20 Hz AC-coupling compensation shelf, Q8 factors per 10-x10Hz bucket:
+ * first-order high-pass MODEL (fc = 13.0 Hz, typical small-signal coupling corner),
+ * AMPLITUDE domain (the estimate is voltage-like: sqrt of the power ratio), normalised
+ * toward unity at the band ceiling. Monotone, bounded <=256. REACHABILITY disclosed:
+ * consulted only when fx < 20.0 Hz, and the only sub-floor source is the A7 SUBLOG
+ * ladder (top rung 15.0 Hz) -> buckets 0..14 are the live range (top ~191/256 = -2.4 dB
+ * at 15 Hz, self-consistent with the corner model); 15..19 are monotone reserves.
+ * The owner's real chain may differ: the row is a TOGGLE and the page says ESTIMATE,
+ * never measurement. Approximation honesty per mission; mirror-proved in-suite. */
+
 #define FX_LO 200u            /* band floor: 20.0 Hz in 0.1 Hz units */
 #define FX_HI 2000u            /* band ceiling: 200.0 Hz */
 #define INC_X10_Q7 1246612u    /* f_x10 * 2^32/(10*FS); rel. err 1.42e-07 */
@@ -2926,7 +2984,11 @@ static void fmt_dbx10(char *b, int32_t v10)        /* "-12.3" / "0.0" style, fro
        the menu tunes, the play layer chooses what to tune). */
 enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
        MRK_FLAG = 3,
-       MRK_CELL = 4 };        /* A6: session-only calculator cells (aux = index into
+       MRK_CELL = 4,
+       MRK_SEAT = 5 };        /* B-WAVE schema-2 PREFERENCE seats (seat registry in the
+                                   ui_adjust branch: aux 0 keymap / 1 actrim / 2 soak_prog /
+                                   3 cal_dv; append-only discipline -- existing values and
+                                   namespaces unchanged). A6: session-only calculator cells (aux = index into
                                    st_room_cm below). Append-only discipline: existing
                                    values unchanged. P1: engine-setup rows owning a mailbox (aux 0 = polarity
                                  flg_pol max 1 | aux 1 = band flg_band max 3). Writes are
@@ -2935,14 +2997,17 @@ enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
 enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX,
        MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE, MFMT_COLOUR, MFMT_MTR,
        MFMT_SUB, MFMT_SUBWAVE, MFMT_CTA, MFMT_REST, MFMT_PHDEG, MFMT_PHDLY,
-       MFMT_ARM };   /* P1 additions
+       MFMT_ARM,
+       MFMT_KEYMAP };   /* P1 additions
                                    appended (existing values unchanged): polarity degrees / noise-band
                                    preset name. Adoption wave appends MFMT_CEIL (A5 output-ceiling
                                    step name), MFMT_PULSE (A2 thump-train state), MFMT_COLOUR
                                    (A8 noise source method), MFMT_MTR (A6 room dimension in
                                    metres), MFMT_SUB / MFMT_SUBWAVE (A7 subsonic mode + wave
                                    select), MFMT_CTA / MFMT_REST (A4 preset member name +
-                                   rest-interval name) -- same discipline. */
+                                   rest-interval name) -- same discipline. B-wave appends
+                                   MFMT_KEYMAP (B5/B6 preference name); further B-wave
+                                   formatters append as their features land. */
 typedef struct {
     const char *label;
     uint8_t kind;
@@ -3042,6 +3107,17 @@ static const st_row_t ROWS_DISPLAY[] = {
     {"ANIMATION", MRK_UI, 0, MFMT_MOV, 0},
     {"BACKDROP",  MRK_UI, 1, MFMT_BDP, 0},
     {"PALETTE",   MRK_UI, 2, MFMT_PAL, 0},
+    {"KEYMAP",    MRK_SEAT, 0, MFMT_KEYMAP, 0},   /* B5/B6: the keyboard's personality --
+                                                     ANCHORS (the shipped grammar, DEFAULT),
+                                                     ISO 1/3-octave centres for matching an
+                                                     analyser's bands, or CHROMATIC C0..D2 for
+                                                     hunting the notes that excite room modes.
+                                                     Fourth row => note strip moves down 32 px
+                                                     and the thumbnails were recomposed into
+                                                     the freed band (A5/A2/A8 respace precedent);
+                                                     when a relayout mode is active the note
+                                                     strip DYNAMICALLY states the clamp truth
+                                                     (dynamic-note precedent, TONE advice line). */
 };
 /* ---- P1 wave-guide pages (R1/R2/R3+R8/R7). APPENDED after INFO on purpose: persisted
  * ui_page values 0..7 keep their meaning across the upgrade (append-only ordering doctrine,
@@ -3489,6 +3565,11 @@ static void st_row_value(const st_row_t *row, char *buf)
         scat(buf, ui_vals[2] == 0 ? "HOUSE" : ui_vals[2] == 1 ? "GREY"
                                  : ui_vals[2] == 2 ? "MONO" : "PAPER");
         break;
+    case MFMT_KEYMAP:                                        /* B5/B6: preference name.
+                                         Buffer discipline: callers are sized >= 16, longest
+                                         string stays <= 11 chars ("ISO 1/3 OCT"). */
+        scat(buf, st_keymap == 0u ? "ANCHORS" : st_keymap == 1u ? "ISO 1/3 OCT" : "CHROMATIC");
+        break;
     default:
         scat(buf, row->fixval ? row->fixval : "");
         break;
@@ -3622,6 +3703,39 @@ static void ui_adjust(int32_t delta)
         if ((uint32_t)v != (uint32_t)st_room_cm[row->aux]) {
             st_room_cm[row->aux] = (uint16_t)v;
             ui_dirty = 1;
+        }
+    } else if (row->kind == MRK_SEAT) {
+        /* B-WAVE schema-2 PREFERENCE SEATS (st_persist_t: keymap/cal_dv/actrim/soak_prog).
+         * Seat registry (append-only): aux 0 = st_keymap (mx 2: ANCHORS / ISO / CHROMATIC);
+         * aux 1 = st_actrim (mx 1); aux 2 = st_soak_prog (mx 2); aux 3 = st_cal_dv (mx 600,
+         * step 1 decivolt -- calibration is a once-ever act: exact meter entry beats dial
+         * comfort). Each branch writes its OWN typed seat, clamped to its legal range;
+         * consumers read the seat at their own rate (key dispatcher / estimate formatter /
+         * soak machine) -- this branch never touches audio state. Unlisted aux REFUSES
+         * rather than guesses (the stranger-controller law, applied in-menu). The settle-
+         * gated writer coalesces every edit through the SAME cadence as any other change
+         * (st_persist_same compares all four seats). */
+        int32_t v;
+        if (row->aux == 0u) {                       /* st_keymap: B5/B6 dimension */
+            v = (int32_t)st_keymap + delta;
+            if (v < 0) v = 0;
+            if (v > 2) v = 2;
+            if ((uint32_t)v != st_keymap) { st_keymap = (uint8_t)v; ui_dirty = 1; }
+        } else if (row->aux == 1u) {                /* st_actrim: B4 shelf toggle */
+            v = (int32_t)st_actrim + delta;
+            if (v < 0) v = 0;
+            if (v > 1) v = 1;
+            if ((uint32_t)v != st_actrim) { st_actrim = (uint8_t)v; ui_dirty = 1; }
+        } else if (row->aux == 2u) {                /* st_soak_prog: B2 program */
+            v = (int32_t)st_soak_prog + delta;
+            if (v < 0) v = 0;
+            if (v > 2) v = 2;
+            if ((uint32_t)v != st_soak_prog) { st_soak_prog = (uint8_t)v; ui_dirty = 1; }
+        } else if (row->aux == 3u) {                /* st_cal_dv: B4 decivolt entry */
+            v = (int32_t)st_cal_dv + delta;
+            if (v < 0) v = 0;
+            if (v > 600) v = 600;
+            if ((uint32_t)v != st_cal_dv) { st_cal_dv = (uint16_t)v; ui_dirty = 1; }
         }
     }
     /* MRK_FIX: refusal is the designed behaviour (nothing to do) */
@@ -4427,29 +4541,37 @@ static void st_glyph_align(void)
     cv_text(212, 34, &FONT_S, "100", st_tok(ST_DIM));
     cv_blit(0, 156);
 }
-static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed */
+static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed.
+                                                    B5/B6: KEYMAP made this the FOURTH row -> the
+                                                    note strip moved down 32 px and these
+                                                    thumbnails were recomposed into the freed
+                                                    18 px band @186..204 (A5/A2/A8 respace
+                                                    precedent: identity preserved, scale
+                                                    reduced -- SUBTLE ground / GRID horizon+
+                                                    rays / DUSK gradient+disc, active frame
+                                                    magenta exactly as before). */
 {
     int32_t i, x;
     uint32_t r;
-    cv_begin(240, 44, st_tok(ST_BG));
+    cv_begin(240, 18, st_tok(ST_BG));
     for (i = 0; i < 3; i++) {
         x = 40 + i * 58;
         if (i == 0) {                                    /* SUBTLE: plain ground */
-            cv_rect(x, 8, 44, 26, st_tok(ST_BG_DEEP));
+            cv_rect(x, 2, 44, 14, st_tok(ST_BG_DEEP));
         } else if (i == 1) {                             /* GRID: horizon + rays */
-            cv_line(x, 21, x + 44, 21, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 40, 100));
-            cv_line(x + 22, 8, x, 34, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
-            cv_line(x + 22, 8, x + 44, 34, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
+            cv_line(x, 9, x + 44, 9, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 40, 100));
+            cv_line(x + 22, 2, x, 16, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
+            cv_line(x + 22, 2, x + 44, 16, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
         } else {                                         /* DUSK + SUN: gradient sliver + disc */
-            for (r = 0; r < 26; r += 2)
-                cv_rect(x, 8 + (int32_t)r, 44, 2,
-                        st_mix(st_tok(ST_PEACH), st_tok(ST_MAGENTA), r * 100 / 26, 100));
-            st_disc(x + 22, 18, 6, st_tok(ST_SUN));
+            for (r = 0; r < 14; r += 2)
+                cv_rect(x, 2 + (int32_t)r, 44, 2,
+                        st_mix(st_tok(ST_PEACH), st_tok(ST_MAGENTA), r * 100 / 14, 100));
+            st_disc(x + 22, 9, 3, st_tok(ST_SUN));
         }
-        st_box(x - 1, 7, 46, 28,
+        st_box(x - 1, 1, 46, 16,
                (uint32_t)i == ui_vals[1] ? st_tok(ST_MAGENTA) : st_tok(ST_RULE));
     }
-    cv_blit(0, 158);
+    cv_blit(0, 186);
 }
 /* one editor row: selected = stronger magenta-tinted band (22 % — one step up from SURF's 12 %,
  * owner review r1: the old band read too faint at arm's length) + magenta tick + TEXT value;
@@ -4589,12 +4711,19 @@ static void st_draw_menu_page(void)
     if (pg->note) {
         cv_begin(240, 16, st_tok(ST_BG));
         {
-            uint32_t nw = (uint32_t)text_w(&FONT_S, pg->note);
+            /* B5/B6: when the owner reinterprets the keyboard, the note strip SPEAKS THE
+             * CONSEQUENCE (clamp disclosures -- honesty on-page, not buried in docs). Both
+             * strings stay <= 26 chars, width-audited against FONT_S ~7.5 px/char at 240 px;
+             * ALL-CAPS matches the ALIGN note precedent for technical statements. */
+            const char *note = pg->note;
+            if (ui_page == PG_DISPLAY && st_keymap == 1u) note = "16+250 LAND ON BAND EDGES";
+            if (ui_page == PG_DISPLAY && st_keymap == 2u) note = "LOW 4 NOTES CLAMP TO 20 HZ";
+            uint32_t nw = (uint32_t)text_w(&FONT_S, note);
             /* ST_MID: describing text lifted one house-gray step above DIM (owner review r1 —
              * DIM-on-BG read faint at 240 px). DIM2 stays reserved for the deliberately-muted
              * refusal signal on fixed rows. Sentence case with proper units (Hz/kHz/dB): the
              * panel voice reads calmer than ALL-CAPS shout at this size. */
-            cv_text(st_center_x(nw), 0, &FONT_S, pg->note, st_tok(ST_MID));
+            cv_text(st_center_x(nw), 0, &FONT_S, note, st_tok(ST_MID));
         }
         cv_blit(0, 34u + pg->n * 32u + 6u);
     }
@@ -4747,6 +4876,7 @@ static void app_main(void)
     for (;;) {
         uint32_t keys, down, b, rel, udown;
         static uint32_t prev_nstate = 0;          /* upper-register hold state (edge detect) */
+        static uint32_t prev_km = 0;              /* B5/B6: full-matrix hold state (relayout edge detect) */
         uint32_t nt_all = fm1_in.notes;           /* bits 0..26 = F3..G5 (full panel truth) */
         platform_poll();
 
@@ -4754,6 +4884,33 @@ static void app_main(void)
           for (j = 0; j < NKEYS; j++) if (nt_all >> KB[j] & 1u) keys |= 1u << j; }
         down = keys & ~prev;
         prev = keys;
+        if (st_keymap != 0u) {
+            /* ---- B5/B6 RELAYOUT MODES (KEYMAP preference dimension, schema-2 seat) ----
+             * ISO(1)/CHROMATIC(2) claim the FULL 27-key matrix as ABSOLUTE frequency
+             * selectors: each rising edge snaps KN[0]/P[0] to the committed detent table
+             * through the SAME glide-mediated channel the upper-register anchors use
+             * (C5: nothing is ever stepped into the audio path), posts EV_CLRF (the
+             * ladder wins on touch, anchor precedent) and yields any walker (hand beats
+             * machine, encoder-drain law). Redundant neighbouring keys (shared ISO
+             * centres, disclosed) repeat their landing -- deterministic, idempotent per
+             * edge. The shipped ANCHORS grammar runs byte-identical whenever the
+             * preference is 0: the frozen hello.wav contract lives entirely inside the
+             * else branch below (drift-guarded in tests/test_bwave_features.py::KeymapPref).
+             * Out-of-band landings clamp to the band edge and the note strip SPEAKS IT
+             * (dynamic-note precedent, TONE advice line). */
+            uint32_t rise27 = nt_all & ~prev_km;
+            prev_km = nt_all;
+            for (k = 0; k < 27u; k++)
+                if (rise27 >> k & 1u) {
+                    uint8_t det = (uint8_t)(st_keymap == 1u ? KM_ISO_DET[k] : KM_CHR_DET[k]);
+                    KN[0] = det;
+                    P[0] = (uint32_t)det;
+                    ev_post(EV_CLRF);
+                    force_repaint = 1;
+                }
+            if (rise27 && wk_mode) wk_disarm();
+        } else {
+            /* the shipped ANCHORS grammar, VERBATIM below (frozen WAV-sha contract) */
         for (k = 0; k < NKEYS; k++)
             if (down >> k & 1u) ev_post(k);       /* the nudge goes to the ISR, which owns trim (UNCHANGED) */
 
@@ -4778,6 +4935,7 @@ static void app_main(void)
           if (udown & 32u){ int32_t x = (int32_t)KN[3] - 1; KN[3] = (uint8_t)(x < 0 ? 0 : x); P[3] = KN[3]; force_repaint = 1; } /* context step down  */
           if (udown & 64u){ int32_t x = (int32_t)KN[3] + 1; KN[3] = (uint8_t)(x > 127 ? 127 : x); P[3] = KN[3]; force_repaint = 1; } /* context step up */
         }
+        }   /* end ANCHORS-mode frozen grammar (B5/B6 relayout branches take precedence above) */
 
         b = fm1_input_edges(&rel);
         if (b & (1u << BTN_PLAY)) ev_post(EV_PLAY);    /* trigger / stop — everywhere, menu or not */
@@ -5060,9 +5218,37 @@ static void app_main(void)
                                        : pub_sw * 27u / 1000u;
                 if (idx > 26u) idx = 26u;
                 for (i = 0; i < 27u; i++) fm1_led_key(KEY_LED(14u + i), (int)(i == idx));
-            } else {
+            } else if (st_keymap == 0u) {
                 for (i = 0; i < NKEYS; i++)                    /* the held white keys light under the fingers */
                     fm1_led_key(KEY_LED(KB[i]), (int)(keys >> i & 1u));
+            } else {
+                /* B5/B6 relayout modes claim the FULL 27-key matrix (full-surface rule):
+                 * bright lane = pressed keys (<=27 writes, chase arbitration UNTOUCHED --
+                 * this branch only runs when NOT chasing). Glow lane (separate mono layer,
+                 * NON-RGB owner law): the ACTIVE-BAND indicator dims every key sharing the
+                 * sounding frequency's neighbourhood -- nearest ISO centre (mode 1, bounded
+                 * scan of KM_ISO_CENT) or octave group (mode 2, KM_GRP_LO thresholds).
+                 * Budget: <=27 bright + <=27 glow per pass ONLY while a relayout mode is
+                 * active; ANCHORS mode writes zero key-glows (SEL landmark only -- shipped
+                 * behaviour byte-identical). Held keys suppress their own glow (bright wins
+                 * the cell; the glow means 'band-mate at rest'). */
+                uint32_t fx = st_fx_now(), grp = 0u, bnd = 0u, best = 0x7FFFFFFFu, j;
+                if (st_keymap == 1u) {
+                    for (j = 0; j < 13u; j++) {
+                        uint32_t d = fx > KM_ISO_CENT[j] ? fx - KM_ISO_CENT[j]
+                                                         : KM_ISO_CENT[j] - fx;
+                        if (d < best) { best = d; bnd = j; }
+                    }
+                } else {
+                    grp = fx >= KM_GRP_LO[2] ? 2u : fx >= KM_GRP_LO[1] ? 1u : 0u;
+                }
+                for (i = 0; i < 27u; i++) {
+                    int held = (int)(nt_all >> i & 1u);
+                    fm1_led_key(KEY_LED(14u + i), held);
+                    int mate = st_keymap == 1u ? (KM_ISO_BAND[i] == bnd)
+                                               : ((i / 12u) == grp);
+                    fm1_led_key_glow(KEY_LED(14u + i), (int)(mate && !held));
+                }
             }
             /* Menu landmark: SEL glows on the dim layer while the menu is open -- a capability-honest
              * "you are in the menu" beacon. FM-1 rows render on-screen and the matrix carries no

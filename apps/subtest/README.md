@@ -213,6 +213,24 @@ Anything else your controller sends is ignored, so a stranger's gear can't scram
 your settings by accident. The screen keeps showing what the PANEL says; if you then
 touch a knob, the panel wins and the remote override steps aside.
 
+## Choosing how the keys behave
+
+Under **DISPLAY → KEYMAP** the panel keys can work three ways — pick one and it is
+remembered for next time:
+
+- **Anchors** (the factory way): low keys pull the tone down, high keys push it up,
+  one press at a time — the way this instrument has always behaved.
+- **ISO bands**: every key jumps straight to a standard one-third-octave centre,
+  16 Hz to 250 Hz, so you can land exactly on the bands your analyser shows. The
+  two centres outside this instrument's voice (16 and 250 Hz) rest at its edges —
+  the screen tells you so while this mode is chosen.
+- **Chromatic notes**: every key plays one fixed sub-bass note, from C0 up to D2 —
+  walk the keys to find the notes that make your room ring. The four lowest notes
+  rest at the bottom of the range; the screen says so too.
+
+While a relayout mode is active, the keys beneath your fingers light up, and the
+dim companion light shows which neighbours share the band you're hunting in.
+
 ## The two little speakers
 
 They're not decoration — they're a picture of the sound, drawn in three languages at once

@@ -636,10 +636,92 @@ def scalars(inc_x10_q7: int):
 
 
 # ---------------------------------------------------------------- build + invariants
+# ---- B-WAVE (feat/subtest-bwave): B5/B6 KEYMAP preference dimension ---------------
+# The ISO 1/3-octave acoustic centres named by the owner mission (x10 Hz units,
+# standard series 16 Hz .. 250 Hz). Two of the thirteen sit OUTSIDE the ratified
+# 20.0..200.0 Hz instrument band and land on the band EDGE by nearest-detent --
+# disclosed as invariant counts, never hidden (house honesty culture).
+ISO_CENTERS_X10 = [160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500]
+N_KEYS = 27                                   # full panel matrix F3..G5
+
+
+def _nearest_detent(lad, f_x10):
+    """Nearest committed ladder detent to a target in x10 Hz units; ties resolve
+    to the LOWER detent deterministically (ARP_PAT precedent)."""
+    return min(range(128), key=lambda i: (abs(lad[i] - f_x10), i))
+
+
+def keymap_tables():
+    """B5/B6: the two relayout dimensions as committed detent tables.
+
+    ISO mode: the 27 keys map MONOTONICALLY onto the 13 standard centres,
+    idx(k) = k*13//27 -- every centre gets at least one key, adjacent keys may
+    share one (redundancy is harmless; MONOTONICITY is the contract: low keys
+    pull low centres, high keys pull high centres). CHROMATIC mode: the 27 keys
+    are the 27 semitones C0..D2 (MIDI notes 12..38, A440 reference) -- the
+    mission's stated room-mode hunting region, exactly 27 notes for exactly 27
+    keys. Both snap through the SAME glide-mediated KN[0]/P[0] channel the
+    upper-register anchors use (C5: nothing is ever stepped into the audio
+    path); out-of-band targets clamp to the band edge with the count DISCLOSED
+    by the invariant gates below."""
+    lad = ladder_table(128)
+    iso_det, iso_band = [], []
+    for k in range(N_KEYS):
+        ci = k * len(ISO_CENTERS_X10) // N_KEYS
+        iso_band.append(ci)
+        iso_det.append(_nearest_detent(lad, ISO_CENTERS_X10[ci]))
+    chr_det, chr_fx = [], []
+    for k in range(N_KEYS):
+        f_hz = 440.0 * 2.0 ** ((12 + k - 69) / 12.0)     # MIDI note 12+k, A440 ref
+        fx = r_int(f_hz * 10.0)
+        chr_fx.append(fx)
+        chr_det.append(_nearest_detent(lad, fx))
+    # octave-group thresholds for the LED active-band glow predicate (runtime scans
+    # these three integers; UI rate only, zero floats): groups C0-B0 / C1-B1 / C2-D2
+    grp_lo = [chr_fx[0], chr_fx[12], chr_fx[24]]
+    return iso_det, iso_band, chr_det, chr_fx, grp_lo
+
+
+def actrim_shelf_table(n_buckets=20):
+    """B4: the <20 Hz AC-coupling compensation shelf, Q8 factors per 10-x10Hz bucket.
+
+    MODEL, disclosed as such (approximation honesty on-page + in TECHNICAL): a
+    first-order high-pass with fc = 13.0 Hz -- a typical small-signal coupling
+    corner -- in the AMPLITUDE domain (the estimate is voltage-like: sqrt of the
+    power ratio), normalised against raw(FMAX) so the curve approaches unity as
+    f approaches the band ceiling. shelf(b) = round(256 * sqrt(raw(mid_b)/raw(2000))),
+    mid_b = b*10+5 x10Hz. Monotone non-decreasing, bounded by 256.
+
+    REACHABILITY (why the boundary step is a non-issue, stated not hidden): the
+    shelf is only consulted when fx < FX_LO (20.0 Hz), and the ONLY source that
+    produces fx below the floor is the A7 SUBLOG ladder, whose top rung is
+    15.0 Hz -> buckets 0..14 are the reachable range (top reachable entry ~191/256
+    = -2.4 dB at 15 Hz, self-consistent with the 13 Hz corner model). Buckets
+    15..19 are unreachable reserves that stay monotone toward unity; within SUB
+    mode the walk is sample-continuous, and leaving SUB is a mode change whose
+    estimate semantics change anyway (A7 disclosure). The owner's real chain may
+    differ -- that is why the row is a toggle and the page says ESTIMATE, not
+    measurement."""
+    fc = 130                                          # 13.0 Hz modelled corner (x10 Hz)
+
+    def raw(f_x10):
+        f2 = f_x10 * f_x10
+        return f2 / (f2 + fc * fc)
+
+    ref = raw(FMAX_X10)                               # normaliser at the band ceiling
+    out = []
+    for b in range(n_buckets):
+        mid = b * 10 + 5
+        ratio = raw(mid) / ref
+        out.append(int(clamp(r_int(256.0 * math.sqrt(ratio)), 0, 256)))
+    return out
+
+
 def build():
     g, db = gain_tables()
     nbw, compn, fchz = noise_tables()
     inc_q7 = r_int((2.0 ** 32 / (10.0 * FS)) * 128.0)
+    km = keymap_tables()
     return {
         "SIN": sine_table(512),
         "LADDER": ladder_table(128),
@@ -670,6 +752,14 @@ def build():
         "TRIA": tri_table(512),                  # A7: triangle wave Q15 (SIN's drift-checked twin)
         "PHASE_Q32": phase_q32_table(361),       # A3: degree -> Q32 phase offset table
         "VOSS_TRIM": voss_trim_table()[0],         # A8: per-anchor pink trim ladder Q4
+        # ---- B-WAVE (feat/subtest-bwave): generated per the same doctrine ----------
+        "KM_ISO_CENT": ISO_CENTERS_X10,               # B5/B6: runtime band-lookup centres
+        "KM_ISO_DET": km[0],                       # B5/B6: ISO 1/3-oct relayout detents
+        "KM_ISO_BAND": km[1],                      # B5/B6: per-key centre index (glow lane)
+        "KM_CHR_DET": km[2],                       # B5/B6: chromatic C0..D2 detents
+        "KM_CHR_FX": km[3],                        # B5/B6: chromatic target x10 Hz values
+        "KM_GRP_LO": km[4],                        # B5/B6: octave-group thresholds (LED glow)
+        "ACTRIM_Q8": actrim_shelf_table(),         # B4: <20 Hz AC shelf compensation Q8
         "SCALARS": scalars(inc_q7),
     }
 
@@ -848,6 +938,38 @@ def invariants(t):
     inv["voss_landing_min"] = round(min(_land), 1)                # evidence, gated below
     inv["voss_landing_max"] = round(max(_land), 1)
     inv["voss_max_deviation"] = round(_dev, 1)                    # |landing - target| max
+    # ---- B-WAVE invariants (feat/subtest-bwave) -----------------------------------
+    iso_d, iso_b = t["KM_ISO_DET"], t["KM_ISO_BAND"]
+    chr_d, chr_f, grp = t["KM_CHR_DET"], t["KM_CHR_FX"], t["KM_GRP_LO"]
+    lad = t["LADDER"]
+    inv["km_iso_monotone_nondecreasing"] = all(iso_d[i] <= iso_d[i + 1] for i in range(26))
+    inv["km_iso_covers_all_13_centers"] = sorted(set(iso_b)) == list(range(13))
+    inv["km_chr_nondecreasing"] = all(chr_d[i] <= chr_d[i + 1] for i in range(26))
+    inv["km_detents_in_band"] = all(0 <= d <= 127 for d in iso_d + chr_d)
+    # chromatic span: C0 (MIDI 12, A440 ref -> 163.5 x10Hz rounds to 164 .. D2 (38) -> 734)
+    inv["km_chr_span_C0_to_D2"] = (chr_f[0], chr_f[-1]) == (r_int(16.3516 * 10.0), r_int(73.4162 * 10.0))
+    # clamp disclosures (honesty gates: a changed count means the docs must change too)
+    oob_iso = [k for k in range(27)
+               if ISO_CENTERS_X10[iso_b[k]] < FMIN_X10 or ISO_CENTERS_X10[iso_b[k]] > FMAX_X10]
+    inv["km_iso_out_of_band_keys"] = len(oob_iso)                 # evidence; gated below
+    inv["km_iso_clamped_land_on_edges"] = all(
+        iso_d[k] == (0 if ISO_CENTERS_X10[iso_b[k]] < FMIN_X10 else 127) for k in oob_iso)
+    chr_oob = [k for k in range(27) if chr_f[k] < FMIN_X10]
+    inv["km_chr_below_floor_keys"] = len(chr_oob)                 # evidence; gated below
+    inv["km_chr_floor_landings_exact"] = all(chr_d[k] == 0 for k in chr_oob)
+    inv["km_grp_lo_ascending"] = grp[0] < grp[1] < grp[2]
+    inv["km_iso_cent_table_exact"] = (len(ISO_CENTERS_X10) == 13 and
+                                     ISO_CENTERS_X10 == sorted(ISO_CENTERS_X10) and
+                                     t["KM_ISO_CENT"] == ISO_CENTERS_X10)
+    ac = t["ACTRIM_Q8"]
+    inv["actrim_len_20"] = len(ac) == 20
+    inv["actrim_monotone_nondecreasing"] = all(ac[i] <= ac[i + 1] for i in range(len(ac) - 1))
+    inv["actrim_bounded_q8"] = all(0 <= v <= 256 for v in ac)
+    # reachable range = buckets 0..14 (A7 SUBLOG tops out at 15.0 Hz); the top
+    # reachable entry must sit near the 13 Hz-corner prediction (~191/256 = -2.4 dB)
+    inv["actrim_top_reachable_sane"] = 170 <= ac[14] <= 210
+    inv["actrim_deep_bucket_sane"] = ac[0] <= 16                  # strongest modeled sag near DC
+    inv["actrim_reserve_approaches_unity"] = ac[19] >= ac[14]     # monotone reserves toward 256
     return inv
 
 
@@ -868,6 +990,10 @@ def check_invariants(inv):
             ok = 7700 <= v <= 8600       # A8 pink ladder holds the SAME level target
         elif k == "voss_max_deviation":
             ok = v <= 450                # worst anchor within ~5.5% of target (RMS-linearity residual)
+        elif k == "km_iso_out_of_band_keys":
+            ok = v == 5                  # keys 0-2 (16 Hz centre) + keys 25-26 (250 Hz centre): disclosed
+        elif k == "km_chr_below_floor_keys":
+            ok = v == 4                  # C0/C#0/D0/D#0 sit below the 20.0 Hz floor: disclosed
         elif isinstance(v, bool):
             ok = v
         else:
@@ -878,8 +1004,8 @@ def check_invariants(inv):
 
 
 # ---------------------------------------------------------------- emit
-def fmt_array(name, ctype, values, per_line=8, indent="    "):
-    out = [f"static const {ctype} {name}[{len(values)}] = {{"]
+def fmt_array(name, ctype, values, per_line=8, indent="    ", suffix=""):
+    out = [f"static const {ctype} {name}[{len(values)}]{suffix} = {{"]
     for i in range(0, len(values), per_line):
         out.append(indent + ", ".join(str(v) for v in values[i:i + per_line]) +
                    ("," if i + per_line < len(values) else ""))
@@ -1002,6 +1128,43 @@ def emit_c(t):
         " * landings gated into the SAME 7700..8600 RMS window the white/banded paths",
         " * hold. Source stays in the ratified +/-32768 domain, so every existing overflow",
         " * proof carries over unchanged. */",
+        "",
+        fmt_array("KM_ISO_CENT", "uint16_t", t["KM_ISO_CENT"], per_line=7),
+        "/* Runtime band-lookup: the 13 standard ISO centres (x10 Hz), identical to",
+        " * ISO_CENTERS_X10 in gen_tables.py. The LED active-band predicate scans THIS",
+        " * table at UI rate (bounded integer compares, zero floats). */",
+        "",
+        fmt_array("KM_ISO_DET", "uint8_t", t["KM_ISO_DET"], per_line=14),
+        fmt_array("KM_ISO_BAND", "uint8_t", t["KM_ISO_BAND"], per_line=14),
+        fmt_array("KM_CHR_DET", "uint8_t", t["KM_CHR_DET"], per_line=14),
+        "/* KM_CHR_FX carries the chromatic target frequencies for the PROBE/Test mirror",
+        " * (single source of truth lives here); the device builds its group predicate from",
+        " * KM_GRP_LO only, so the array is marked unused-on-device rather than carried dead",
+        " * quietly. Append-only emission: removing the marker would be a silent schema change. */",
+        fmt_array("KM_CHR_FX", "uint16_t", t["KM_CHR_FX"], per_line=9, suffix="__attribute__((unused))"),
+        fmt_array("KM_GRP_LO", "uint16_t", t["KM_GRP_LO"], per_line=3),
+        "/* B5/B6 KEYMAP relayout tables (preference dimension, ANCHORS default keeps the",
+        " * shipped grammar byte-identical). KM_ISO_*: the 27 keys map monotonically onto the",
+        " * 13 standard 1/3-octave centres (idx = k*13//27; every centre covered; redundancy",
+        " * across adjacent keys disclosed, monotonicity IS the contract). Out-of-band centres",
+        " * (16 Hz below the floor, 250 Hz above the ceiling) land on the BAND EDGE by",
+        " * nearest-detent -- 5 keys, invariant-counted and stated on-page. KM_CHR_*: the 27",
+        " * keys are the 27 semitones C0..D2 (A440 reference) for room-mode hunting; the 4",
+        " * notes below the 20.0 Hz floor clamp to it (invariant-counted, disclosed). All",
+        " * snap through the glide-mediated KN[0]/P[0] channel the anchors use (C5).",
+        " * KM_GRP_LO: octave-group thresholds for the LED active-band glow predicate.",
+        " * Every landing within one ladder rung of nominal; gates in invariants(). */",
+        "",
+        fmt_array("ACTRIM_Q8", "uint8_t", t["ACTRIM_Q8"], per_line=10),
+        "/* B4 <20 Hz AC-coupling compensation shelf, Q8 factors per 10-x10Hz bucket:",
+        " * first-order high-pass MODEL (fc = 13.0 Hz, typical small-signal coupling corner),",
+        " * AMPLITUDE domain (the estimate is voltage-like: sqrt of the power ratio), normalised",
+        " * toward unity at the band ceiling. Monotone, bounded <=256. REACHABILITY disclosed:",
+        " * consulted only when fx < 20.0 Hz, and the only sub-floor source is the A7 SUBLOG",
+        " * ladder (top rung 15.0 Hz) -> buckets 0..14 are the live range (top ~191/256 = -2.4 dB",
+        " * at 15 Hz, self-consistent with the corner model); 15..19 are monotone reserves.",
+        " * The owner's real chain may differ: the row is a TOGGLE and the page says ESTIMATE,",
+        " * never measurement. Approximation honesty per mission; mirror-proved in-suite. */",
         "",
         f"#define FX_LO {sc['fx_lo']}u            /* band floor: 20.0 Hz in 0.1 Hz units */",
         f"#define FX_HI {sc['fx_hi']}u            /* band ceiling: 200.0 Hz */",

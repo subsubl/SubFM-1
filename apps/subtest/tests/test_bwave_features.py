@@ -62,6 +62,30 @@ def parse_page_enum(src):
 PAGE_NAMES, NPAGES_LIVE = parse_page_enum(APPC)
 PAGE_INDEX = {name: i for i, name in enumerate(PAGE_NAMES)}
 
+
+def live_page_rows():
+    """LIVE page names + NPAGES + per-page row counts parsed from app.c source.
+    Same law as test_menu_math.MenuNavigation._live_layout (frozen literals are
+    the PR#15 false-green class); duplicated here so this suite runs standalone."""
+    m = re.search(r"enum \{ (PG_MAIN[^}]*)\};", APPC, re.S)
+    body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
+    names = [re.sub(r"\s*=.*$", "", t.strip()).strip()
+             for t in body.split(",") if t.strip()]
+    assert names and names[-1] == "NPAGES"
+    names = names[:-1]
+    rows_of = {}
+    for rm in re.finditer(r"static const st_row_t (ROWS_\w+)\[\] = \{(.*?)\n\};",
+                          APPC, re.S):
+        arr = re.sub(r"/\*.*?\*/", "", rm.group(2), flags=re.S)
+        rows_of[rm.group(1)] = len(re.findall(r"\{[^{}]*\}", arr))
+    pm = re.search(r"static const st_page_t PAGES\[NPAGES\] = \{(.*?)\n\};", APPC, re.S)
+    pbody = re.sub(r"/\*.*?\*/", "", pm.group(1), flags=re.S)
+    entries = re.findall(r'\{\s*"(\w+)"\s*,\s*(ROWS_\w+|0)\s*,', pbody)
+    rows = {i: (rows_of.get(a, 0) if a != "0" else 0)
+            for i, (_, a) in enumerate(entries)}
+    assert [e[0] for e in entries] == [n[3:] for n in names], "PAGES order != enum order"
+    return names, len(names), rows
+
 RATIFIED_TAIL_16 = ["PG_MAIN", "PG_TONE", "PG_SWEEP", "PG_BURST", "PG_NOISE", "PG_IMD",
                     "PG_DISPLAY", "PG_INFO", "PG_POLARITY", "PG_PHASE", "PG_CALIB",
                     "PG_CRAWL", "PG_ROOM", "PG_SUB", "PG_CTA", "PG_ALIGN"]
@@ -351,13 +375,77 @@ class MidiSourceGuards(unittest.TestCase):
             self.assertNotIn(toks[1] if len(toks) > 1 else "", ("midi", "trs"),
                              f"hello.txt exercises MIDI: {line}")
 
-    def test_z_b1_script_naming_and_order(self):
-        """New-script naming law: z-b1_midi.txt sorts AFTER hello.txt (the
-        acceptance-render hijack trap: build_app.py picks sorted(*.txt)[0])."""
+    def test_z_b_scripts_naming_and_order(self):
+        """New-script naming law: EVERY z-b*.txt host script sorts AFTER hello.txt
+        (the acceptance-render hijack trap: build_app.py picks sorted(*.txt)[0])."""
         txts = sorted(p.name for p in SCRIPTS.glob("*.txt"))
         self.assertEqual(txts[0], "hello.txt")
-        self.assertIn("z-b1_midi.txt", txts)
-        self.assertGreater(txts.index("z-b1_midi.txt"), txts.index("hello.txt"))
+        zb = [t for t in txts if t.startswith("z-b")]
+        self.assertIn("z-b1_midi.txt", zb)
+        self.assertIn("z-b5_keymap.txt", zb)
+        for t in zb:
+            self.assertGreater(txts.index(t), txts.index("hello.txt"),
+                               f"{t} must sort after hello.txt (acceptance pick)")
+
+    def test_probe_timeline_pinned_to_b5_script(self):
+        """BOTH files read (adopt_probes precedent): every T5_* constant in
+        bwave_probes.py must match the actual event in z-b5_keymap.txt."""
+        probe_src = (SCRIPTS / "bwave_probes.py").read_text(encoding="utf-8")
+        consts = dict(re.findall(r"^(T5_\w+|B5_END_MS) = (\d+)", probe_src, re.M))
+        self.assertTrue(consts, "no b5 timeline constants found in bwave_probes.py")
+        events = {}
+        for line in (SCRIPTS / "z-b5_keymap.txt").read_text(encoding="utf-8").splitlines():
+            code = line.strip()
+            if not code or code.startswith("#"):
+                continue
+            code = code.split("#", 1)[0].strip()       # strip inline comments FIRST
+            if not code:
+                continue
+            toks = code.split()
+            t = int(toks[0])
+            events[t] = (toks[1], tuple(toks[2:])) if len(toks) > 2 else (toks[1], ())
+
+        def want(name):
+            self.assertIn(name, consts, f"{name} missing from probe constants")
+            return int(consts[name])
+
+        kind, payload = events[want("T5_TRIGGER")]
+        self.assertEqual((kind, payload), ("btn", ("12",)))
+        kind, payload = events[want("T5_MENU_OPEN")]
+        self.assertEqual((kind, payload), ("btn", ("3",)))
+        kind, payload = events[want("T5_MENU_CLOSE1")]
+        self.assertEqual((kind, payload), ("btn", ("3",)))
+        kind, payload = events[want("T5_ISO_KEY")]
+        self.assertEqual((kind, payload), ("keys", ("0x1000",)))       # bit 12
+        self.assertEqual(int(payload[0], 0), 1 << 12)
+        kind, payload = events[want("T5_CHR_KEY")]
+        self.assertEqual((kind, payload), ("keys", ("0x1000000",)))     # bit 24
+        self.assertEqual(int(payload[0], 0), 1 << 24)
+        kind, payload = events[want("T5_NUDGE_KEY")]
+        self.assertEqual((kind, payload), ("keys", ("0x80",)))          # bit 7
+        kind, payload = events[want("T5_STOP")]
+        self.assertEqual((kind, payload), ("btn", ("12",)))
+        ends = [t for t, (k, _) in events.items() if k == "end"]
+        self.assertEqual(ends, [want("B5_END_MS")])
+
+    def test_z_b5_navigation_arithmetic_pins(self):
+        """The script's menu walk must actually REACH the KEYMAP row under the
+        live layout: 6 page-fwd hops MAIN(0)->DISPLAY(6), 3 cursor steps to row
+        3, and the adjust sequence walks the seat 0->1->2->1->0 (fold law: one
+        event = one step). Derived from the LIVE enum, never frozen."""
+        names, npages, rows = live_page_rows()
+        self.assertGreaterEqual(npages, 7, "DISPLAY must exist at slot >= 6")
+        self.assertEqual(names[6], "PG_DISPLAY")
+        self.assertEqual(rows[6], 4, "KEYMAP is the fourth DISPLAY row (cursor 3)")
+        # adjust sequence arithmetic over the seat domain 0..2:
+        seq, cur = [1, 1, -1, -1], 0                   # ISO set, CHR set, restore x2
+        for d in seq:
+            cur = max(0, min(2, cur + d))
+        self.assertEqual(cur, 0, "restore sequence must land back on ANCHORS")
+        mid = 0
+        for d in seq[:2]:
+            mid = max(0, min(2, mid + d))
+        self.assertEqual(mid, 2, "two ups from ANCHORS reach CHROMATIC")
 
     def test_z_b1_timeline_monotone_and_wellformed(self):
         script = (SCRIPTS / "z-b1_midi.txt").read_text(encoding="utf-8")
@@ -576,6 +664,147 @@ class SchemaTwoPersistence(unittest.TestCase):
         self.assertEqual(max_per_day, 43_200)
         self.assertGreater(100_000 / max_per_day, 2.0)          # even absurd ceiling outlasts 2 days
         self.assertGreater(100_000 / 50, 365 * 5)               # realistic: decades
+
+
+class KeymapPref(unittest.TestCase):
+    """B5/B6: the KEYMAP preference dimension -- one coherent switchable design.
+
+    Proves the assignment law from first principles (recomputed here, NOT copied
+    from the generator), the disclosed clamp counts, both LED active-band glow
+    predicates over their full input domains, the dispatch-branch guards (frozen
+    ANCHORS grammar preserved verbatim; relayout branch writes only sanctioned
+    channels), and the MRK_SEAT registry clamps. Persistence wiring for the
+    keymap FIELD itself is proved in SchemaTwoPersistence above."""
+
+    def setUp(self):
+        self.t = gt.build()
+        self.lad = self.t["LADDER"]
+        self.iso_det, self.iso_band, self.chr_det, self.chr_fx, self.grp_lo = \
+            gt.keymap_tables()
+
+    # -- assignment law, recomputed independently --------------------------------
+    def test_iso_assignment_law_recomputed(self):
+        cents = gt.ISO_CENTERS_X10
+        for k in range(27):
+            ci = k * 13 // 27                            # monotone surjection onto centres
+            expect = min(range(128), key=lambda i: (abs(self.lad[i] - cents[ci]), i))
+            self.assertEqual(self.iso_det[k], expect, f"ISO key {k} off-law")
+            self.assertEqual(self.iso_band[k], ci)
+        self.assertEqual(sorted(set(k * 13 // 27 for k in range(27))), list(range(13)),
+                         "every centre must carry at least one key")
+
+    def test_chr_span_and_floor_clamps_recomputed(self):
+        for k in range(27):
+            f_hz = 440.0 * 2.0 ** ((12 + k - 69) / 12.0)  # MIDI 12+k, A440 reference
+            self.assertEqual(self.chr_fx[k], gt.r_int(f_hz * 10.0))
+            expect = min(range(128), key=lambda i: (abs(self.lad[i] - self.chr_fx[k]), i))
+            self.assertEqual(self.chr_det[k], expect, f"CHR note {k} off-law")
+        # disclosed clamp counts (the on-page strings state these exact numbers)
+        below = [k for k in range(27) if self.chr_fx[k] < gt.FMIN_X10]
+        self.assertEqual(below, [0, 1, 2, 3], "C0/C#0/D0/D#0 -- 'LOW 4 NOTES' on-page truth")
+        self.assertTrue(all(self.chr_det[k] == 0 for k in below))
+        oob_iso = [k for k in range(27)
+                   if cents_oob(self.iso_band[k], gt.ISO_CENTERS_X10)]
+        self.assertEqual(oob_iso, [0, 1, 2, 25, 26], "'16+250 LAND ON BAND EDGES' truth")
+
+    # -- LED active-band glow predicates over their FULL domains -------------------
+    def test_glow_predicate_iso_total(self):
+        """band(fx) = nearest ISO centre; every sounding frequency has a NON-EMPTY
+        band-mate set (coverage invariant makes this total), and the predicate is
+        deterministic integer-only (mirror of the runtime scan)."""
+        cents = gt.ISO_CENTERS_X10
+        for fx in range(0, 2001, 7):                     # every x10Hz value, sampled densely
+            best, bnd = 0x7FFFFFFF, 0
+            for j in range(13):
+                d = abs(self.lad[0] * 0 + cents[j] - fx)  # pure integer compare
+                if d < best:
+                    best, bnd = d, j
+            mates = [k for k in range(27) if self.iso_band[k] == bnd]
+            self.assertTrue(mates, f"fx={fx}: empty band-mate set")
+            self.assertTrue(all(0 <= m <= 26 for m in mates))
+
+    def test_glow_predicate_chr_total(self):
+        """group(fx) via KM_GRP_LO thresholds; per-key group i//12 must AGREE with
+        the threshold predicate at every group boundary frequency."""
+        for g in range(3):
+            lo = self.grp_lo[g]
+            hi = self.grp_lo[g + 1] if g < 2 else 1 << 30
+            keys_g = [k for k in range(27) if k // 12 == g]
+            self.assertTrue(keys_g, f"group {g} has no keys")
+            for fx in (lo, hi - 1 if g < 2 else lo + 1000):
+                grp = 2 if fx >= self.grp_lo[2] else 1 if fx >= self.grp_lo[1] else 0
+                self.assertEqual(grp, g, f"threshold disagree at fx={fx}")
+
+    # -- dispatch-branch guards ----------------------------------------------------
+    def test_frozen_anchors_grammar_preserved_verbatim(self):
+        """The mode-0 path is the shipped frozen grammar, byte-for-byte: the nudge
+        loop and the upper-register anchor block must still exist VERBATIM inside
+        the else branch (hello.wav contract + drift law)."""
+        self.assertIn("if (down >> k & 1u) ev_post(k);       /* the nudge goes to the ISR, "
+                      "which owns trim (UNCHANGED) */", APPC)
+        for anchor in ("KN[0] = 0;   P[0] = 0;   ev_post(EV_CLRF)",
+                       "KN[0] = 38;  P[0] = 38;  ev_post(EV_CLRF)",
+                       "KN[0] = 76;  P[0] = 76;  ev_post(EV_CLRF)",
+                       "KN[0] = 99;  P[0] = 99;  ev_post(EV_CLRF)",
+                       "KN[0] = 127; P[0] = 127; ev_post(EV_CLRF)"):
+            self.assertIn(anchor, APPC, f"anchor line drifted: {anchor}")
+        # the relayout branch precedes it and gates on the seat
+        i_km = APPC.index("if (st_keymap != 0u) {")
+        i_frozen = APPC.index("if (down >> k & 1u) ev_post(k);")
+        self.assertLess(i_km, i_frozen)
+        self.assertIn("prev_km", APPC)
+
+    def test_relayout_branch_channel_discipline(self):
+        """Inside the relayout branch: ONLY sanctioned channels -- canonical KN[0]/P[0]
+        seats, EV_CLRF event, walker yield, repaint flag. No engine pokes, no direct
+        audio state, no persistence calls, no LED/pixel writes (choreography/draw own
+        those resources)."""
+        start = APPC.index("if (st_keymap != 0u) {")
+        end = APPC.index("} else {\n            /* the shipped ANCHORS grammar", start)
+        block = re.sub(r"/\*.*?\*/", "", APPC[start:end], flags=re.S)
+        for banned in ("eng_t", "e->", "settings_", "fm1_led", "cv_", "lcd_", "flg_"):
+            self.assertNotIn(banned, block, f"relayout branch touches {banned!r}")
+        for wanted in ("KM_ISO_DET[k]", "KM_CHR_DET[k]", "KN[0] = det;",
+                       "P[0] = (uint32_t)det;", "ev_post(EV_CLRF)", "wk_disarm()",
+                       "force_repaint = 1", "rise27 = nt_all & ~prev_km"):
+            self.assertIn(wanted, block, f"relayout branch missing {wanted!r}")
+
+    def test_seat_registry_clamps_mirror(self):
+        """MRK_SEAT branch mirrors: keymap folds into 0..2, actrim 0..1, soak_prog
+        0..2, cal_dv 0..600 (step 1 decivolt); unknown aux refuses (no write)."""
+        adj = APPC[APPC.index("row->kind == MRK_SEAT"):]
+        adj = adj[:adj.index("/* MRK_FIX: refusal")]
+        code = re.sub(r"/\*.*?\*/", "", adj, flags=re.S)
+        for seat, mx in (("st_keymap", 2), ("st_actrim", 1), ("st_soak_prog", 2)):
+            self.assertIn(f"if (v > {mx}) v = {mx};", code, f"{seat} clamp missing")
+            self.assertIn(f"{seat} = (uint", code)
+        self.assertIn("if (v > 600) v = 600;", code, "cal_dv ceiling missing")
+        self.assertIn("st_cal_dv = (uint16_t)v;", code)
+        # the branch ends without an else-write: unlisted aux refuses silently-by-design
+        self.assertNotIn("else", code[code.index("st_cal_dv = (uint16_t)v;"):],
+                         "unlisted seat aux must REFUSE, not guess")
+
+    def test_display_page_geometry_and_note_widths(self):
+        """Four rows -> note @168..184 -> glyph band @186..204 (18 px, recomposed);
+        dynamic clamp-disclosure strings stay width-audited (<=26 chars vs FONT_S)."""
+        self.assertIn('{"KEYMAP",    MRK_SEAT, 0, MFMT_KEYMAP, 0}', APPC)
+        self.assertIn("16+250 LAND ON BAND EDGES", APPC)
+        self.assertIn("LOW 4 NOTES CLAMP TO 20 HZ", APPC)
+        for s in ("16+250 LAND ON BAND EDGES", "LOW 4 NOTES CLAMP TO 20 HZ"):
+            self.assertLessEqual(len(s), 26)
+        self.assertIn("cv_blit(0, 186);", APPC)          # recomposed thumbnail band
+        self.assertIn("cv_begin(240, 18, st_tok(ST_BG));", APPC)
+
+    def test_formatter_names_and_buffer_safety(self):
+        names = ("ANCHORS", "ISO 1/3 OCT", "CHROMATIC")
+        self.assertIn('scat(buf, st_keymap == 0u ? "ANCHORS" : st_keymap == 1u ? "ISO 1/3 OCT" : "CHROMATIC");', APPC)
+        for n in names:
+            self.assertLessEqual(len(n), 12, "MFMT_KEYMAP buffer discipline (>=16 callers)")
+
+
+def cents_oob(band_idx, cents):
+    """Helper: True when the ISO centre sits outside the ratified instrument band."""
+    return cents[band_idx] < gt.FMIN_X10 or cents[band_idx] > gt.FMAX_X10
 
 
 if __name__ == "__main__":
