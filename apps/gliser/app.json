@@ -1,0 +1,46 @@
+{
+  "id": "gliser",
+  "name": "GLISER Sound System",
+  "version": "0.1",
+  "author": "Prometheus lab / subsubl",
+  "license": "GPL-3.0-only",
+  "description": "A speedboat rides your tune: press PLAY and a little internally-clocked loop plays while the boat crosses the water one wake-cell per beat, faster when the music is busy. Proof-of-concept coupled overlay on SubCore.",
+  "tagline": "Your tune drives the boat",
+  "tags": [
+    "game",
+    "overlay",
+    "rhythm",
+    "poc"
+  ],
+  "min_subcore": "subcore-v0.3.1",
+  "channel": "beta",
+  "product": "FM-1_650",
+  "board_prefix": "FM-1_65",
+  "data_family": "GLSR",
+  "screen_name": "GLISER",
+  "screen_colour": "0x043D",
+  "screen_colour2": "0x7EFF",
+  "store_magic": "0x474C5352",
+  "package_stem": "gliser",
+  "boards": [
+    "fm1"
+  ],
+  "source": "https://github.com/subsubl/SubFM-1/tree/main/apps/gliser",
+  "homepage": "https://subsubl.github.io/SubFM-1/app/gliser/",
+  "credits": "Built on SubCore (fm-1-subcore), inheriting the Felucca -> SLOOP -> Dinghy lineage: platform (C) Leo Kuroshita / Hugelton Instruments, SLOOP changes (C) isod89, Dinghy/OberVave (C) zvenson. The GLISER engine, sprite, ring coupling and renderer are ORIGINAL work (C) 2026 GLISER contributors (Prometheus lab): coupling patterns studied (not copied) from the fm1-scene-survey dossiers (DT-DEEP-STUDY.md, REPORT.md); no code taken from Dungeon-Tracker, Felucca, GhoulBox or Surf-Sloop. Loader-screen idea by Skiff/illuminus5. Terminus font ter-u16n (C) Elias Hanzer, SIL OFL 1.1. See LICENSING.md and apps/gliser/CREDITS.md.",
+  "features": [
+    "usb-audio-out",
+    "host-render-tested",
+    "midi-remote"
+  ],
+  "_provenance": {
+    "engine_source": "original - written for this wave (GO-B prototype, 2026-12-24): one C file over SubCore's platform.c supplying app_audio() + app_main(); the fusion core is a fixed-size activity ring published from the audio ISR's transport ticks and consumed by the main loop with a 'far behind: the latest only' clamp. Patterns studied from ~/workspace/fm1-scene-survey/DT-DEEP-STUDY.md sections 1 and 5 and re-implemented from principles; zero pasted or substantially-paraphrased code from the studied forks (Dungeon-Tracker / Felucca / GhoulBox / Surf-Sloop). See CREDITS.md.",
+    "engine_sha256": "ef5a73a4f6dc05f83270930f352177711a1006e7f6c5ea9fdb672f1910c7cbe9",
+    "sprite_source": "scripts/gen_sprite.py - original authored ASCII (16x8 speedboat, 2 bits a pixel) compiled to packed rows per the survey's sprite-pipeline discipline; drift-guarded by apps/gliser/tests/test_gliser.py (--check)",
+    "script_source": "apps/gliser/scripts/hello.txt (host acceptance matrix) + z-gliser_probe.txt (coupled-core probe script); probe driver scripts/probe_gliser.py",
+    "identity_note": "DEV PLACEHOLDER ONLY per build conventions: product FM-1_650 / board_prefix FM-1_65 is the shared, never-published dev slot (TWOOP/SUBTEST precedent, docs/IDENTITIES.md - adjacency inert). NO new identity family is reserved by this wave and tools/caps_registry.json is untouched; release identity assignment + registry rows are owner-gated release-time acts. This branch ships DRAFTS only: no tags, no releases, no version-publish.",
+    "overlay_relay": "Builder relay per hub PR-3 coordination notes: FM1_OVERLAY=gliser flows through tools/build_app.py's environment passthrough into the copied SubCore build.sh with ZERO plumbing (run_build inherits os.environ); the name 'gliser' matches the Repo-A overlay profile firmware/overlays/gliser/ EXACTLY (app id drops straight into the overlay vocabulary, tools/overlay_manifest.py NAME_RE lineage). On the current submodule pin (subcore-v0.3.1, pre-PR-3) the declaration is inert-but-harmless; the device-gate proof ran against fm-1-subcore main@2d5aef5 where the gates live (paired draft PR, see TECHNICAL.md section 12).",
+    "persistence_note": "POC ships WITHOUT saves, by design: zero storage calls (grep-asserted in the app suite), so the guarantee spine's erase/silence gates are never exercised and R5 is moot for this wave. Game + knob state is RAM-only per the studied precedent ('nothing of it is stored'). store_magic is declared for builder-anchor hygiene and a future wave only. Rationale: TECHNICAL.md section 10.",
+    "midilock_note": "The [E] MIDI-lock walk-drift finding (survey DT-DEEP-STUDY.md section 2.3) is OUT of POC scope AS BRIEFED, and additionally handled by construction here: the boat advances ONLY from ring buckets published in the ISR clock domain (kit_clock ticks), never from wall-clock x BPM, so the two timing sources that could separate do not exist in this engine. Labelled in TECHNICAL.md section 11."
+  }
+}

@@ -1,0 +1,48 @@
+# GLISER Sound System — credits & lineage
+
+## Originality statement
+
+The GLISER engine (`src/app.c`), the boat sprite art, the activity-ring
+coupling, the renderer and all documentation in this directory are ORIGINAL
+work written for the GO-B prototype wave (2026-12-24, Prometheus lab). No
+code, art data or table values were taken from, or substantially paraphrased
+from, any studied fork — Dungeon-Tracker, Felucca, GhoulBox, Surf-Sloop or
+any other catalogued FM-1 firmware. The studied repositories served as STUDY
+material only: patterns were read, understood and re-implemented from
+principles. Consequently no third-party licence obligation attaches to any
+file here beyond this repo's own GPL-3.0-only terms.
+
+## Lineage note (patterns consulted, code not copied)
+
+- Coupling pattern (fixed-size ring, ISR publishes per-sixteenth activity
+  buckets, consumer clamps "far behind: latest only", RAM-only game state):
+  studied from `~/workspace/fm1-scene-survey/DT-DEEP-STUDY.md` §1 (Dungeon
+  Tracker dossier) and re-expressed as GLISER's own `glq_*` ring.
+- Sprite discipline (authored ASCII → packed bit-table, offline generator with
+  drift guard): studied from the same dossier §5 and implemented as
+  `scripts/gen_sprite.py`.
+- Chip deltas / conversion plan / risk register R1–R5 framing:
+  `DT-DEEP-STUDY.md` §6–§7 and `REPORT.md` §7.
+- Empty-lane claim: the scene survey established [V-absence, 2026-12-24] that
+  no speedboat-named/themed app exists among the 583 catalogued FM-1
+  firmwares; nearest neighbour SURF SLOOP (a surf game riding music waves) was
+  consulted as SURVEY DATA ONLY — its name and concept appear in our records,
+  no code or assets from it appear here.
+- Canvas-contract lesson (pin strip height before platform.c): the repo's own
+  `apps/subtest` GUI-wave record, cited per attribution law.
+
+## Platform lineage (inherited, verbatim credits)
+
+Built on SubCore (fm-1-subcore), inheriting the Felucca → SLOOP → Dinghy
+lineage: platform (C) Leo Kuroshita / Hügelton Instruments; SLOOP changes
+(C) isod89; Dinghy/OberVave (C) zvenson. Loader-screen idea by
+Skiff/illuminus5. Terminus font ter-u16n (C) Elias Hanzer, SIL OFL 1.1.
+Kit facilities (kit_clock transport/ticks) are SubCore's, unmodified.
+
+GLISER engine, sprite, ring coupling and renderer: (C) 2026 GLISER
+contributors (Prometheus lab / subsubl), GPL-3.0-only like the repository.
+
+## Name
+
+GLISER is the Slovene word for speedboat (the owner's clarification of
+2026-12-24: literal, not decorative). Display name: "GLISER Sound System".
