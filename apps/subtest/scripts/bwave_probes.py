@@ -859,6 +859,13 @@ def probes_b2(P, x, spread):  # noqa: N803 (house letter)
             "writer's coalesced-commit window; render-time log witnesses the post-STOP "
             "commit -- and honestly ALSO one inside the first cooldown, because a 10 s "
             "rest IS a silence gap the ratified writer is entitled to use)")
+    # AUDIT FIX (A9 wave-end): this function previously fell off its end WITHOUT
+    # returning -- rc stayed None, sys.exit(None) made EVERY b2 run exit 0 even
+    # with failing checks, and the summary line never printed (the silent-failure
+    # class the house laws exist to kill). Terminal P.done() restored; the
+    # ProbeTerminalReturns guard in tests::test_bwave_features now binds this for
+    # EVERY probes_* suite, so the hole cannot reopen silently.
+    return P.done()
 
 
 # ---- B3 (REW CHIRP) timeline -- pinned by tests::B3RewLockstep reading BOTH files ----

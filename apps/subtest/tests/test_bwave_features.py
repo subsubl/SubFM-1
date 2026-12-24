@@ -1788,5 +1788,54 @@ class XovMirrorGuards(unittest.TestCase):
             self.assertIn(str(cnr), blk, f"corner {cnr} (x10) in the emitted CNR table region")
 
 
+class ProbeTerminalReturns(unittest.TestCase):
+    """AUDIT GUARD (found the hard way at A9 wave-end): probes_b2 fell off its
+    end without `return P.done()` -- rc stayed None, sys.exit(None) exited 0 even
+    with FAILING checks, and the ALL-CHECKS summary never printed. The silent-
+    failure class is now structurally impossible: EVERY probes_* suite function
+    in bwave_probes.py must terminate in `return P.done()` (AST-proved, not grep
+    hoped), and main() must exit with that rc."""
+
+    def setUp(self):
+        self.src = (SCRIPTS / "bwave_probes.py").read_text(encoding="utf-8")
+        self.tree = self._parse(self.src)
+
+    @staticmethod
+    def _parse(src):
+        import ast
+        return ast.parse(src)
+
+    def _funcs(self):
+        import ast
+        return [n for n in ast.walk(self.tree)
+                if isinstance(n, ast.FunctionDef) and n.name.startswith("probes_")]
+
+    def test_every_probe_suite_terminates_in_done(self):
+        import ast
+        funcs = self._funcs()
+        self.assertGreaterEqual(len(funcs), 6,
+                                "all six suites (b1..b5 + x9) present as functions")
+        for fn in funcs:
+            body = fn.body
+            # skip nested defs/helpers: only top-level statements of THIS function
+            last = None
+            for stmt in body:
+                if isinstance(stmt, (ast.FunctionDef, ast.ClassDef)):
+                    continue
+                last = stmt
+            self.assertIsNotNone(last, f"{fn.name} has no terminus")
+            ok = (isinstance(last, ast.Return) and isinstance(last.value, ast.Call)
+                  and isinstance(last.value.func, ast.Attribute)
+                  and last.value.func.attr == "done")
+            self.assertTrue(ok,
+                            f"{fn.name} does NOT terminate in `return P.done()` -- "
+                            "a fall-off-end makes sys.exit(rc=None) exit 0 even with "
+                            "failing checks (the silent-failure class)")
+
+    def test_main_exits_with_probe_rc(self):
+        self.assertIn("sys.exit(rc)", self.src,
+                      "main() must propagate the suite rc to the exit code")
+
+
 if __name__ == "__main__":
     unittest.main()
