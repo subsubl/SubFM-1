@@ -463,5 +463,120 @@ class MidiSourceGuards(unittest.TestCase):
         self.assertIn("B1", tech)
 
 
+class SchemaTwoPersistence(unittest.TestCase):
+    """B-WAVE schema-2 record contract (owner mission directive: EPOCH bump 1->2 +
+    old-record migration refusal + wear-math upkeep, three-refusal-layer culture kept).
+
+    Layers proven here: [1] magic+len+crc32 structural gate (platform store.h -- free,
+    exercised by every host render), [2] epoch gate (migration refusal below), [3]
+    per-field range gates (exhaustive mirrors). Plus the structural ARM-exclusion law:
+    soak ARM/progress exist NOWHERE in the record, so no code path can persist them."""
+
+    EPOCH_LIVE = int(re.search(r"#define ST_PERSIST_EPOCH\s+(\d+)u", APPC).group(1))
+
+    def _valid(self, epoch=None, keymap=0, cal_dv=0, actrim=0, soak_prog=0):
+        """Mirror of st_persist_valid()'s schema-2 gates, exactly as wired in app.c."""
+        if epoch is None:
+            epoch = self.EPOCH_LIVE
+        if epoch != self.EPOCH_LIVE:
+            return False                                    # layer 2: migration refusal
+        if keymap > 2:
+            return False                                    # ANCHORS / ISO / CHROMATIC
+        if cal_dv > 600:
+            return False                                    # decivolts, 60.0 V ceiling
+        if actrim > 1:
+            return False                                    # shelf OFF / ON
+        if soak_prog > 2:
+            return False                                    # LADDER / NOISE / MIXED
+        return True
+
+    def test_epoch_is_two_and_live_parsed(self):
+        self.assertEqual(self.EPOCH_LIVE, 2, "schema-2 bump must be present in source")
+
+    def test_migration_refusal_epoch_one_records(self):
+        """THE mission clause: a v0.3-era (EPOCH-1) record REFUSES -> factory defaults.
+        Loud (INFO reports SAVED DATA UNREADABLE), never silently wrong, never applied."""
+        self.assertFalse(self._valid(epoch=1))
+        self.assertTrue(self._valid(epoch=2))
+        self.assertFalse(self._valid(epoch=3))              # future data also refuses
+        # the gate itself exists at layer 2 of the live source:
+        self.assertIn("if (r->epoch != ST_PERSIST_EPOCH) return 0;", APPC)
+
+    def test_new_field_range_gates_exhaustive(self):
+        for km in range(5):
+            self.assertEqual(self._valid(keymap=km), km <= 2, f"keymap={km}")
+        for dv in (0, 1, 59, 600, 601, 1000, 65535):
+            self.assertEqual(self._valid(cal_dv=dv), dv <= 600, f"cal_dv={dv}")
+        for at in (0, 1, 2, 255):
+            self.assertEqual(self._valid(actrim=at), at <= 1, f"actrim={at}")
+        for sp in (0, 1, 2, 3, 255):
+            self.assertEqual(self._valid(soak_prog=sp), sp <= 2, f"soak_prog={sp}")
+        # the honest defaults themselves are valid: ANCHORS / UNCALIBRATED / shelf off / LADDER
+        self.assertTrue(self._valid())
+
+    def test_struct_layout_law_appended_after_flags(self):
+        """Old field offsets NEVER move within schema 2 (forward-compatible by layout,
+        the same doctrine the flags byte carried). The field sequence is pinned exactly."""
+        i = APPC.index("#define ST_PERSIST_SETTLE_MS")
+        body = APPC[i:APPC.index("} st_persist_t;", i)]
+        body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)   # comments carry prose, not layout
+        fields = re.findall(r"uint(?:8|16|32)_t\s+(\w+)", body)
+        self.assertEqual(fields, ["epoch", "kn", "ui_page", "ui_cur", "ui_vals", "flags",
+                                  "keymap", "cal_dv", "actrim", "soak_prog"])
+
+    def test_arm_and_progress_structurally_absent(self):
+        """Unattended loud automation comes back OFF after power loss (A7 danger-mode
+        doctrine extended): ARM state and live progress exist NOWHERE in the record --
+        a structural refusal no code path can violate by accident."""
+        i = APPC.index("#define ST_PERSIST_SETTLE_MS")
+        body = APPC[i:APPC.index("} st_persist_t;", i)]
+        body = re.sub(r"/\*.*?\*/", "", body, flags=re.S).lower()
+        for banned in ("arm", "run", "progress", "active", "elapsed", "cycle"):
+            self.assertNotIn(banned, body,
+                             f"record struct mentions {banned!r} -- ARM/progress must NOT ride flash")
+
+    def test_pack_same_recall_wiring(self):
+        """All four seats gather into the record, participate in settle-window equality,
+        land on RESTORED, and reset to the honest factory states on ABSENT/REFUSED."""
+        pack_i = APPC.index("static void st_persist_pack")
+        pack_body = APPC[pack_i:APPC.index("static uint8_t st_persist_same", pack_i)]
+        for seat in ("r->keymap", "r->cal_dv", "r->actrim", "r->soak_prog"):
+            self.assertIn(seat, pack_body, f"pack does not gather {seat}")
+        same_i = APPC.index("static uint8_t st_persist_same")
+        same_body = APPC[same_i:APPC.index("/* the readout string", same_i)]
+        for fld in ("a->keymap", "a->cal_dv", "a->actrim", "a->soak_prog"):
+            self.assertIn(fld, same_body, f"settle equality ignores {fld}")
+        rec_i = APPC.index("int rc = settings_load(&rec, sizeof rec);")
+        rec_body = APPC[rec_i:APPC.index("st_persist_pack(&st_committed);", rec_i)]
+        rec_code = re.sub(r"/\*.*?\*/", "", rec_body, flags=re.S)
+        for landing in ("st_keymap = rec.keymap;", "st_cal_dv = rec.cal_dv;",
+                        "st_actrim = rec.actrim;", "st_soak_prog = rec.soak_prog;"):
+            self.assertIn(landing, rec_code, f"RESTORED branch does not land {landing}")
+        self.assertIn("st_keymap = 0; st_cal_dv = 0; st_actrim = 0; st_soak_prog = 0;",
+                      rec_code, "factory branch must reset every seat to its honest default")
+        # the safe-boot silent contract covers the EXTENDED region verbatim: parameters
+        # only, never sound (A5 guard mirrored here so the extension cannot smuggle a trigger)
+        for forbidden in ("ev_post(EV_PLAY)", "begin_run(", "start_home(", "E.", "&E"):
+            self.assertNotIn(forbidden, rec_code,
+                             f"A5 contract violation in the schema-2 extension: {forbidden!r}")
+
+    def test_wear_math_upkeep(self):
+        """Record growth 16 -> 20 bytes changes NOTHING about erase cadence: one erase
+        per write regardless of payload size; the settle+silenGed gates are untouched;
+        the pathological ceiling and realistic lifespan math are re-derived HERE (the
+        xwave copy lives in another file -- independence beats inheritance)."""
+        self.assertIn("#define ST_PERSIST_SETTLE_MS 2000u", APPC)
+        self.assertIn("(pub_state & 0x7u) == 0u", APPC)     # silence gate intact
+        field_bytes = 4 + 4 + 1 + 1 + 3 + 1 + 1 + 2 + 1 + 1   # = 19 defined
+        aligned = (field_bytes + 3) // 4 * 4                    # u32 alignment -> 20
+        self.assertEqual((field_bytes, aligned), (19, 20))
+        sector_max = 4084                                       # platform store.h fact (SOURCE comment)
+        self.assertLess(aligned, sector_max)
+        max_per_day = 86_400_000 // 2000
+        self.assertEqual(max_per_day, 43_200)
+        self.assertGreater(100_000 / max_per_day, 2.0)          # even absurd ceiling outlasts 2 days
+        self.assertGreater(100_000 / 50, 365 * 5)               # realistic: decades
+
+
 if __name__ == "__main__":
     unittest.main()

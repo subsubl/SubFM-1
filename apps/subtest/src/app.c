@@ -30,8 +30,10 @@
  *   SEL      opens/closes the MENU (sound keeps running underneath). Inside the menu:
  *            KNOB1 cursor, KNOB2 adjust the selected row, KNOB3/KNOB4 page forward/back.
  *            The musician-facing table lives in README.md; the rationale in TECHNICAL.md.
- *   USB-MIDI (EXPERIMENTAL): note-on triggers at the note folded into 20..200 Hz,
- *            CC7 = level. The host acceptance script never exercises this path.
+ *   USB-MIDI REMOTE (B-wave, TECHNICAL.md §20.1): note-on triggers at the note folded into
+ *            20..200 Hz; the ratified CC map (level / freq step / invert / mute / page) is
+ *            served over USB-MIDI OR the TRS jack through ONE main-loop dispatcher. The host
+ *            acceptance script never exercises this path.
  *
  * Audio-discipline posture (this app is a first-class consumer of the SubCore Audio
  * Guarantee, SUBWOOFER-MASTERPLAN.md §3): every ISR-visible parameter change rides a
@@ -62,10 +64,13 @@
  * (playbook §5.2, "build replaces boot") — stronger than boot-compute: no init
  * race, no RAM cost, regenerable + drift-checked by apps/subtest/tests.
  *
- * Nothing is kept between power-offs: no settings (store.h untouched -> zero anchor
- * risk), the knobs restart gentle, the engine boots SILENT, and the DISPLAY-menu
- * choices (animation / backdrop / palette) are SESSION-only by the same honest
- * posture — persisting them is future work, documented either way in TECHNICAL.md.
+ * Setup SURVIVES power cycles (Workstream C settle+silenGed writer; B-wave schema-2 seats):
+ * knobs, menu position, display choices, keymap pref, voltage calibration and soak program
+ * preference come back exactly as left. The engine still boots SILENT whatever was saved --
+ * the A5 safe-boot contract (sound only after an explicit owner action) -- and soak ARM /
+ * live progress NEVER persist: unattended loud automation comes back OFF (A7 doctrine
+ * extended; structural refusal in the record). EPOCH-1 records refuse loudly on the
+ * schema-2 upgrade (factory defaults, INFO-reported, never silently wrong).
  * The MASTER knob is the platform's, as always.
  */
 #define APP_NAME "SUBTEST"
@@ -2150,6 +2155,24 @@ static void st_disc(int32_t cx, int32_t cy, int32_t r, uint16_t c)
  * future work, documented either way in TECHNICAL.md). Declared up here because the speaker
  * strip reads the backdrop choice; the DISPLAY menu writes them. */
 static uint8_t ui_vals[3] = {1, 0, 0};   /* animation ON / backdrop SUBTLE / palette HOUSE */
+/* ---- B-WAVE schema-2 setup seats (main-loop-owned; persisted through the st_persist_t
+ * keymap/cal_dv/actrim/soak_prog fields -- see the struct comment for the epoch-2
+ * doctrine: old field offsets never move, EPOCH-1 records refuse loudly, three refusal
+ * layers kept). Defaults ARE the honest starting states: ANCHOR keymap (shipped
+ * semantics), UNCALIBRATED voltage estimate (refuses to guess), AC shelf OFF, LADDER
+ * soak program. None of the four ever feeds the ISR directly: st_keymap branches the
+ * main-loop key dispatcher, st_cal_dv/st_actrim scale the main-loop estimate readout,
+ * st_soak_prog selects the main-loop soak program. ARM state and live soak PROGRESS
+ * are deliberately NOT seats here -- an unattended loud automation must come back OFF
+ * after power loss (A7 danger-mode doctrine extended), so they exist nowhere in the
+ * persisted record: a structural refusal no code path can violate by accident. */
+static uint8_t  st_keymap = 0;      /* 0 ANCHORS | 1 ISO 1/3-octave | 2 CHROMATIC sub-bass */
+static uint16_t st_cal_dv = 0;      /* multimeter calibration at the 50 Hz reference, decivolts;
+                                       0 = UNCALIBRATED (the estimate displays that fact, never
+                                       a guessed number -- refusal culture applied to physics) */
+static uint8_t  st_actrim = 0;      /* <20 Hz modeled AC-coupling shelf compensation 0=OFF 1=ON
+                                       (approximation honesty stated on-page; gen_tables curve) */
+static uint8_t  st_soak_prog = 0;   /* soak program preference 0=LADDER 1=NOISE 2=MIXED (B2) */
 
 /* ---- b.1 device-frame motif <- hero-exhibit bezel: the "physical instrument" cue. Content sits
  * in a recessed BG_DEEP well, rim-lit on top, plain below, LINE border outside. Drawn ONCE per
@@ -3201,7 +3224,7 @@ static void wk_arm(uint32_t mode)
  * NOR flash ~100k erase cycles per sector. Writes are BOTH debounce-settle-gated AND
  * engine-silence-gated, so the ~50 ms erase (interrupts off) never overlaps rendering:
  * never click, never brick. Epoch field refuses stale schema cleanly on upgrade. */
-#define ST_PERSIST_EPOCH   1u        /* schema version; a bump makes older data refuse -> defaults */
+#define ST_PERSIST_EPOCH   2u        /* schema version; a bump makes older data refuse -> defaults */
 #define ST_PERSIST_SETTLE_MS 2000u   /* quiet-after-last-change before a write may land */
 enum { ST_P_FACTORY = 0, ST_P_RESTORED, ST_P_REFUSED };  /* boot-recall outcome (INFO reports it) */
 typedef struct {
@@ -3224,7 +3247,30 @@ typedef struct {
                                         EPOCH bump (or new struct fields within the 16-byte
                                         alignment); the refusal-on-corruption doctrine is unchanged
                                         (CRC32+magic+length still gate everything). */
-} st_persist_t;                      /* 14 bytes of fields (16 with struct alignment) << SECTOR_MAX */
+    /* ---- B-WAVE schema 2 (EPOCH 1 -> 2): the flags byte was saturated, so the
+     * mission-directed extensions ride NEW FIELDS, appended after flags. Layout law:
+     * old field offsets never move (forward-compatible by layout, same doctrine as
+     * the flags byte itself). An EPOCH-1 record is REFUSED on boot -> factory defaults
+     * (loud, INFO-reported, never silently wrong) -- the three-refusal-layer culture is
+     * kept verbatim: [1] magic+len+crc32 structural gate (free, platform store.h),
+     * [2] epoch gate (below), [3] per-field range gates (below). Wear math unchanged:
+     * the settle+silenGed writer cadence governs erase cycles (~100k/sector NOR life),
+     * and record growth 16 -> 20 bytes is irrelevant to cycle count (one erase per
+     * write regardless of payload size, SECTOR_MAX 4084 >> 20). */
+    uint8_t  keymap;                 /* B5/B6: 0 = ANCHORS (shipped semantics, DEFAULT),
+                                        1 = ISO 1/3-octave relayout, 2 = CHROMATIC sub-bass */
+    uint16_t cal_dv;                 /* B4: multimeter calibration, DECIVOLTS at the 50 Hz
+                                        reference tone (0 = UNCALIBRATED: the estimate
+                                        refuses to guess -- honesty state, displayed as such) */
+    uint8_t  actrim;                 /* B4: <20 Hz AC-coupling shelf compensation 0=OFF 1=ON
+                                        (modeled curve; approximation stated on-page) */
+    uint8_t  soak_prog;              /* B2: selected soak program 0=LADDER 1=NOISE 2=MIXED.
+                                        PROGRAM PREFERENCE persists; live PROGRESS and ARM
+                                        NEVER do -- an unattended loud automation must come
+                                        back OFF after power loss (A7 danger-mode doctrine
+                                        extended: refusal layer 3 keeps arm out of the record
+                                        structurally, so no code path can persist it by accident) */
+} st_persist_t;                      /* 19 bytes of fields (20 with struct alignment) << SECTOR_MAX */
 static uint8_t  st_persist_state = ST_P_FACTORY;   /* recall outcome; REFUSED is the loud diagnostic */
 static uint8_t  st_persist_force = 0;             /* SAVE-button request: skip settle, still silence-gated */
 static st_persist_t st_committed;                 /* last state written to flash (settle baseline) */
@@ -3243,6 +3289,14 @@ static uint8_t st_persist_valid(const st_persist_t *r)
     if (r->ui_vals[0] > 1u) return 0;             /* animation on/off           */
     if (r->ui_vals[1] > 2u) return 0;             /* backdrop SUBTLE/GRID/DUSK  */
     if (r->ui_vals[2] > 3u) return 0;             /* palette HOUSE/GREY/MONO/PAPER */
+    /* B-WAVE schema-2 range layer (refusal layer 3 of 3): every new field gated;
+     * out-of-band data REFUSES the whole record -> factory defaults, loud (INFO),
+     * never clipped-and-applied. cal_dv ceiling 600 = 60.0 V: any plausible meter
+     * reading at any plausible chain fits; garbage refuses. */
+    if (r->keymap > 2u) return 0;                 /* ANCHORS / ISO / CHROMATIC        */
+    if (r->cal_dv > 600u) return 0;               /* decivolts, 60.0 V ceiling        */
+    if (r->actrim > 1u) return 0;                 /* shelf OFF / ON                   */
+    if (r->soak_prog > 2u) return 0;              /* LADDER / NOISE / MIXED           */
     /* A8: the flags byte is schema-saturated (all 8 bits carry meaning: pol / band /
      * ceiling / pulse / pink), so EVERY byte value is a legal combination -- the
      * structural checks above (epoch, length, CRC) remain the only refusals. The
@@ -3265,6 +3319,15 @@ static void st_persist_pack(st_persist_t *r)
      * the whole byte, so a ceiling tweak is a settle-window reset like any other change. */
     r->flags = (uint8_t)((flg_pol & 1u) | ((flg_band & 3u) << 1) | ((flg_ceil & 7u) << 3)
                        | ((flg_pulse & 1u) << 6) | ((flg_pink & 1u) << 7));
+    /* B-WAVE schema-2 seats: appended fields, gathered exactly like the rest. The
+     * settle window resets on any of them moving (st_persist_same compares all four),
+     * so a calibration tweak or keymap flip coalesces through the SAME writer cadence
+     * as every other change -- wear math untouched. ARM/progress are not here because
+     * they are not in the record at all (structural refusal, see the seat declaration). */
+    r->keymap = (uint8_t)st_keymap;
+    r->cal_dv = st_cal_dv;
+    r->actrim = (uint8_t)st_actrim;
+    r->soak_prog = (uint8_t)st_soak_prog;
 }
 /* field-wise equality (no libc dependency assumed beyond what platform.c already pulls) */
 static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
@@ -3272,6 +3335,9 @@ static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
     uint32_t j;
     if (a->epoch != b->epoch || a->ui_page != b->ui_page || a->ui_cur != b->ui_cur || a->flags != b->flags)
         return 0;
+    if (a->keymap != b->keymap || a->cal_dv != b->cal_dv || a->actrim != b->actrim
+        || a->soak_prog != b->soak_prog)
+        return 0;                                 /* B-wave seats move the settle window like any change */
     for (j = 0; j < NP; j++) if (a->kn[j] != b->kn[j]) return 0;
     for (j = 0; j < 3; j++) if (a->ui_vals[j] != b->ui_vals[j]) return 0;
     return 1;
@@ -4646,12 +4712,23 @@ static void app_main(void)
             flg_ceil = (rec.flags >> 3) & 7u;
             flg_pulse = (rec.flags >> 6) & 1u;      /* A2 */
             flg_pink = (rec.flags >> 7) & 1u;       /* A8 */
+            /* B-WAVE schema-2 seats land here too -- PARAMETERS ONLY, same contract:
+             * a recalled keymap/calibration/shelf/soak-preference changes what the
+             * instrument WILL do when operated, never that it IS sounding. The soak
+             * ARM is not recalled because it was never recorded (structural refusal). */
+            st_keymap = rec.keymap;
+            st_cal_dv = rec.cal_dv;
+            st_actrim = rec.actrim;
+            st_soak_prog = rec.soak_prog;
             st_persist_state = ST_P_RESTORED;
         } else {
             for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];   /* the compiled gentle defaults */
             flg_pol = 0; flg_band = 0; flg_ceil = 0; flg_pulse = 0; flg_pink = 0; /* factory: normal
                                       polarity, FULL band, ceiling OFF, traditional burst, white-ish
                                       noise (A2/A8 byte-transparent defaults) */
+            st_keymap = 0; st_cal_dv = 0; st_actrim = 0; st_soak_prog = 0;   /* B-wave factory: ANCHORS
+                                      semantics, UNCALIBRATED estimate (refuses to guess), shelf OFF,
+                                      LADDER program -- the honest starting states, every one */
             st_persist_state = (rc == 0) ? ST_P_REFUSED : ST_P_FACTORY;
         }
         st_persist_pack(&st_committed);               /* seed the settle baseline: no gratuitous first write */

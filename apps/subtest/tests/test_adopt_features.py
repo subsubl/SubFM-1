@@ -293,8 +293,17 @@ class A5CeilingAndBootSilence(unittest.TestCase):
     def test_struct_width_unchanged(self):
         self.assertIn("uint8_t  flags;", APPC)
         self.assertIn("} st_persist_t;", APPC)
-        self.assertNotIn("ST_PERSIST_EPOCH 2", APPC,
-                         "epoch must stay 1: layout-compatible extension doctrine")
+        # B-WAVE INVERSION (owner mission directive, 2026-12-24): this guard read
+        # "epoch must stay 1: layout-compatible extension doctrine" -- it did its job
+        # by forcing the conversation the A8 saturation note had been warning about.
+        # The flags byte IS saturated, so the directed extensions (B4 calibration /
+        # B5-B6 keymap / B2 soak preference) ride NEW appended fields and EPOCH moves
+        # 1 -> 2. Old field offsets never move within schema 2; EPOCH-1 records refuse
+        # loudly at boot (migration refusal proofs: test_bwave_features.py::
+        # SchemaTwoPersistence). The forward guard below keeps the NEXT bump loud too.
+        self.assertIn("#define ST_PERSIST_EPOCH   2u", APPC)
+        self.assertNotIn("ST_PERSIST_EPOCH   3u", APPC,
+                         "a further bump needs its own mission + conversation")
 
 
 # ============================================================ ADOPTION WAVE: A8 tables
@@ -684,7 +693,10 @@ class A8PinkNoise(unittest.TestCase):
         self.assertIn("flg_pink = (rec.flags >> 7) & 1u;", APPC, "recall lands the mailbox")
         self.assertIn("SCHEMA-SATURATED", APPC,
                       "saturation doctrine documented where the byte is defined")
-        # migration: v0.3-era records (flags <= 7) read back white-ish (legacy)
+        # migration: v0.3-era records (flags <= 7) read back white-ish (legacy).
+        # B-WAVE NOTE: under schema 2 an EPOCH-1 record refuses at layer 2 before the
+        # flags ever decode; this arithmetic documents the decode semantics that hold
+        # WITHIN any epoch-valid record (legacy flag values still mean legacy behaviour).
         for f in range(0, 8):
             self.assertEqual((f >> 7) & 1, 0,
                              "a legacy record must read back as WHITE-ISH = its legacy behaviour")
@@ -853,7 +865,9 @@ class A6RoomModes(unittest.TestCase):
         self.assertGreater(m, l, "ALIGN entry physically after CTA (append order kept)")
 
     def test_dims_session_only_never_persisted(self):
-        # documented choice: dims are session input; flags byte saturated; EPOCH stays 1
+        # documented choice: dims are session input; flags byte saturated; B-wave
+        # schema-2 appends AFTER flags (keymap/cal_dv/actrim/soak_prog) -- room dims
+        # still ride NOTHING (the scan window below proves it structurally)
         self.assertNotIn("st_room_cm", APPC[APPC.index("} st_persist_t;") - 1200:
                                          APPC.index("} st_persist_t;")],
                          "room cells must NOT ride the persisted record (schema untouched)")
