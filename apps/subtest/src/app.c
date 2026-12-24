@@ -135,6 +135,24 @@ static volatile uint32_t flg_sub;                      /* A7 subsonic mechanical
                                        abuse can damage a driver must come back OFF after
                                        power loss -- safe-boot philosophy extended to the
                                        dangerous surface, documented in TECHNICAL.md. */
+static volatile uint32_t flg_cta;                      /* A4 CTA-style packet family: 0 = OFF
+                                       (byte-identical traditional path) .. 11 = member index
+                                       into CTA_NOM/CTA_DET. Main-loop-owned; consumed
+                                       dip-gated exactly like flg_sub/flg_tri. Selecting a
+                                       member ALSO snaps KNOB1 to the member's detent AND
+                                       walks the voice into BURST -- glide-mediated knob
+                                       writes (BAND_SNAP / wk_arm precedent), one touch.
+                                       SESSION-ONLY: the flags byte is schema-saturated
+                                       (A8 note), boot comes back on the traditional voice.
+                                       Engine priority when several modes are armed:
+                                       cta > pulse > traditional (deterministic arbitration
+                                       at the Z_BURST source site; disarming one hands the
+                                       engine to the next armed mode at the envelope zero). */
+static volatile uint32_t flg_rest;                     /* A4 rest-interval ladder index
+                                       0..4 (CTA_REST_MS/CTA_REST_N): 0 = back-to-back
+                                       packets (silent seams by Hann construction),
+                                       100/200/400/800 ms of true silence between them.
+                                       Same doctrine, same session-only rationale. */
 static volatile uint32_t flg_tri;                      /* A7 waveform select: 0 = SINE (ratified)
                                        .. 1 = TRIANGLE (committed TRIA table, exact quarter
                                        peaks / zero crossings / antisymmetry gated at
@@ -805,6 +823,23 @@ static const uint16_t VOSS_TRIM[17] = {
 #define NOISE_RMS_Q15 8192              /* RMS target pre-gain (crest headroom) */
 /* === END GENERATED TABLES === */
 
+/* A4 rest-interval ladder (hand-written scalars, DISCLOSED placement: these live OUTSIDE
+ * the generated-tables block on purpose -- five literals with an exact derivation do not
+ * earn a gen_tables family (scalar-constant precedent: A6's ST_ROOM_LO/HI/STEP)). They
+ * ride here because the engine consumes them at packet boundaries and the neighbours
+ * above are the ratified protection/noise constants.
+ * Derivation (mirrored byte-for-byte in test_adopt_features.A4CtaBursts::
+ * test_rest_ladder_exact): milliseconds 0 / 100 / 200 / 400 / 800; samples =
+ * ms * 44100 / 1000 = ms * 441 / 10, and every member divides cleanly (integer-exact,
+ * no rounding anywhere): 0 / 4410 / 8820 / 17640 / 35280.
+ * Semantics: idx 0 = packets BACK-TO-BACK -- the Hann endpoints are EXACT zero
+ * (HANN[0] == HANN[255] == 0, invariant-gated at generation), so the seam between
+ * neighbouring packets is silent BY CONSTRUCTION, never a click; idx 1..4 insert true
+ * silence (g_pat == 0 => m15(_, 0) == 0 exact => bit-exact zero renders, which is what
+ * adopt_probes --suite a4 measures with strict-zero runs). */
+static const uint32_t CTA_REST_MS[5] = {0, 100, 200, 400, 800};
+static const uint32_t CTA_REST_N[5]  = {0, 4410, 8820, 17640, 35280};
+
 
 /* ---- engine state (ISR-private; the published volatiles above are the interface) */
 typedef struct {
@@ -840,6 +875,24 @@ typedef struct {
                                        never auto-restore after power loss) */
     uint8_t tri;                    /* A7 triangle-wave latch 0/1 (mailbox flg_tri, same
                                        doctrine; sine remains the ratified default) */
+    uint8_t cta;                    /* A4 CTA-style packet family: 0 = OFF (the ratified
+                                       traditional counted burst OR the A2 pulse train,
+                                       byte-identical paths) .. 11 = preset member index
+                                       (mailbox flg_cta, SAME dip-gated doctrine; SESSION-
+                                       ONLY -- flags byte saturated, boot comes back on the
+                                       traditional voice) */
+    uint8_t rest_idx;               /* A4 rest-ladder index 0..4 (mailbox flg_rest, clamped
+                                       at the latch belt-and-braces) */
+    uint32_t hann_q, hann_step;     /* A4 Hann window word: Q16 progress through HANN[256]
+                                       and its per-sample increment (both re-derived ONCE
+                                       per packet boundary from the live increment -- two
+                                       u64 divisions per ~330 ms worst case, bounded,
+                                       disclosed; same cost class as sweep_nsamples'
+                                       per-block mul+div already in production) */
+    uint32_t pkt_len;               /* A4 packet length in samples (= 13 half-cycles =
+                                       6.5 cycles; 0 = lazy-init pending, set on the first
+                                       packet sample so the derivation ALWAYS sees the
+                                       freshest increment) */
     uint8_t pulse;                  /* A2 pulse-train mode latched 0/1 (mailbox flg_pulse, SAME
                                        dip-gated consume doctrine as band: zone_reset is the single
                                        latch point on every envelope-zero path -- trigger, silent
@@ -1018,6 +1071,14 @@ static void zone_reset(eng_t *e)
      * point: trigger, silent zone swap, dip completion). */
     e->sub = (uint8_t)(flg_sub & 1u);
     e->tri = (uint8_t)(flg_tri & 1u);
+    /* A4: cta/rest latches ride the same envelope-zero doctrine. pkt_len = 0 arms the
+     * LAZY INIT: the first packet sample derives the length+step from the increment as
+     * it stands at that instant (zone_reset runs with e->inc already primed -- the
+     * silent-state priming law -- so the derivation never sees a stale zero). */
+    e->cta = (uint8_t)(flg_cta & 15u);
+    e->rest_idx = (uint8_t)(flg_rest & 7u);
+    if (e->rest_idx > 4u) e->rest_idx = 4u;     /* belt-and-braces clamp (UI mx = 4) */
+    e->hann_q = 0; e->hann_step = 0; e->pkt_len = 0;
     e->vrng = NOISE_SEED ^ 0x5A8C6A37u;      /* deterministic, distinct from the white seed */
     for (uint32_t q = 0; q < 16u; q++) e->vsrc[q] = 0;
     e->vcnt = 0; e->vprev = 0; e->vtot = 0;
@@ -1231,6 +1292,21 @@ static void block_update(eng_t *e)
         if (e->st == ST_RUN) start_dip(e, e->zone);
         else if (e->st == ST_STOP && e->g_run <= 0) e->tri = (uint8_t)(flg_tri & 1u);
     }
+    /* A4: identical doctrine for the packet-family and rest mailboxes (RUN dips through,
+     * STOPPED silent, releases/dips/HOME fades DEFER). A preset change WHILE RUNNING dips
+     * to the envelope zero and re-latches the new member there -- the frequency snap rides
+     * the knob-smoother glide like any KNOB1 turn, so even the seat change is musical. */
+    if ((flg_cta & 15u) != (uint32_t)e->cta) {
+        if (e->st == ST_RUN) start_dip(e, e->zone);
+        else if (e->st == ST_STOP && e->g_run <= 0) e->cta = (uint8_t)(flg_cta & 15u);
+    }
+    if ((flg_rest & 7u) != (uint32_t)e->rest_idx) {
+        if (e->st == ST_RUN) start_dip(e, e->zone);
+        else if (e->st == ST_STOP && e->g_run <= 0) {
+            uint32_t rv = flg_rest & 7u;
+            e->rest_idx = (uint8_t)(rv > 4u ? 4u : rv);
+        }
+    }
     /* A8 trim index latched at CONTROL rate (never per sample): bucket centred on the
      * anchor, k4 in [0,127] => a in [0,16] -- exactly the 17-entry table's width. */
     e->trim_q8 = VOSS_TRIM[(k4 + 4u) >> 3];
@@ -1408,7 +1484,71 @@ static void app_audio(int32_t *out, uint32_t n)
                                                        reference (README) */
             s = sst_sin(e->ph);
             e->bu_n++;
-            if (e->pulse) {                          /* ===== A2 PULSE TRAIN (flg_pulse latched) =====
+            if (e->cta) {                            /* ===== A4 CTA-STYLE PACKET FAMILY
+                                                     * (flg_cta latched 1..11) =====
+                                                     * Repeating Hann-windowed ~6.5-cycle
+                                                     * tones at the standard LF study
+                                                     * frequencies, separated by the
+                                                     * selected rest. CLICK-FREE BY
+                                                     * CONSTRUCTION: HANN[0] == HANN[255]
+                                                     * == 0 EXACTLY (invariant-gated at
+                                                     * generation), so every packet
+                                                     * begins and ends at true silence and
+                                                     * the rest interior is g_pat == 0
+                                                     * (m15(_, 0) == 0 exact). Runs until
+                                                     * the owner stops it -- the counted
+                                                     * auto-stop belongs to the traditional
+                                                     * mode only (A2 doctrine verbatim).
+                                                     * Phase NEVER resets between packets
+                                                     * (continuous oscillator, windowed
+                                                     * amplitude) -- strictly gentler than
+                                                     * the pulse train's phase snap.
+                                                     * Priority: cta > pulse > traditional
+                                                     * (this branch first; deterministic).
+                                                     * Overflow audits: freq stays clamped
+                                                     * 20..200 Hz in this zone, so inc in
+                                                     * [INC_MIN, INC_MAX] and pkt_len in
+                                                     * [13*2^31/INC_MAX, 13*2^31/INC_MIN]
+                                                     * = [1433, 14332] (u32, huge margin);
+                                                     * hann_step <= (256<<16)/1433 = 11707;
+                                                     * hann_q <= (256<<16) + hann_step
+                                                     * << INT32_MAX; the two u64 divisions
+                                                     * happen ONCE per packet boundary
+                                                     * (~3 per second worst case), bounded
+                                                     * and disclosed. */
+                if (e->bu_ph == 0) {                 /* PACKET: advance the Hann word */
+                    if (e->pkt_len == 0u) {          /* lazy init from the LIVE increment */
+                        if (e->inc == 0u) e->inc = 1u;   /* belt-and-braces (unreachable:
+                                                             the band clamp keeps inc >=
+                                                             INC_MIN in this zone) */
+                        e->pkt_len = (uint32_t)(((uint64_t)13 << 31) / e->inc);
+                        if (e->pkt_len == 0u) e->pkt_len = 1u;
+                        e->hann_step = (uint32_t)(((uint64_t)256 << 16) / e->pkt_len);
+                    }
+                    e->hann_q += e->hann_step;
+                    {
+                        uint32_t hi = e->hann_q >> 16;
+                        if (hi > 255u) hi = 255u;    /* clamp: HANN[255] == 0 EXACT */
+                        e->g_pat = (int32_t)HANN[hi];
+                    }
+                    if (e->hann_q >= (256u << 16)) { /* packet complete: exact-zero seam */
+                        e->g_pat = 0;
+                        e->bu_ph = 1;
+                        e->bu_n = 0;                 /* the rest counter starts fresh */
+                    }
+                } else {                             /* REST: true silence until deadline */
+                    if (e->bu_n >= CTA_REST_N[e->rest_idx]) {
+                        e->bu_n = 0;
+                        e->hann_q = 0;
+                        e->pkt_len = 0;              /* re-derive BOTH quantities from the
+                                                         live increment at the NEXT packet
+                                                         sample (fresh division, freshest
+                                                         frequency -- the owner's trim stays
+                                                         live exactly like the band doctrine) */
+                        e->bu_ph = 0;
+                    }
+                }
+            } else if (e->pulse) {                     /* ===== A2 PULSE TRAIN (flg_pulse latched) =====
                                                      * Repeating ~1.5 Hz thumps: FAST rise, SLOW
                                                      * decay, true-silence rest, then the phase
                                                      * re-fires at 0-rising WHILE g_pat == 0 (the
@@ -2575,13 +2715,14 @@ enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
                                  glide mediation (C5), so nothing here touches audio state. */
 enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX,
        MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE, MFMT_COLOUR, MFMT_MTR,
-       MFMT_SUB, MFMT_SUBWAVE };   /* P1 additions
+       MFMT_SUB, MFMT_SUBWAVE, MFMT_CTA, MFMT_REST };   /* P1 additions
                                    appended (existing values unchanged): polarity degrees / noise-band
                                    preset name. Adoption wave appends MFMT_CEIL (A5 output-ceiling
                                    step name), MFMT_PULSE (A2 thump-train state), MFMT_COLOUR
                                    (A8 noise source method), MFMT_MTR (A6 room dimension in
                                    metres), MFMT_SUB / MFMT_SUBWAVE (A7 subsonic mode + wave
-                                   select) -- same discipline. */
+                                   select), MFMT_CTA / MFMT_REST (A4 preset member name +
+                                   rest-interval name) -- same discipline. */
 typedef struct {
     const char *label;
     uint8_t kind;
@@ -2722,9 +2863,25 @@ static const st_row_t ROWS_SUB[] = {
                                                       honesty row: the protection is real
                                                       and not owner-adjustable upward */
 };
+static const st_row_t ROWS_CTA[] = {
+    {"PRESET",    MRK_FLAG, 7, MFMT_CTA, 0},        /* A4: the eleven-member study family
+                                                       (mailbox flg_cta). Selecting a member
+                                                       snaps KNOB1 to its detent AND walks the
+                                                       voice into BURST -- one touch, both
+                                                       glide-mediated (BAND_SNAP/wk_arm
+                                                       precedent). Deselecting (OFF) leaves
+                                                       the owner's seats untouched (no yank
+                                                       back -- the band doctrine verbatim).
+                                                       Session-only: boot comes back OFF. */
+    {"REST",      MRK_FLAG, 8, MFMT_REST, 0},       /* A4: silence between packets (flg_rest;
+                                                       0 = back-to-back, seams silent by the
+                                                       exact-zero Hann endpoints) */
+    {"WINDOW",    MRK_FIX, 255, MFMT_FIX, "HANN ~6.5 CYCLES"},  /* the shaping, stated --
+                                                       honesty row: what the packets ARE */
+};
 enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, PG_INFO,
-       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, NPAGES };   /* A6/A7 APPEND:
-                                     persisted ui_page values 0..13 keep their meaning
+       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, NPAGES };   /* A6/A7/A4
+                                     APPEND: persisted ui_page values 0..14 keep their meaning
                                      (append-only law; the tail grew, nothing was inserted). */
 static const st_page_t PAGES[NPAGES] = {
     {"MAIN",      0,             0, 0},
@@ -2752,9 +2909,11 @@ static const st_page_t PAGES[NPAGES] = {
     {"ROOM",      ROWS_ROOM,     (uint8_t)(sizeof ROWS_ROOM / sizeof ROWS_ROOM[0]),
                                      "Sound speed 343 m/s"},   /* A6 APPEND */
     {"SUB",       ROWS_SUB,      (uint8_t)(sizeof ROWS_SUB / sizeof ROWS_SUB[0]),
-                                     "Stop if anything rides or rubs"},   /* A7 APPEND -- last
-                                     slot, matching the enum: persisted ui_page 0..13 keep
-                                     their meaning; the note IS the first safety instruction */
+                                     "Stop if anything rides or rubs"},   /* A7 APPEND */
+    {"CTA",       ROWS_CTA,      (uint8_t)(sizeof ROWS_CTA / sizeof ROWS_CTA[0]),
+                                     "Study set, not conformance"},   /* A4 APPEND -- last slot,
+                                     matching the enum: persisted ui_page 0..14 keep their
+                                     meaning; the note carries the R10 honesty doctrine on-page */
 };
 
 static uint8_t menu_on, ui_page, ui_cur;
@@ -3000,6 +3159,29 @@ static void st_row_value(const st_row_t *row, char *buf)
     case MFMT_SUBWAVE:                                   /* A7: waveform select */
         scat(buf, (flg_tri & 1u) ? "TRIANGLE" : "SINE");
         break;
+    case MFMT_CTA: {                                      /* A4: preset member name.
+                                         CTA_NOM is x10 Hz; every member renders as whole
+                                         Hz or X.5 Hz (315 -> "31.5 HZ"), buffer >= 12
+                                         covers the worst "200 HZ" + NUL with room. */
+        uint32_t v = flg_cta & 15u;
+        if (v == 0u || v > 11u) { scat(buf, "OFF"); break; }
+        uint32_t nom = CTA_NOM[v - 1u];
+        fmt_u(buf, nom / 10u);
+        if (nom % 10u == 5u) scat(buf, ".5");
+        scat(buf, " Hz");          /* DriftGuard pins lower-case units (review r1) */
+        break;
+    }
+    case MFMT_REST: {                                     /* A4: rest-interval name.
+                                         Buffer discipline: callers are sized >= 16, so the
+                                         shipped string stays <= 6 chars ("800 MS"); the
+                                         back-to-back seam semantics live in the ROWS_CTA
+                                         comment + TECHNICAL, not in a 21-char overflow. */
+        uint32_t v = flg_rest & 7u;
+        if (v > 4u) v = 4u;
+        fmt_u(buf, CTA_REST_MS[v]);
+        scat(buf, " MS");
+        break;
+    }
     case MFMT_MOV:
         scat(buf, ui_vals[0] ? "ON" : "OFF");
         break;
@@ -3061,16 +3243,18 @@ static void ui_adjust(int32_t delta)
          * like any knob write (upper-register-anchor precedent), so the preset lands BOTH
          * researched edges; trimming KNOB4 afterwards stays live. Preset FULL leaves the
          * user's corner untouched (no yank back). */
-        /* A5/A2/A8/A7: aux selects the mailbox -- 0 polarity (max 1), 1 band (max 3),
+        /* A5/A2/A8/A7/A4: aux selects the mailbox -- 0 polarity (max 1), 1 band (max 3),
          * 2 ceiling (max 7), 3 pulse train (max 1), 4 true pink (max 1), 5 subsonic
-         * (max 1), 6 triangle wave (max 1). One dispatch, SEVEN mailboxes; the
-         * engine-side consumption doctrine is identical for all of them (block-rate
-         * consume, glide or dip mediation, boot-silent landing). */
+         * (max 1), 6 triangle wave (max 1), 7 CTA preset (max 11), 8 rest ladder (max 4).
+         * One dispatch, NINE mailboxes; the engine-side consumption doctrine is identical
+         * for all of them (block-rate consume, glide or dip mediation, boot-silent landing). */
         uint32_t cur = row->aux == 0 ? flg_pol : row->aux == 1 ? flg_band
                    : row->aux == 2 ? flg_ceil : row->aux == 3 ? flg_pulse
-                   : row->aux == 4 ? flg_pink : row->aux == 5 ? flg_sub : flg_tri;
+                   : row->aux == 4 ? flg_pink : row->aux == 5 ? flg_sub
+                   : row->aux == 6 ? flg_tri : row->aux == 7 ? flg_cta : flg_rest;
         uint32_t mx  = row->aux == 0 ? 1u : row->aux == 1 ? 3u
-                   : row->aux == 2 ? 7u : 1u;
+                   : row->aux == 2 ? 7u : row->aux == 7 ? 11u
+                   : row->aux == 8 ? 4u : 1u;
         int32_t v = (int32_t)cur + delta;
         if (v < 0) v = 0;
         if (v > (int32_t)mx) v = (int32_t)mx;
@@ -3088,8 +3272,26 @@ static void ui_adjust(int32_t delta)
                 flg_pink = (uint32_t)v;
             } else if (row->aux == 5) {
                 flg_sub = (uint32_t)v;
-            } else {
+            } else if (row->aux == 6) {
                 flg_tri = (uint32_t)v;
+            } else if (row->aux == 7) {
+                flg_cta = (uint32_t)v;
+                if (v) {                              /* member selected: snap the tone to
+                                                         the member's detent AND walk the
+                                                         voice into BURST -- glide-mediated
+                                                         knob writes (BAND_SNAP / wk_arm
+                                                         precedent); znew = 65*5/128 = 2 =
+                                                         Z_BURST. v == 0 leaves the owner's
+                                                         seats untouched (no yank back). */
+                    KN[0] = (uint8_t)CTA_DET[v - 1u];
+                    P[0] = (uint32_t)CTA_DET[v - 1u];
+                    KN[2] = 65; P[2] = 65;
+                }
+            } else if (row->aux == 8) {
+                flg_rest = (uint32_t)v;
+            } else {
+                /* unreachable today (aux <= 8 by construction); kept as the chain tail */
+                flg_rest = (uint32_t)v;
             }
             ui_dirty = 1;
         }
@@ -3801,6 +4003,28 @@ static void st_glyph_sub(void)
         cv_text(6, (int32_t)(g * 16), &FONT_S, guid[g], st_tok(ST_MID));
     cv_blit(0, 156);
 }
+/* Width audit (FONT_S ~7.5 px/char): caption "PICK ONE: IT SNAPS AND PLAYS" = 28 chars
+ * -> 210 px from x=4 -> ends 214 <= 236 (the audit limit). Tick ruler: 11 members across
+ * x=30..210 (pitch 18), selected member SOLID SUN (the taxonomy's destination-side cue),
+ * unselected RULE-dim; end labels "20"/"200" bracket the family; blitted under the 3-row
+ * note strip, clear of the footer ramp (A6/A7 geometry). STATIC on purpose -- the preset
+ * ruler is a map, not a motion. */
+static void st_glyph_cta(void)
+{
+    uint32_t v = flg_cta & 15u;
+    uint32_t i;
+    cv_begin(240, 48, st_tok(ST_BG));
+    cv_line(30, 30, 210, 30, st_tok(ST_RULE));                  /* the family baseline */
+    for (i = 0; i < 11u; i++) {
+        int32_t x = 30 + (int32_t)i * 18;
+        if (v == i + 1u) cv_rect(x - 2, 22, 5, 16, st_tok(ST_SUN));   /* the selected member */
+        else cv_rect(x - 1, 26, 2, 8, st_mix(st_tok(ST_RULE), st_tok(ST_BG), 40, 100));
+    }
+    st_edge_label("20", 10, 24);
+    st_edge_label("200", 218, 24);
+    cv_text(4, 2, &FONT_S, "PICK ONE: IT SNAPS AND PLAYS", st_tok(ST_MID));
+    cv_blit(0, 156);
+}
 static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed */
 {
     int32_t i, x;
@@ -3979,6 +4203,7 @@ static void st_draw_menu_page(void)
     case PG_NOISE:   st_glyph_noise();   break;         /* tilt wedge + corner      */
     case PG_ROOM:    st_glyph_room();    break;         /* A6: axial-mode answers  */
     case PG_SUB:     st_glyph_sub();     break;         /* A7: safety guidance     */
+    case PG_CTA:     st_glyph_cta();     break;         /* A4: preset family ruler */
     case PG_DISPLAY: st_glyph_display(); break;         /* backdrop thumbnails      */
     default: break;   /* IMD: four rows at 32 px pitch already fill the page        */
     }

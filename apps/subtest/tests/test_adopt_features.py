@@ -657,7 +657,10 @@ class A8PinkNoise(unittest.TestCase):
 
     def test_zone_reset_latches_pink_and_reseeds_voss(self):
         i = APPC.index("e->pink = (uint8_t)(flg_pink & 1u);")
-        window = APPC[max(i - 1200, 0):i + 700]
+        # window widened +700 -> +1400 (A4 disclosure): the cta/rest latch insertion grew
+        # the comment mass between the pink latch and the Voss reseed lines by ~326 chars,
+        # legitimately pushing them past the old forward window. Pin CONTENT unchanged.
+        window = APPC[max(i - 1200, 0):i + 1400]
         self.assertIn("e->vrng = NOISE_SEED ^ 0x5A8C6A37u;", window,
                       "deterministic seed derivation, distinct from the white rng")
         self.assertIn("e->vcnt = 0; e->vprev = 0; e->vtot = 0;", window,
@@ -671,8 +674,9 @@ class A8PinkNoise(unittest.TestCase):
         self.assertIn('"WHITE-ISH (ONE-POLE)"', APPC)
         self.assertIn('"TRUE PINK (VOSS)"', APPC,
                       "the honest method label ships ON the row (owner law)")
-        self.assertIn("row->aux == 4 ? flg_pink : row->aux == 5 ? flg_sub : flg_tri", APPC,
-                      "dispatch generalised to seven mailboxes (A7); pink rides aux 4 explicitly")
+        self.assertIn("row->aux == 4 ? flg_pink : row->aux == 5 ? flg_sub", APPC,
+                      "dispatch chain kept its A7 shape under the A4 nine-mailbox extension; "
+                      "pink rides aux 4 explicitly")
 
     def test_persistence_bit7_schema_saturated(self):
         self.assertIn("| ((flg_pink & 1u) << 7));", APPC, "flags bit 7 carries the train... er, colour")
@@ -834,9 +838,9 @@ class A6RoomModes(unittest.TestCase):
 
     # ---- (3) source guards: append-only law, session-only choice, zero audio contact ----
     def test_page_appended_never_inserted(self):
-        # A7 appended PG_SUB after ROOM -- the append-only law survives both grows
-        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, NPAGES };", APPC,
-                      "PG_ROOM/PG_SUB sit at the TAIL (persisted ui_page 0..13 keep meaning)")
+        # A7 appended PG_SUB, A4 appended PG_CTA -- the append-only law survives all grows
+        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, NPAGES };", APPC,
+                      "PG_ROOM/PG_SUB/PG_CTA sit at the TAIL (persisted ui_page 0..14 keep meaning)")
         i = APPC.index('{"ROOM",')
         j = APPC.index('{"CRAWL",')
         self.assertGreater(i, j, "ROOM entry physically after CRAWL in the PAGES table")
@@ -1106,6 +1110,180 @@ class A7Subsonic(unittest.TestCase):
         self.assertIn("(16260, 16460)", pr)
         self.assertIn("tail = seg(19400, 19490)", pr)
         self.assertTrue(18500 + 800 < 19400 and 19490 < 19500)
+
+# ================================================================= ADOPTION WAVE: A4
+class A4CtaBursts(unittest.TestCase):
+    """A4 CTA-style packet family (PG_CTA; committed HANN/CTA_NOM/CTA_DET tables).
+
+    Runtime physics lives in scripts/adopt_probes.py --suite a4 (rendered by
+    scripts/z-a4_cta.txt; measured on STRICT-ZERO RUNS -- the m15(_,0)==0 identity makes
+    rests bit-exact, so geometry carries zero threshold arbitrage: continuous baseline
+    widest-seam gate, carrier spectral landing vs table, rung widths 4410/8820 samples
+    one-sided-gated against seam bleed, two dips, both HOME landings exact zero).
+    This class pins the contract sides: timeline lockstep across BOTH files, the rest
+    ladder's exact derivation, table gates re-run here, priority arbitration order,
+    dispatch/mailbox source guards, and the fold-rule compliance of the proof script
+    itself (draft 1 violated it; this test makes the violation impossible to ship).
+    """
+
+    # ---- (1) timeline lockstep: script events vs probe windows (edit together law) ----
+    def _events(self, name):
+        ev = []
+        path = HERE.parent / "scripts" / name
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            ev.append((int(parts[0]), parts[1], parts[2:]))
+        return ev
+
+    def test_a4_timeline_lockstep(self):
+        ev = self._events("z-a4_cta.txt")
+        ts = [t for t, _, _ in ev]
+        self.assertEqual(ts, sorted(ts), "script must be monotonic in time")
+        d = {(t, k): tuple(a) for t, k, a in ev}
+        self.assertEqual(d[(6000, "btn")], ("12",), "reference trigger at 6000")
+        self.assertEqual(d[(7000, "btn")], ("8",), "HOME fade isolates the stage")
+        self.assertEqual(d[(8200, "btn")], ("3",), "menu OPEN (tracked)")
+        self.assertEqual(d[(8600, "enc")], ("5", "-1"), "backward wrap hop MAIN(0) -> CTA(14)")
+        # FOLD RULE COMPLIANCE: every multi-step walk is spaced SINGLE-DETENT events.
+        preset_walk = [(t, a) for t, k, a in ev if k == "enc" and a == ["3", "1"] and t < 11000]
+        self.assertEqual(len(preset_walk), 5, "member 5 reached with five spaced detents")
+        gaps = [b[0] - a[0] for a, b in zip(preset_walk[:-1], preset_walk[1:])]
+        self.assertTrue(all(g >= 200 for g in gaps), f"detents spaced >=200 ms: {gaps}")
+        self.assertEqual(d[(11000, "btn")], ("3",), "menu CLOSED before trigger (bookkeeping)")
+        self.assertEqual(d[(11400, "btn")], ("12",), "TRIGGER with REST idx 0 (back-to-back)")
+        self.assertEqual(d[(13600, "btn")], ("3",), "menu reopened WHILE RUNNING (house law)")
+        self.assertEqual(d[(13800, "enc")], ("2", "1"), "cursor PRESET -> REST")
+        rest_presses = [(t, a) for t, k, a in ev
+                        if k == "enc" and a == ["3", "1"] and 13900 <= t <= 16000]
+        self.assertEqual([t for t, _ in rest_presses], [14000, 15300],
+                         "two spaced single detents climb rungs 0->1->2 while running")
+        self.assertTrue(rest_presses[1][0] - rest_presses[0][0] >= 1000,
+                        "rungs >=1 s apart so each regime owns a clean measurement window")
+        self.assertEqual(d[(16000, "btn")], ("3",), "menu closed")
+        self.assertEqual(d[(17000, "btn")], ("8",), "HOME fade from the packet train")
+        self.assertEqual(ev[-1][1], "end")
+        shots = [t for t, k, _ in ev if k == "shot"]
+        # seven frames: A(6600) B(9000) C(10700) E(12200) F(14400) G(15700) H(16400);
+        # draft-1's "D" beat vanished with the canonical timeline (the pre-trigger REST
+        # row shot moved onto F post-press#1) -- counted honestly, not re-lettered away
+        self.assertEqual(len(shots), 7, "seven gallery frames across the story beats")
+
+    def test_probe_windows_inside_phases(self):
+        pr = (HERE.parent / "scripts" / "adopt_probes.py").read_text(encoding="utf-8")
+        # baseline window inside the continuous regime (trigger 11400 .. press#1 14000)
+        self.assertIn("zero_runs(11800, 13400)", pr)
+        self.assertTrue(11400 + 300 < 11800 and 13400 < 14000 - 300)
+        # carrier slice likewise interior
+        self.assertIn("seg(11700, 12500)", pr)
+        # rung-1 window: after press#1 settle, before press#2
+        self.assertIn("zero_runs(14300, 15200, min_samples=2000)", pr)
+        self.assertTrue(14000 + 200 < 14300 and 15200 < 15300 - 50)
+        # rung-2 window: after press#2 settle, before menu close/HOME
+        self.assertIn("zero_runs(15900, 16900, min_samples=2000)", pr)
+        self.assertTrue(15300 + 400 < 15900 and 16900 < 17000 - 50)
+        # dip witness straddles press#1 only (press#2 proved by width progression)
+        self.assertIn("slide_hole(13960, 14200)", pr)
+        # tails after each fade completes (~800 ms HM_LEN)
+        self.assertIn("seg(7900, 8100)", pr)
+        self.assertTrue(7000 + 800 < 7900)
+        self.assertIn("seg(17900, 17990)", pr)
+        self.assertTrue(17000 + 800 < 17900 and 17990 < 18000)
+
+    # ---- (2) rest ladder: exact derivation mirrored byte-for-byte ----
+    def test_rest_ladder_exact(self):
+        MS = [0, 100, 200, 400, 800]
+        N = [ms * 44100 // 1000 for ms in MS]
+        self.assertEqual(N, [0, 4410, 8820, 17640, 35280])
+        self.assertTrue(all(ms * 44100 % 1000 == 0 for ms in MS),
+                        "every member divides cleanly -- integer-exact, no rounding")
+        self.assertEqual(APPC.count("static const uint32_t CTA_REST_MS[5] = {0, 100, 200, 400, 800};"), 1)
+        self.assertEqual(APPC.count("static const uint32_t CTA_REST_N[5]  = {0, 4410, 8820, 17640, 35280};"), 1)
+        # placement disclosure: the ladder must live OUTSIDE the generated block
+        begin = APPC.index("/* === BEGIN GENERATED TABLES")
+        end = APPC.index("/* === END GENERATED TABLES === */")
+        self.assertLess(end, APPC.index("static const uint32_t CTA_REST_MS"),
+                        "rest ladder sits AFTER the generated block (gen_tables --check law)")
+
+    # ---- (3) table gates re-run here against the committed families ----
+    def test_hann_and_cta_gates_rerun(self):
+        H = T["HANN"]
+        self.assertEqual(len(H), 256)
+        self.assertEqual((H[0], H[255]), (0, 0), "EXACT zero endpoints -- the silent-seam law")
+        self.assertLessEqual(max(H), 32767)
+        self.assertGreaterEqual(max(H), 32000, "Q15-class peak (generator rounds to 32766)")
+        NOM, DET = T["CTA_NOM"], T["CTA_DET"]
+        self.assertEqual(len(NOM), 11)
+        self.assertEqual(DET[0], 0)
+        self.assertEqual(DET[10], 127)
+        self.assertTrue(all(DET[i] <= DET[i + 1] for i in range(10)), "detents non-decreasing")
+        # landing discipline: every member's detent maps into the LADDER within 1.5%
+        for i in range(11):
+            landed = T["LADDER"][DET[i]]
+            self.assertLessEqual(abs(landed - NOM[i]) * 1000, NOM[i] * 15,
+                                 f"member {i+1} lands {landed} vs nominal {NOM[i]} (>1.5%)")
+
+    # ---- (4) engine source guards ----
+    def test_priority_arbitration_order(self):
+        i_cta = APPC.index("if (e->cta) {")
+        i_pulse = APPC.index("} else if (e->pulse) {")
+        self.assertLess(i_cta, i_pulse,
+                        "cta branch arbitrates FIRST (priority cta > pulse > traditional)")
+        # the packet machine consumes g_pat exclusively while armed (no double-write)
+        body = APPC[i_cta:i_pulse]
+        self.assertEqual(body.count("e->g_pat ="), 2,
+                         "packet-end exact zero + Hann seat write only -- nothing else touches g_pat")
+
+    def test_mailboxes_and_latch_doctrine(self):
+        for name in ("flg_cta", "flg_rest"):
+            self.assertIn(f"static volatile uint32_t {name};", APPC,
+                          f"{name} mailbox declared (main-loop writer, ISR reader)")
+        i = APPC.index("e->cta = (uint8_t)(flg_cta & 15u);")
+        self.assertIn("e->rest_idx = (uint8_t)(flg_rest & 7u);", APPC[i:i + 120])
+        self.assertIn("if ((flg_cta & 15u) != (uint32_t)e->cta) {", APPC,
+                      "dip-gated consumption identical to band/pulse/pink/sub doctrine")
+        self.assertIn("if ((flg_rest & 7u) != (uint32_t)e->rest_idx) {", APPC)
+        # SESSION-ONLY: neither mailbox may ride the persisted record (flags byte saturated)
+        p0 = APPC.index("} st_persist_t;")
+        region = APPC[max(p0 - 1400, 0):p0 + 2600]
+        for banned in ("flg_cta", "flg_rest"):
+            self.assertNotIn(banned, region,
+                             f"{banned} must NOT touch persistence (session-only doctrine)")
+
+    def test_dispatch_nine_mailboxes_and_snap(self):
+        self.assertIn("row->aux == 7 ? flg_cta : flg_rest", APPC,
+                      "dispatch chain extended to nine mailboxes (A4)")
+        self.assertIn("row->aux == 7 ? 11u", APPC, "PRESET row mx = 11 members")
+        self.assertIn("row->aux == 8 ? 4u", APPC, "REST row mx = 4 ladder rungs")
+        self.assertIn('{"PRESET",    MRK_FLAG, 7, MFMT_CTA, 0}', APPC)
+        self.assertIn('{"REST",      MRK_FLAG, 8, MFMT_REST, 0}', APPC)
+        self.assertIn('"-24 dB (FIXED)"' if False else '"HANN ~6.5 CYCLES"', APPC,
+                      "WINDOW honesty row states the shaping on-page")
+        # the one-touch snap: member v snaps KNOB1 to its detent AND walks into BURST
+        self.assertIn("KN[0] = (uint8_t)CTA_DET[v - 1u];", APPC)
+        self.assertIn("KN[2] = 65; P[2] = 65;", APPC,
+                      "znew = 65*5/128 = 2 = Z_BURST (glide-mediated knob writes)")
+        i_snap = APPC.index("KN[0] = (uint8_t)CTA_DET[v - 1u];")
+        self.assertIn("if (v) {", APPC[max(i_snap - 700, 0):i_snap],
+                      "v == 0 leaves the owner's seats untouched (no yank back -- band doctrine; "
+                      "window widened past the glide-disclosure comment mass)")
+
+    def test_page_tail_append_order(self):
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, NPAGES };",
+                      APPC, "PG_CTA appended at the tail (persisted ui_page 0..14 keep meaning)")
+        self.assertIn('{"CTA",       ROWS_CTA,', APPC)
+        self.assertIn('"Study set, not conformance"', APPC,
+                      "R10 honesty doctrine rides the page note")
+        self.assertIn("case PG_CTA:", APPC, "glyph dispatch wired")
+
+    def test_glyph_width_audit(self):
+        # caption width: FONT_S ~7.5 px/char; strip 240 wide => <= 31 chars keeps x=4..236
+        cap = "PICK ONE: IT SNAPS AND PLAYS"
+        self.assertLessEqual(len(cap), 31, "width audit: caption fits the 240 px strip")
+        self.assertIn(cap, APPC, "caption shipped verbatim in the glyph")
+        self.assertIn("cv_blit(0, 156);", APPC, "glyph blit clears the footer ramp (A6/A7 geometry)")
 
 # ============================================================ acceptance-render pick law
 class AcceptanceRenderPick(unittest.TestCase):

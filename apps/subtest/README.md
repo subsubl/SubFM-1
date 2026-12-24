@@ -93,14 +93,15 @@ set should: no surprises, no menus in the way):
 |---|---|
 | **KNOB 1** | Move the cursor between rows |
 | **KNOB 2** | Change the selected row — every tiny turn moves it one step |
-| **KNOB 3 / KNOB 4** | Page forward / page back through the fourteen pages |
+| **KNOB 3 / KNOB 4** | Page forward / page back through the fifteen pages |
 | **PLAY / HOME / keys** | Keep working exactly as above — the menu is a layer, not a cage |
 
 The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, **SWEEP**,
 **BURST**, **NOISE**, **IMD** (one editing page per voice, with the numbers spelled out),
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
 the identity string to quote when you ask for help) — plus the working guides **POLARITY**,
-**PHASE**, **CALIB**, **CRAWL**, and the **ROOM** calculator (below).
+**PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, and the **CTA** packet bench
+(both below).
 
 **ROOM — what does my room want?** Dial your listening room's length, width and height
 (one detent = five centimetres, two to ten metres) and the page answers with the three
@@ -124,6 +125,18 @@ carries its own safety text: cone straight at rest with no rubbing, listen for l
 the slowest speeds, and port chuff should fade as you climb past 10 Hz. If anything
 rides or rubs — stop. The instrument's note strip says exactly that, because the first
 instruction of any mechanical test is knowing when to quit.
+
+**CTA — eleven short bursts at the classic test frequencies.** Pick one of the eleven
+familiar low-frequency tones (20 through 200 Hz) and the instrument plays it as a short
+burst — about six and a half cycles, each burst wrapped so its edges swell in and fade
+out to true silence — then rests, then the next burst. Set how long the rest lasts:
+back-to-back if you want a continuous texture, or pauses up to eight hundred milliseconds
+if you're checking how fast a room settles between hits. Choosing a tone also points the
+tuning knob at exactly that frequency and moves the voice to the burst page, so one turn
+is all it takes; backing out leaves your knobs where you left them. It's a study set for
+getting a feel — the page says plainly that it isn't a certification lab — and like the
+other guide settings it lives only until the power goes off, so nothing surprising ever
+comes back on its own.
 
 Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
 with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the

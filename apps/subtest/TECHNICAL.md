@@ -1524,6 +1524,95 @@ instruction) + page inventory fourteen; voice-split clean. Gallery set regenerat
 deferred to the wave-end pass (only moved frames regenerate).
 
 
+### A4 — CTA-2010-style standardized packet family (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: Hann-windowed ~6.5-cycle tones at standard LF test freqs +
+adjustable rest intervals as a BURST-page preset family, click-free by construction. New
+page PG_CTA appended at the tail (append-only law; persisted ui_page 0..14 keep meaning;
+head chip n/15), rows PRESET / REST / WINDOW ("HANN ~6.5 CYCLES" honesty row), page note
+"Study set, not conformance" (R10 doctrine on-page), glyph = static tick ruler (11 members
+x=30+i*18 pitch 18, end labels 20/200, selected member SOLID SUN — taxonomy's destination
+cue; width-audited caption ≤31 chars). Consumed committed table-layer families verbatim:
+HANN[256] (Q15, EXACT zero endpoints — invariant-gated at generation), CTA_NOM[11]
+(preferred numbers 200..2000 x10Hz), CTA_DET[11] (each member's landing detent; every
+member lands within the generation-asserted 1.5% — re-proved in-suite this act).
+
+* Engine: two new SESSION-ONLY mailboxes `flg_cta` (0 = OFF .. 11 = member) / `flg_rest`
+  (ladder idx 0..4), consumed under the identical dip-gated doctrine as band/pulse/pink/
+  sub/tri (RUN dips through -> swap lands at envelope zero; STOPPED silent; releases/dips/
+  HOME fades DEFER); zone_reset latches e->cta/e->rest_idx at the single canonical sync
+  point (belt-and-braces clamp idx > 4). PACKET MACHINE inside Z_BURST with deterministic
+  priority arbitration cta > pulse > traditional (branch order pinned by test): each
+  packet = 13 half-cycles = 6.5 cycles, length derived ONCE per packet boundary from the
+  LIVE increment (pkt_len = (13<<31)/inc; hann word Q16 progress over HANN[256]; both u64
+  divisions happen once per ~129-329 ms worst case — bounded, disclosed, same cost class
+  as the sweep path's per-block mul+div already in production). Click-free BY
+  CONSTRUCTION: HANN[0] == HANN[255] == 0 EXACTLY, so every seam is bit-exact silence;
+  rest interiors are g_pat == 0 => m15(_,0)==0 exact => zero renders (what the probes
+  measure with strict-zero runs). Phase NEVER resets between packets (continuous
+  oscillator, windowed amplitude — strictly gentler than the pulse train's phase snap).
+  One-touch selection: choosing member v snaps KNOB1 to CTA_DET[v-1] AND walks the voice
+  into BURST (KN[2]=65 -> znew = 65*5/128 = 2), glide-mediated knob writes (BAND_SNAP /
+  wk_arm precedent); v==0 leaves the owner's seats untouched (no yank back — band
+  doctrine verbatim). Runs until the owner acts (counted auto-stop belongs to the
+  traditional mode only — A2 doctrine). Overflow audits: inc clamped 20..200 Hz in this
+  zone => pkt_len in [1433, 14332] u32 (huge margin); hann_q <= (256<<16)+step << INT32_MAX.
+* Rest ladder: hand-written scalars OUTSIDE the generated block (disclosed placement —
+  five literals with an exact derivation do not earn a gen_tables family; scalar-constant
+  precedent A6 ST_ROOM_*): ms {0,100,200,400,800} -> samples = ms*44100/1000 = ms*441/10,
+  every member divides cleanly ({0,4410,8820,17640,35280}, mirror-proved in-suite).
+  idx 0 = back-to-back with silent seams by Hann construction.
+* Session-only persistence doctrine: flags byte schema-saturated (A8 note) and these are
+  SETUP STATE — boot comes back on the traditional voice/OFF (source-guard asserted:
+  neither mailbox touches the persist region).
+* Matrix diff: PG_CTA gives KNOB1 (play-layer freq seat after preset snap), KNOB2 (in-menu
+  adjust: PRESET walk / REST ladder), KNOB3/KNOB4 (page nav incl. the backward wrap that
+  the proof script exercises live) their jobs; BURST page keeps PULSE (priority documented).
+
+Proof ladder (verbatim-condensed): Render z-a4_cta.txt (793,600 frames) folded-rule
+compliant (FIVE spaced single detents walk PRESET OFF->5; two spaced detents climb REST
+0->1->2 WHILE RUNNING; every toggle tracked) after draft-1's fold violations were caught
+LOUDLY by the probes themselves (bulk "enc 3 5" folded to +1 => measured carrier 20.0 Hz =
+member 1, rests 103.8 ms = idx 1; plus an untracked menu toggle sent press#2 to the
+play-layer level knob — both fixed, both lessons recorded in the script header). Probes
+`adopt_probes.py --suite a4` **9/9 PASS** on STRICT-ZERO-RUN instrumentation (m15 identity
+=> rests bit-exact; zero threshold arbitrage): boot silence exact; reference tier RMS 7143
+vs GAIN[100]-predicted 7156 (0.2%); first HOME fade exact zero; CARRIER LANDS: spectral
+peak 50.40 Hz vs table-derived 50.40 Hz (deviation 0.00% — LADDER seat 51); CONTINUOUS
+BASELINE widest zero-run 73 samples (1.66 ms) < 250 gate — REST=0 train provably has NO
+rests; DIP #1 sliding 2 ms RMS minimum 0 < 10% of tier 4338; RUNG 1 median 4467 samples
+(101.3 ms) inside one-sided gate [4410, 4674] — gaps appeared FROM NOTHING exactly one
+rung wide; RUNG 2 median 8866 samples (201.0 ms) inside [8820, 9349], widest 8866 < 12000
+sanity — width PROGRESSION proves dip #2 without vacuous-hole ambiguity; final HOME fade
+exact zero. Determinism double-run byte-equal sha256
+`feb9def8b3ce3578ff7cc07a27b4a4ef44df119a8ccffb848576f86df5af0b87`. Frozen-contract audit
+BEHAVIOURAL after the app.c change: hello / walkers / spectrum / polarity / a1 / a2 / a5 /
+a6 / a7 / a8 re-rendered — ALL TEN WAV SHAs IDENTICAL to recorded baselines; frozen
+hello.wav sha256 `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a`
+**INVARIANT**. Suites: subtest **194 OK** (+9 A4 tests: timeline lockstep across BOTH
+script and probe files incl. fold-rule compliance of the script itself, probe-window
+phase discipline, rest-ladder exactness + outside-generated-block placement, HANN/CTA
+table gates re-run, priority-arbitration source order, mailbox/latch/dispatch guards,
+glyph width audit) / repo **113 OK**; `gen_tables --check` OK after the hand-written
+ladder was moved out of the generated block (regeneration delta confirmed line-by-line
+via difflib BEFORE relocating — whitespace-only mismatch otherwise). Budgets vs a6fab18
+baseline: image **83360 B** of 581564 (A4 delta **+1504** vs post-A7 81856: mailboxes +
+packet machine + page rows + glyph + formatters + dispatch extension), RAM .data+.bss
+**18848 B** of 98304 (**+32 B** vs post-A7 18816: eng_t cta/rest_idx latches + Hann-word
+state landed at struct padding edge — attributed), pool **42240 B** ±0. Package
+sha256 `05c41a348484b12b8a23de34e57d913e4e6a0e1c6e2704aac74d2ad50dec91d3` (612,263 B /
+597.9 KiB, FM-1_650). Vision self-assessment (dinghy-10700): head chips clean (MENU /
+15/15 / STOP pre-trigger — engine correctly stopped), rows PRESET=50 Hz (selected) /
+REST=0 MS / WINDOW=HANN ~6.5 CYCLES, note strip + caption verbatim, ZERO overlap/clipping;
+tick-ruler pixel census (raw PPM, no PIL): all **11 ticks present at designed positions**
+x=30+i*18, tick 5 SOLID SUN (255,145,57) at x=102, others dim RULE-mix — vision model
+initially miscounted 9-10; ground-truth census wins (recorded honestly). Frame dinghy-
+14400 post-press#1: RUN indicator while menu open (house law visible on-screen), REST row
+redrawn "100 MS" live. Gallery regeneration deferred to the wave-end pass (only moved
+frames regenerate). README gains musician-language CTA paragraph + page inventory fifteen;
+voice-split clean (no mechanism terms on public surfaces).
+
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

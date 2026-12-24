@@ -657,10 +657,185 @@ def probes_a7(P, x):
     return P
 
 
+def probes_a4(P, x):
+    """A4 CTA-style packet-family physics on the z-a4_cta.txt render.
+
+    Timeline constants are PINNED by tests/test_adopt_features.py reading BOTH files:
+      6000 trigger (reference SINE) | 7000 HOME fade | 8200 menu OPEN | 8600 backward-wrap
+      hop to CTA | 9400..10400 preset walk (FIVE spaced single detents -> member 5:
+      CTA_NOM[4] = 500 x10Hz = 50.0 Hz nominal; detent CTA_DET[4]=51 -> LADDER 504
+      landed, +0.8% inside the generation-asserted 1.5%) | 11000 menu CLOSED | 11400
+      TRIGGER with REST at idx 0 (BACK-TO-BACK: continuous train, NO rests -- the causal
+      baseline) | 13600 menu OPEN | 13800 cursor to REST | 14000 press#1 (idx 0->1,
+      100 MS, WHILE RUNNING: dip #1) | 15300 press#2 (idx 1->2, 200 MS, WHILE RUNNING:
+      dip #2 -- proven by width PROGRESSION, since rests now exist and a sliding hole
+      would be vacuous) | 16000 menu CLOSED | 17000 HOME fade | 18000 end.
+    Instruments (calibrated, disclosed; external glitch_detect STEP classes remain
+    INADMISSIBLE -- p1_probes methodology):
+      * STRICT-ZERO RUNS for packet/rest geometry (bit-exact by the m15 identity;
+        lengths compared against the committed ladder CTA_REST_N[k]). Runs are a
+        SUPERSET of the true rest interior (g_pat==0 forces exact zeros; adjacent
+        exact-zero Hann seam samples may bleed in), so the honest gate is one-sided:
+        rung <= median <= rung*1.06 (the +6% ceiling absorbs measured seam bleed --
+        draft-1 rendered +3.8 ms on a 100 ms rung -- and negative deviation is
+        structurally impossible);
+      * spectral-peak landing check (8x zero-padded FFT + parabolic interpolation)
+        against the table-derived carrier;
+      * ONE sliding 2 ms RMS dip witness at press#1, where the continuous baseline
+        (check 5: no wide holes existed pre-press) makes the hole unambiguous."""
+    import math
+
+    def seg(t0_ms, w1):
+        return x[int(t0_ms * FS / 1000):int(w1 * FS / 1000)]
+
+    def rms(v):
+        return float(np.sqrt(np.mean(v * v))) if len(v) else 0.0
+
+    T = gt.build()                                  # committed tables = single source of truth
+
+    # Geometry anchors straight off the committed tables:
+    seat = int(T["CTA_DET"][4])                      # member 5 detent = 51
+    fx = int(T["LADDER"][seat])                      # landed x10Hz (gen asserts <= 1.5% err)
+    inc = (fx * 1246612) >> 7                        # engine increment formula (exactness proven in-suite)
+    pkt_n = (13 << 31) // inc                        # 6.5 cycles in samples
+    pkt_ms = pkt_n * 1000.0 / FS
+    carrier = fx / 10.0                              # 50.4 Hz
+    rung1 = 100 * 44100 // 1000                      # CTA_REST_N[1] = 4410 samples
+    rung2 = 200 * 44100 // 1000                      # CTA_REST_N[2] = 8820 samples
+
+    xi = x.astype(np.int64)                          # exact-zero tests need integers
+
+    def zero_runs(w0_ms, w1_ms, min_samples=1):
+        """Maximal runs of x == 0 inside [w0,w1) as absolute (start,end) sample spans."""
+        i0, i1 = int(w0_ms * FS / 1000), int(w1_ms * FS / 1000)
+        s = xi[i0:i1]
+        z = (s == 0)
+        d = np.diff(z.astype(np.int8))
+        starts = list(np.flatnonzero(d == 1) + 1)
+        ends = list(np.flatnonzero(d == -1) + 1)
+        if z[0]:
+            starts = [0] + starts
+        if z[-1]:
+            ends = ends + [len(z)]
+        return [(i0 + a, i0 + b) for a, b in zip(starts, ends) if b - a >= min_samples]
+
+    # 1. BOOT-SILENT CONTRACT (A5 law verbatim through this act): leading zeros.
+    lead = seg(0, 5990)
+    P.check("A4.boot_silence_leading_zeros", float(np.max(np.abs(lead))) == 0.0,
+            f"max|sample| over [0,5990) ms: {float(np.max(np.abs(lead))):.0f} (tol 0 -- "
+            "engine boots STOPPED; nothing sounded before the trigger)")
+
+    # 2. REFERENCE TIER (ratified SINE at defaults): level GAIN[100] -> predicted RMS.
+    ref = seg(6300, 6900)
+    pred_ref = int(T["GAIN"][100]) / math.sqrt(2.0)
+    r_ref = rms(ref)
+    P.check("A4.reference_tier", abs(r_ref - pred_ref) <= 0.12 * pred_ref,
+            f"pre-story RMS {r_ref:.0f} vs GAIN[100]-predicted {pred_ref:.0f} "
+            f"(deviation {abs(r_ref-pred_ref)/pred_ref*100:.1f}% <= 12% -- ratified path "
+            "untouched by this act)")
+
+    # 3. FIRST HOME FADE lands EXACT ZERO (P4, from the plain reference tone).
+    tail0 = seg(7900, 8100)
+    P.check("A4.home_fades_exact_zero", float(np.max(np.abs(tail0))) == 0.0,
+            f"max|sample| after first fade (started 7000): {float(np.max(np.abs(tail0))):.0f}"
+            " (tol 0)")
+
+    # 4. CARRIER LANDING: spectral peak of a clean interior slice must sit on the
+    #    table-derived carrier (parabolic interpolation resolves well below one bin;
+    #    SEMITRIM/TRIM at default seats are unity -- verified off the tables).
+    sl = seg(11700, 12500).astype(np.float64)
+    N = len(sl) * 8
+    sp = np.abs(np.fft.rfft(sl * np.hanning(len(sl)), n=N))
+    fr = np.fft.rfftfreq(N, 1.0 / FS)
+    k = int(np.argmax(sp))
+    a0, a1, a2 = sp[k - 1], sp[k], sp[k + 1]
+    den = a0 - 2.0 * a1 + a2
+    fk = fr[k] + (0.5 * (a0 - a2) / den) * (fr[1] - fr[0]) if den != 0 else fr[k]
+    P.check("A4.carrier_lands_on_member5", abs(fk - carrier) <= 0.015 * carrier,
+            f"spectral peak {fk:.2f} Hz vs table-derived {carrier:.2f} Hz (LADDER seat "
+            f"{seat}; deviation {abs(fk-carrier)/carrier*100:.2f}% <= 1.5% -- the preset's "
+            "detent snap landed the carrier exactly where the committed table says)")
+
+    # 5. CONTINUOUS REGIME BASELINE (REST idx 0, back-to-back, [11800,13400)): the
+    #    widest strict-zero run must be SEAM-sized (repeated HANN[0] seats at each
+    #    packet head + the exact-zero transitions; ~50 samples expected). Gate 250
+    #    samples (5.7 ms) -- >=17x narrower than the rung-1 gap, so causality is
+    #    untouched even if seam physics runs a little wide (honest-deviation policy:
+    #    recalibrate ONCE from measurement with the reason disclosed, never silently).
+    cont = zero_runs(11800, 13400)
+    widest_pre = max((b - a) for a, b in cont) if cont else 0
+    P.check("A4.back_to_back_has_no_rests", widest_pre < 250,
+            f"widest strict-zero run in [11800,13400): {widest_pre} samples "
+            f"({widest_pre*1000.0/FS:.2f} ms < 5.7 ms seam gate) -- the REST=0 train is "
+            f"CONTINUOUS (packet length {pkt_ms:.1f} ms from inc={inc}, 13 half-cycles); "
+            "its only silences are the exact-zero Hann seams")
+
+    # 6. DIP WITNESS #1 (press at 14000, running, mid-continuous-train): sliding 2 ms
+    #    RMS minimum under 10% of the continuous tier. Pre-press baseline (check 5)
+    #    proved NO wide holes existed, so this hole is the dip landing -- or the first
+    #    ladder gap arriving at the same instant; BOTH are envelope-zero landings, and
+    #    check 7 carries the causal load (a 4410-wide gap that did not exist before).
+    def slide_hole(w0_ms, w1_ms):
+        i0, i1 = int(w0_ms * FS / 1000), int(w1_ms * FS / 1000) - 88
+        return min(float(np.sqrt(np.mean(xi[i:i + 88].astype(np.float64) ** 2)))
+                   for i in range(i0, i1))
+    tier_cont = rms(seg(12000, 13400))
+    hole1 = slide_hole(13960, 14200)
+    P.check("A4.dip_bottom_preset_flip", hole1 < 0.10 * tier_cont,
+            f"dip 1 (press 14000): sliding 2 ms RMS minimum {hole1:.0f} < 10% of "
+            f"continuous tier {tier_cont:.0f} -- the ladder change landed at the envelope "
+            "zero (P2 taste; baseline check 5 proved no wide holes existed pre-press)")
+
+    # 7. RUNG-1 REGIME (REST idx 1 = 100 MS = 4410 samples): strict-zero runs in
+    #    [14300,15200) -- AFTER press#1, BEFORE press#2 -- must cluster on the rung.
+    #    One-sided gate (runs are supersets of the rest interior): rung <= median <=
+    #    rung*1.06; class membership likewise [rung, rung*1.10].
+    r1 = zero_runs(14300, 15200, min_samples=2000)
+    lens1 = sorted(b - a for a, b in r1)
+    cls1 = [v for v in lens1 if rung1 <= v <= int(rung1 * 1.10)]
+    med1 = float(np.median(cls1)) if cls1 else 0.0     # median over CLASSIFIED runs only:
+                                                       # window-edge partials can neither
+                                                       # enter the class nor drag the stat
+    P.check("A4.rung1_gap_width_matches_ladder", len(cls1) >= 2 and
+            rung1 <= med1 <= rung1 * 1.06,
+            f"rung 1 (100 MS): {len(cls1)} zero-runs of the 4410-sample class in "
+            f"[14300,15200), median {med1:.0f} samples = {med1*1000.0/FS:.1f} ms vs "
+            f"committed CTA_REST_N[1]={rung1} (gate [{rung1}, {int(rung1*1.06)}] -- "
+            "one-sided: seam bleed can only LENGTHEN runs; structural negatives "
+            "impossible) -- the gaps came from NOTHING (baseline check 5), exactly one "
+            "ladder rung wide, on real audio")
+
+    # 8. RUNG-2 REGIME (REST idx 2 = 200 MS = 8820 samples): after press#2 (15300) the
+    #    runs in [15900,16900) must sit on the SECOND rung -- width PROGRESSION is the
+    #    dip-#2 proof (a sliding hole would be vacuous now that rests exist; an 8820-wide
+    #    run cannot arise from the 4410-wide rung-1 state). Sanity ceiling: no runaway.
+    r2 = zero_runs(15900, 16900, min_samples=2000)
+    lens2 = sorted(b - a for a, b in r2)
+    cls2 = [v for v in lens2 if rung2 <= v <= int(rung2 * 1.10)]
+    med2 = float(np.median(cls2)) if cls2 else 0.0     # classified-only median (rung-1
+    wide2 = max(lens2) if lens2 else 0                 # parity; sanity ceiling reads ALL)
+    P.check("A4.rung2_gap_width_matches_ladder", len(cls2) >= 2 and
+            rung2 <= med2 <= rung2 * 1.06 and wide2 < 12000,
+            f"rung 2 (200 MS): {len(cls2)} zero-runs of the 8820-sample class in "
+            f"[15900,16900), median "
+            f"{med2:.0f} samples = {med2*1000.0/FS:.1f} ms vs committed CTA_REST_N[2]="
+            f"{rung2} (gate [{rung2}, {int(rung2*1.06)}]; widest {wide2} < 12000 sanity) "
+            "-- TWO rungs climbed, each landing at the envelope zero, each width proving "
+            "itself on the render")
+
+    # 9. FINAL HOME FADE lands EXACT ZERO (from the packet train; fade started 17000).
+    tail1 = seg(17900, 17990)
+    P.check("A4.home_fades_exact_zero_final", float(np.max(np.abs(tail1))) == 0.0,
+            f"max|sample| after final fade: {float(np.max(np.abs(tail1))):.0f} (tol 0 -- "
+            "musical stop from a Hann packet train)")
+    return P
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
-    ap.add_argument("--suite", required=True, choices=("a5", "a1", "a2", "a8", "a6", "a7"))
+    ap.add_argument("--suite", required=True,
+                    choices=("a5", "a1", "a2", "a8", "a6", "a7", "a4"))
     args = ap.parse_args()
     x, rate = _read(args.wav)
     if rate != FS:
@@ -678,6 +853,8 @@ def main():
         probes_a6(P, x)
     elif args.suite == "a7":
         probes_a7(P, x)
+    elif args.suite == "a4":
+        probes_a4(P, x)
     sys.exit(P.summary())
 
 
