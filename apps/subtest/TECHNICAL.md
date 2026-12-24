@@ -1193,6 +1193,51 @@ features present and correct, ladder legibility improved, remaining nits are pal
 side=SUN) — accepted, documented here rather than churned.
 
 
+### A1 — sweep freeze-on-rattle (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: PLAY-key hold semantics that freeze a climbing sweep at the
+frequency where the box complained, with the big readout holding that exact frequency.
+
+* Engine: appended state `ST_FRZ 6u` (states compare by ==, publish via pub_state bits —
+  append-safe). `EV_PLAY` during `ST_RUN` in `Z_SWEEP` enters the freeze; every other zone
+  keeps the ratified release-ramp toggle (P4 untouched). Second press resumes. The freeze is
+  click-free BY CONSTRUCTION, not by mediation: under `ST_FRZ` the Bresenham position clock
+  (`sw_err`/`sw_pos`) and the pattern clock (`sw_n`/`g_pat`) park, while the phase clock keeps
+  advancing at the increment re-derived EVERY SAMPLE from the static position — bit-identical
+  inc, uniform phase advance, tone rings ON at the held frequency. Resume unparks the clocks;
+  integer state continues from precisely where the freeze caught it (no drift, no re-entry
+  transient). Exits: PLAY (resume), HOME (fade — global law outranks the held state), zone
+  change (dips through like a run, lands ST_RUN), MIDI retrigger (dip-to-self).
+* Publish/UI: a freeze sets pub_state bit0 TOO (sound IS out — chase lane, quiet-check and
+  walker-arm guard all key on bit0 and must see a held tone as alive) plus bit4 (16) naming
+  the hold. Head word `HOLD` with a solid magenta lamp block (taxonomy: active-thing colour,
+  solid-fill cue language; the WORD carries the meaning — colour never sole cue). Ctx caption
+  `SWEEP HELD`. Repaint masks widened (head 15→31, ctx tuple +hold term) so freeze/resume
+  edges repaint. No LED-path changes: NON-RGB doctrine untouched, zero ISR writes added.
+* Frozen-contract audit (BEHAVIOURAL, this act): re-rendered hello / z-p1_walkers /
+  z-p1_spectrum / z-p1_polarity through the current engine — ALL FOUR WAV SHAS IDENTICAL to
+  their recorded baselines (grep audit first confirmed zero mid-sweep PLAY presses in any
+  committed script; the sha comparison is the rigorous proof). Frozen hello.wav sha256
+  `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**.
+
+Proofs (verbatim-condensed): `scripts/z-a1_freeze.txt` renders 934,912 frames; probes
+`adopt_probes.py --suite a1` **5/5 PASS** — tone rings through the freeze (hold RMS 7155 vs
+pre-freeze 7154, ratio 1.00 ≥ 0.60); frequency held exact (ZCR 70.0/69.5/70.0 Hz, spread
+0.33 Hz ≤ 1.5 Hz quantisation budget — estimator CALIBRATED against the engine's own inc
+arithmetic first, mirror test `test_zcr_estimator_tracks_inc`, budget disclosed as absolute
+1.0 Hz because no zero-crossing instrument hits 1% below ~100 Hz); no step at the freeze edge
+(max |delta| 101 LSB « 512 JUMP floor); resume continues position (freeze#1 70.0 Hz →
+freeze#2 110.6 Hz, ratio 1.58 > 1.15 — a restart bug would land near the decade floor);
+HOME fades from the freeze to EXACT zero (max|sample| 0 post-fade). Determinism double-run
+byte-equal: sha256 `2e01d13eff44cfb425b781b5ce501a07e5d7348210c3e114bfe2f397de8a44b9` (both
+runs). Suites: subtest **142 OK** (+9 A1 tests: source guards, timeline lockstep, estimator
+calibration) / repo **113 OK**. Budgets vs a6fab18 baseline: image **78240 B** of 581564
+(A5 +248, A1 +160 — engine/UI code only), RAM .data+.bss **18704 ±0**, pool **42240 ±0**.
+Matrix diff: PLAY gains a job ONLY in the SWEEP zone while running (freeze/resume); its
+STOP-trigger and non-sweep release roles are unchanged — documented in the README controls
+table (musician language) and here.
+
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

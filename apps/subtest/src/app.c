@@ -816,6 +816,15 @@ static eng_t E;
 #define ST_DIPI 3u
 #define ST_HOME 4u
 #define ST_REL 5u
+#define ST_FRZ 6u                   /* A1 freeze-on-rattle: the sweep trajectory clock
+                                       parks mid-climb while the phase clock keeps the
+                                       tone ringing at the EXACT held frequency. Entered
+                                       only from ST_RUN in Z_SWEEP (PLAY press); left by
+                                       PLAY (resume), HOME (fade -- global law), a zone
+                                       change (dip-through lands ST_RUN), or a MIDI
+                                       retrigger (dip-to-self). States are compared by ==
+                                       and published through pub_state bits, so appending
+                                       the value is append-safe. */
 
 #define ATK_STEP 74                        /* 32768/441: the re-entry ramp reaches full in ~10 ms
                                               (P3 floor is 2 ms; TWOOP's attack constant, reused) */
@@ -959,17 +968,31 @@ static void ev_drain(eng_t *e)
             if (t < -12) t = -12;
             if (t > 12) t = 12;
             e->trim = (int8_t)t;
-        } else if (v == EV_PLAY) {           /* trigger / stop toggle */
+        } else if (v == EV_PLAY) {           /* trigger / stop toggle (+ A1 freeze) */
             if (e->st == ST_HOME) begin_run(e);                    /* resume ends the fade, glides up */
             else if (e->st == ST_STOP) begin_run(e);
-            else if (e->st == ST_RUN) e->st = ST_REL;              /* release ramp, never a cut (P4) */
+            else if (e->st == ST_RUN) {
+                /* A1 FREEZE-ON-RATTLE: while a sweep climbs, PLAY holds it RIGHT THERE --
+                 * the owner heard the box complain at this frequency; the instrument stops
+                 * the climb and lets them study the spot. Other zones keep the ratified
+                 * release-ramp toggle (P4). The freeze is click-free BY CONSTRUCTION: the
+                 * phase clock keeps advancing at the frozen increment (the tone never
+                 * stops or steps), only the trajectory/envelope-pattern clocks park. */
+                if (e->zone == Z_SWEEP) e->st = ST_FRZ;
+                else e->st = ST_REL;                               /* release ramp, never a cut */
+            } else if (e->st == ST_FRZ) e->st = ST_RUN;            /* second press: resume the climb */
             /* dips and releases are transients: presses there are ignored, by design */
         } else if (v == EV_HOME) {
-            if (e->st == ST_RUN || e->st == ST_REL) start_home(e);
+            /* A1: HOME fades out from a freeze too -- the global law (HOME always wins)
+             * outranks the held state; start_home captures the parked g_run and ramps
+             * linearly to exact zero like every other fade. */
+            if (e->st == ST_RUN || e->st == ST_REL || e->st == ST_FRZ) start_home(e);
         } else if (v == EV_MNOTE) {          /* experimental MIDI trigger: re-trigger at the new pitch */
             e->mf_act = 1;
             if (e->st == ST_HOME || e->st == ST_STOP) begin_run(e);
-            else if (e->st == ST_RUN) start_dip(e, e->zone);       /* dip-to-self: reset at envelope zero */
+            else if (e->st == ST_RUN || e->st == ST_FRZ) start_dip(e, e->zone); /* dip-to-self:
+                  reset at envelope zero. A1: a MIDI retrigger releases the freeze through
+                  the SAME dip machinery -- the envelope-zero handover doctrine is untouched. */
         } else if (v == EV_MCC) e->ml_act = 1;                     /* CC7: level override until touched */
         else if (v == EV_CLRF) e->mf_act = 0;  /* the panel wins on touch */
         else if (v == EV_CLRL) e->ml_act = 0;
@@ -995,7 +1018,10 @@ static void block_update(eng_t *e)
     if (k1 > 127u) k1 = 127u;
     znew = (k1 * NZONES) / 128u;             /* five zones over the knob; boundaries ~25.6 detents */
     if (znew != e->zone && e->st != ST_DIPO && e->st != ST_DIPI) {
-        if (e->st == ST_RUN || e->st == ST_REL) start_dip(e, (uint8_t)znew);
+        /* A1: a zone change while frozen dips through like a run -- turning KNOB3 out of
+         * the sweep zone is owner intent to LEAVE the sweep, so the freeze releases
+         * through the dip machinery and lands ST_RUN in the new zone (click-free, P2). */
+        if (e->st == ST_RUN || e->st == ST_REL || e->st == ST_FRZ) start_dip(e, (uint8_t)znew);
         else { e->zone = (uint8_t)znew; zone_reset(e); }
     }
     k4 = k4_settled(e);
@@ -1125,6 +1151,14 @@ static void app_audio(int32_t *out, uint32_t n)
         } else if (e->st == ST_REL) {                /* release: bounded linear ramp (P4) */
             e->g_run -= REL_STEP;
             if (e->g_run <= 0) { e->g_run = 0; e->st = ST_STOP; }
+        } else if (e->st == ST_FRZ) {                /* A1: PARKED -- envelope holds exactly.
+                                                     * No motion here is the behaviour: g_run
+                                                     * and g_pat stand still, while the
+                                                     * per-sample glides below (g_lvl, pol_g,
+                                                     * inc) keep running because they are
+                                                     * target-driven -- a ceiling or polarity
+                                                     * tweak during a freeze still glides in
+                                                     * smoothly onto the held tone. */
         }
         /* the level gain glides per sample (C5 / obervave 3.7 lineage; TODO audio-phase-1:
          * the core master-gain helper replaces this local glide when it lands) */
@@ -1170,14 +1204,23 @@ static void app_audio(int32_t *out, uint32_t n)
              * [47226, 841026] — provably finite, no runtime division, ISR-safe.
              * sw_den is never zero: block_update derives it from k4 in [0,127] ->
              * d127 in [136,2422] -> den >= 47226. */
-            e->sw_err += 65536u;
-            {   /* hard iteration cap: the proven bound is <= 2 for any legal den
-                   (>= 47226 after the ungated block refresh), but a corrupted state
-                   must degrade, never spin — three iterations cost nothing measurable */
-                uint32_t guard = 3u;
-                while (e->sw_err >= e->sw_den && guard-- > 0u) {
-                    e->sw_err -= e->sw_den;
-                    if (e->sw_pos < 65536u) e->sw_pos++;
+            /* A1: under ST_FRZ the Bresenham position clock PARKS (sw_err/sw_pos frozen)
+             * while everything below keeps computing from the static position -- the
+             * increment is re-derived from the SAME p every sample, phase advances at
+             * that frozen inc, and the tone rings ON at the exact held frequency.
+             * Resume simply unparks: position, error accumulator and pattern clock
+             * continue from precisely where the freeze caught them (integer state, no
+             * drift, no re-entry transient). */
+            if (e->st != ST_FRZ) {
+                e->sw_err += 65536u;
+                {   /* hard iteration cap: the proven bound is <= 2 for any legal den
+                       (>= 47226 after the ungated block refresh), but a corrupted state
+                       must degrade, never spin — three iterations cost nothing measurable */
+                    uint32_t guard = 3u;
+                    while (e->sw_err >= e->sw_den && guard-- > 0u) {
+                        e->sw_err -= e->sw_den;
+                        if (e->sw_pos < 65536u) e->sw_pos++;
+                    }
                 }
             }
             uint32_t p = e->sw_pos > 65536u ? 65536u : e->sw_pos;
@@ -1186,21 +1229,26 @@ static void app_audio(int32_t *out, uint32_t n)
             nxt = ri < 255u ? ri + 1u : ri;
             uint32_t fs = (uint32_t)SWEEPF[ri] +
                           (((uint32_t)SWEEPF[nxt] - (uint32_t)SWEEPF[ri]) * rf >> 8);
-            e->inc = (fs * INC_X10_Q7) >> 7;         /* the trajectory IS the ramp: no glide needed */
+            e->inc = (fs * INC_X10_Q7) >> 7;         /* the trajectory IS the ramp: no glide needed
+                                                        (A1: under a freeze fs is recomputed from the
+                                                        STATIC p every sample -- identical inc, uniform
+                                                        phase advance, zero discontinuity) */
             e->ph += e->inc;
             s = sst_sin(e->ph);
-            e->sw_n++;
-            if (p < 65536u) {                        /* fade-in, then hold at full */
-                uint32_t fi = e->sw_n * FI_STEP;
-                e->g_pat = (int32_t)(fi > 32768u ? 32768u : fi);
-            } else {                                 /* fade-out from the recorded top, then stop (P4) */
-                if (e->sw_top == 0xFFFFFFFFu) e->sw_top = e->sw_n;
-                /* signed math: one past the end of the fade, (samples-since-top)*FO_STEP
-                 * exceeds 32768 — unsigned would wrap instead of landing on exact zero */
-                int32_t fo = 32768 - (int32_t)((e->sw_n - e->sw_top) * FO_STEP);
-                if (fo < 0) fo = 0;
-                e->g_pat = fo;
-                if (fo == 0) { e->g_run = 0; e->st = ST_STOP; }   /* the musical stop: exact zero */
+            if (e->st != ST_FRZ) {                   /* A1: pattern clock parks with the position */
+                e->sw_n++;
+                if (p < 65536u) {                    /* fade-in, then hold at full */
+                    uint32_t fi = e->sw_n * FI_STEP;
+                    e->g_pat = (int32_t)(fi > 32768u ? 32768u : fi);
+                } else {                             /* fade-out from the recorded top, then stop (P4) */
+                    if (e->sw_top == 0xFFFFFFFFu) e->sw_top = e->sw_n;
+                    /* signed math: one past the end of the fade, (samples-since-top)*FO_STEP
+                     * exceeds 32768 — unsigned would wrap instead of landing on exact zero */
+                    int32_t fo = 32768 - (int32_t)((e->sw_n - e->sw_top) * FO_STEP);
+                    if (fo < 0) fo = 0;
+                    e->g_pat = fo;
+                    if (fo == 0) { e->g_run = 0; e->st = ST_STOP; }   /* the musical stop: exact zero */
+                }
             }
         } else if (e->zone == Z_BURST) {
             old = e->ph;                             /* isolated cycles for polarity/transient tests */
@@ -1324,10 +1372,14 @@ static void app_audio(int32_t *out, uint32_t n)
     /* publish for the screen (UI-rate consumers only; 32-bit stores are atomic here,
      * the same discipline TWOOP ships with) */
     pub_inc = e->inc;
+    /* A1: a freeze publishes bit0 TOO -- sound is genuinely out (the chase lane, the
+     * quiet-check and the walker-arm guard all key on bit0 and must see a held tone as
+     * alive), PLUS bit4 (16) names the held state for the head word and ctx caption. */
     pub_state = (e->st == ST_RUN ? 1u : 0u)
               | ((e->st == ST_HOME || e->st == ST_REL) ? 2u : 0u)
               | (e->st == ST_DIPO || e->st == ST_DIPI ? 4u : 0u)
-              | (e->mf_act ? 8u : 0u);
+              | (e->mf_act ? 8u : 0u)
+              | (e->st == ST_FRZ ? (1u | 16u) : 0u);
     pub_semi = (uint32_t)e->trim + 12u;      /* biased for the screen (0..24) */
     pub_zone = e->zone;
     pub_amp = amp_max;                       /* the speakers' raw material (main loop only) */
@@ -2710,6 +2762,7 @@ static void st_draw_head(uint32_t zone, uint32_t state)
     cv_text(8, 6, &FONT_S, "SUBTEST", st_tok(ST_TEXT));
     word[0] = 0;
     if (state & 4u) { scat(word, "SWAP"); tone = st_tok(ST_SUN); }
+    else if (state & 16u) { scat(word, "HOLD"); tone = st_tok(ST_SEL); }   /* A1 freeze */
     else if (state & 1u) { scat(word, "RUN"); tone = st_tok(ST_OK); }
     else if (state & 2u) { scat(word, "FADE"); tone = st_tok(ST_DIM); }
     else { scat(word, "STOP"); tone = st_tok(ST_DIM2); }
@@ -2722,6 +2775,8 @@ static void st_draw_head(uint32_t zone, uint32_t state)
      * cue (house law). */
     if (state & 4u) {
         cv_rect(222, 8, 12, 12, st_tok(ST_SUN));
+    } else if (state & 16u) {
+        cv_rect(222, 8, 12, 12, st_tok(ST_SEL));      /* A1 HOLD: solid magenta block */
     } else if (state & 1u) {
         cv_rect(222, 8, 12, 12, st_tok(ST_OK));
     } else if (state & 2u) {
@@ -2837,7 +2892,9 @@ static void st_draw_context(uint32_t zone, uint32_t k4, uint32_t semi, uint32_t 
 {
     char line[28], tmp[8];
     line[0] = 0;
-    if (state & 8u) {
+    if (state & 16u) {
+        scat(line, "SWEEP HELD");                      /* A1: the held state, named */
+    } else if (state & 8u) {
         scat(line, "MIDI PITCH");
     } else if ((pub_wk >> 8) == 1u) {
         /* ITEM-0 vision round 2: name the descent in words -- the triangle alone was
@@ -3864,7 +3921,9 @@ static void app_main(void)
             }
         }
         /* head: every page carries it (mode-aware inside); the state word follows the engine */
-        if (pub_zone != drawn_zone || (pub_state & 15u) != (drawn_state & 15u)) {
+        /* A1: mask widened 15 -> 31 so the HOLD bit (16) repaints the head on
+         * freeze/resume edges (bits 1,2,4,8,16 are all live state words). */
+        if (pub_zone != drawn_zone || (pub_state & 31u) != (drawn_state & 31u)) {
             drawn_zone = pub_zone; drawn_state = pub_state;
             st_draw_head(pub_zone, pub_state);
         }
@@ -3890,8 +3949,11 @@ static void app_main(void)
                  * "SEQ DESCENDING" / "ARP FIGURE" caption repaints on arm AND disarm
                  * edges -- the zone/k4/semi/midi terms alone would miss a walk arming
                  * without any of those changing. */
+                /* A1: the hold bit joins the ctx tuple so the "SWEEP HELD" caption
+                 * repaints on BOTH freeze and resume edges. */
                 uint32_t ctx = (pub_zone << 24) | ((pub_wk >> 8) << 21) | (KN[3] << 8)
-                             | (pub_semi & 0xFFu) | ((pub_state & 8u) ? 1u : 0u);
+                             | (pub_semi & 0xFFu) | ((pub_state & 8u) ? 1u : 0u)
+                             | ((pub_state & 16u) ? 2u : 0u);
                 if (ctx != drawn_ctx) { drawn_ctx = ctx; st_draw_context(pub_zone, KN[3], pub_semi, pub_state); }
             }
             {   /* the status rail follows EVERY live source it can show: zone, k4, frequency

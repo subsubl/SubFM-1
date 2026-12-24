@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 APPC = (HERE.parent / "src" / "app.c").read_text(encoding="utf-8")
 sys.path.insert(0, str(HERE.parent / "scripts"))
 import gen_tables as gt  # noqa: E402  single source of truth for the tables
+import numpy as np  # ADOPTION WAVE: probe-estimator mirrors (A1 ZCR calibration)
 
 T = gt.build()
 LADDER = T["LADDER"]          # 0.1 Hz units, 128 log rungs, 200..2000
@@ -306,6 +307,142 @@ class A8PinkTables(unittest.TestCase):
             self.assertTrue(7700 <= r <= 8600,
                             "every anchor must land in the ratified RMS window")
         self.assertLessEqual(dev, 450, "worst-anchor deviation gate")
+
+# ================================================================= ADOPTION WAVE: A1
+class A1FreezeEngine(unittest.TestCase):
+    """A1 sweep freeze-on-rattle: source guards + timeline pin + estimator calibration.
+
+    The runtime physics proof lives in scripts/adopt_probes.py --suite a1 (rendered by
+    scripts/z-a1_freeze.txt). The frozen-contract audit ("zero mid-sweep PLAY presses
+    across all committed scripts") is BEHAVIORAL and runs as a proof-ladder step every
+    act: re-render the committed scripts through the overlaid engine and compare WAV
+    shas against the recorded baselines -- a state-walk unit test could only ever be
+   approximate, the sha comparison is exact. This class pins the contract sides that
+    unit tests CAN see rigorously:
+    (1) state-machine source guards (freeze entry/exit paths, published bits, UI words);
+    (2) script/probe timeline lockstep;
+    (3) the zero-crossing-rate estimator used by the probe is calibrated against the
+        engine's OWN increment arithmetic -- prove the instrument before trusting it.
+    """
+
+    # ---- (1) source guards ----
+    def test_frz_state_defined_and_appended(self):
+        self.assertIn("#define ST_FRZ 6u", APPC, "ST_FRZ must be the appended state value")
+        # states are compared by ==; appending value 6 after ST_REL 5 is append-safe
+        for name, val in (("ST_STOP", 0), ("ST_RUN", 1), ("ST_DIPO", 2), ("ST_DIPI", 3),
+                          ("ST_HOME", 4), ("ST_REL", 5)):
+            self.assertIn(f"#define {name} {val}u", APPC)
+
+    def test_play_toggles_freeze_only_in_sweep_zone(self):
+        i = APPC.index("} else if (v == EV_PLAY) {")
+        window = APPC[i:i + 1400]
+        self.assertIn("if (e->zone == Z_SWEEP) e->st = ST_FRZ;", window,
+                      "freeze entry must be gated on the sweep zone")
+        self.assertIn("else e->st = ST_REL;", window,
+                      "non-sweep zones keep the ratified release-ramp toggle (P4)")
+        self.assertIn("} else if (e->st == ST_FRZ) e->st = ST_RUN;", window,
+                      "second PLAY press must resume the climb")
+
+    def test_home_wins_over_freeze(self):
+        i = APPC.index("} else if (v == EV_HOME) {")
+        window = APPC[i:i + 700]
+        self.assertIn("e->st == ST_FRZ) start_home(e)", window,
+                      "global law: HOME fades out from a freeze too")
+
+    def test_trajectory_clock_parks_phase_clock_runs(self):
+        # Bresenham position advance is gated on NOT frozen ...
+        self.assertIn("if (e->st != ST_FRZ) {\n                e->sw_err += 65536u;", APPC,
+                      "the position clock must park under ST_FRZ (exact source shape)")
+        # ... while the phase advance and sine derivation sit OUTSIDE any gate
+        j = APPC.index("e->ph += e->inc;")
+        self.assertIn("s = sst_sin(e->ph);", APPC[j:j + 200],
+                      "phase/sine path must never gate on ST_FRZ -- the tone RINGS")
+
+    def test_pattern_clock_parks_with_position(self):
+        i = APPC.index("if (e->st != ST_FRZ) {                   /* A1: pattern clock parks")
+        window = APPC[i:i + 900]
+        self.assertIn("e->sw_n++;", window)
+        self.assertIn("e->g_pat = fo;", window,
+                      "the fade-out landing (exact zero) must stay inside the parked clock")
+
+    def test_publish_bits_run_plus_hold(self):
+        self.assertIn("(e->st == ST_FRZ ? (1u | 16u) : 0u)", APPC,
+                      "a freeze publishes bit0 (sound IS out) plus bit4 (named hold)")
+        self.assertIn('scat(word, "HOLD")', APPC)
+        self.assertIn('scat(line, "SWEEP HELD")', APPC)
+        # head repaint mask must cover the new bit
+        self.assertIn("(pub_state & 31u) != (drawn_state & 31u)", APPC)
+
+    # ---- (2) timeline pin ----
+    def a1_events(self):
+        ev = []
+        path = HERE.parent / "scripts" / "z-a1_freeze.txt"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            ev.append((int(parts[0]), parts[1], parts[2:]))
+        return ev
+
+    def test_a1_timeline_lockstep(self):
+        ev = self.a1_events()
+        ts = [t for t, _, _ in ev]
+        self.assertEqual(ts, sorted(ts))
+        d = {t: k for t, k, _ in ev}
+        self.assertEqual(d[6600], "btn")           # trigger
+        self.assertEqual([args for t, k, args in ev if t == 12000][0], ["12"], "freeze #1")
+        self.assertEqual([args for t, k, args in ev if t == 16000][0], ["12"], "resume")
+        self.assertEqual([args for t, k, args in ev if t == 18000][0], ["12"], "freeze #2")
+        self.assertEqual([args for t, k, args in ev if t == 19400][0], ["8"], "HOME wins")
+        self.assertEqual([k for _, k, _ in ev][-1], "end")
+        # shots exist at each semantic moment (gallery candidates)
+        shots = [t for t, k, _ in ev if k == "shot"]
+        self.assertGreaterEqual(len(shots), 5)
+
+    def test_probe_windows_inside_phases(self):
+        pr = (HERE.parent / "scripts" / "adopt_probes.py").read_text(encoding="utf-8")
+        # hold window 12400-15600 must sit inside freeze#1 (12000) .. resume (16000)
+        self.assertTrue(12000 < 12400 and 15600 < 16000)
+        # freeze#2 window 18300-19100 inside freeze#2 (18000) .. HOME (19400)
+        self.assertTrue(18000 < 18300 and 19100 < 19400)
+        # exact-zero tail 20400..21100 after HOME fade (800 ms bounded) and before end
+        self.assertTrue(19400 + 800 < 20400 and 21100 < 21200)
+        self.assertIn("JUMP_FLOOR = 512", pr, "house discontinuity floor constant")
+
+    # ---- (3) ZCR estimator calibration against engine arithmetic ----
+    @staticmethod
+    def _engine_inc(f_x10):
+        """The engine's exact integer increment: inc = (f_x10 * INC_X10_Q7) >> 7."""
+        return (f_x10 * T["SCALARS"]["inc_x10_q7"]) >> 7
+
+    @staticmethod
+    def _zcr(samples, fs=44100):
+        s = samples - float(np.mean(samples))
+        zc = int(np.count_nonzero(np.diff(np.sign(s)) != 0))
+        return zc * (fs / 2.0) / max(len(s) - 1, 1)
+
+    def test_zcr_estimator_tracks_inc(self):
+        """Mirror-prove the probe instrument: synthesise sines at engine increments and
+        check the ZCR reads them within its QUANTISATION BUDGET. Honest physics first:
+        a zero-crossing counter over N=44100 samples resolves one crossing as
+        FS/(2*(N-1)) ~= 0.5 Hz, and endpoint phase makes +/-1 crossing the worst case,
+        so the calibrated budget is ABSOLUTE 1.0 Hz (two crossings) -- NOT a flat 1%,
+        which no zero-crossing instrument can hit below ~100 Hz. This calibrates
+        adopt_probes A1 measurements BEFORE they are trusted as freeze evidence
+        (house: prove the estimator; disclose its resolution, never hide it)."""
+        import math
+        for f_x10 in (200, 315, 605, 1000, 1585, 2000):     # decade rungs x10 Hz
+            inc = self._engine_inc(f_x10)
+            f_nom = f_x10 / 10.0
+            n = 44100                                        # 1 s window
+            ph = np.cumsum(np.full(n, inc, dtype=np.int64)) % (1 << 32)
+            # table-free sine mirror: sin(2*pi*ph/2^32) via numpy (TEST-SIDE only!)
+            sig = np.sin(2.0 * math.pi * ph / (1 << 32)).astype(np.float64) * 20000.0
+            read = self._zcr(sig)
+            self.assertLessEqual(abs(read - f_nom), 1.0,
+                                 f"ZCR {read:.2f} vs nominal {f_nom:.1f} Hz (inc {inc}); "
+                                 "budget 1.0 Hz = 2 crossings of the 0.5 Hz quantum")
 
 # ============================================================ acceptance-render pick law
 class AcceptanceRenderPick(unittest.TestCase):

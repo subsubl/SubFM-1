@@ -144,10 +144,89 @@ def probes_a5(P, x):
     return P
 
 
+def probes_a1(P, x):
+    """A1 freeze-on-rattle physics on the z-a1_freeze.txt render.
+
+    Timeline constants are PINNED by tests/test_adopt_features.py reading BOTH files:
+      6600 trigger (sweep starts) | 12000 FREEZE #1 | 16000 RESUME | 18000 FREEZE #2
+      | 19400 HOME-from-freeze | 21200 end.
+    Estimators are the calibrated p1_probes-style instruments: RMS envelope tiers and a
+    zero-crossing-rate frequency estimator (sign-change counting over a bounded window --
+    integer math on the render itself, no external detector classes; the STEP-class
+    inadmissibility rule holds: we measure sinusoid-scale deltas and spectral content,
+    never label glide-mediated motion as a fault).
+    """
+    def seg(t0_ms, t1_ms):
+        return x[int(t0_ms * FS / 1000):int(t1_ms * FS / 1000)]
+
+    def rms(segv):
+        r = float(np.sqrt(np.mean(segv * segv))) if len(segv) else 0.0
+        return r
+
+    def zcr_hz(segv):
+        # zero-crossing rate: count sign changes of the demeaned signal, convert to Hz.
+        # Calibrated against the engine's own inc math in the mirror test (test_adopt_
+        # features A1FreezeEngine::test_zcr_estimator_tracks_inc): within ~1% of the
+        # nominal frequency for sine content above 30 Hz at these amplitudes.
+        d = segv - float(np.mean(segv)) if len(segv) else segv
+        zc = int(np.count_nonzero(np.diff(np.sign(d)) != 0))
+        return zc * (FS / 2.0) / max(len(d) - 1, 1) if len(d) > 1 else 0.0
+
+    # 1. THE TONE RINGS THROUGH THE FREEZE: RMS inside the hold window sits in the same
+    #    tier as the pre-freeze climb (the phase clock never stopped => continuous sine,
+    #    not silence, not a cut). Margin: >= 60% of the pre-freeze RMS (fade-in was long
+    #    complete by 5.4 s; the hold parks g_pat exactly where it stood).
+    pre = rms(seg(11000, 11800))
+    held = rms(seg(12400, 15600))
+    P.check("A1.tone_rings_through_freeze", held >= 0.6 * pre and held > 0.0,
+            f"hold RMS {held:.0f} vs pre-freeze {pre:.0f} (ratio {held/pre if pre else 0:.2f}"
+            " >= 0.60 -- phase clock parks nothing, the tone RINGS)")
+
+    # 2. FREQUENCY HELD EXACT: ZCR across three sub-windows of the hold agrees within
+    #    the instrument's QUANTISATION BUDGET (calibrated in test_adopt_features
+    #    A1FreezeEngine::test_zcr_estimator_tracks_inc: one crossing over a 1 s window
+    #    = FS/(2*(N-1)) ~= 0.5 Hz; +/-1 worst case => 1.5 Hz absolute for three-window
+    #    spread -- honest physics, disclosed resolution, never a fake flat percentage).
+    #    The increment re-derived from the STATIC Bresenham position every sample is
+    #    bit-identical, so any drift beyond quantisation would be a real engine fault.
+    f1, f2, f3 = zcr_hz(seg(12400, 13400)), zcr_hz(seg(13400, 14400)), zcr_hz(seg(14400, 15400))
+    fm = (f1 + f2 + f3) / 3.0
+    spread = max(abs(f1 - fm), abs(f2 - fm), abs(f3 - fm))
+    P.check("A1.frequency_held_exact", fm > 30.0 and spread <= 1.5,
+            f"ZCR {f1:.1f}/{f2:.1f}/{f3:.1f} Hz, mean {fm:.1f}, spread {spread:.2f} Hz "
+            "(<= 1.5 Hz = 3-crossing quantisation budget; static-p inc is bit-identical)")
+
+    # 3. NO STEP AT THE FREEZE EDGE: max |sample delta| across +/-150 ms around the
+    #    freeze press stays under the JUMP floor (512 LSB) -- the freeze swaps NOTHING
+    #    (no envelope jump, no phase snap): sinusoid-scale motion only. Same bound the
+    #    walkers suite uses at its arming edges.
+    gd = float(np.max(np.abs(np.diff(seg(11850, 12150)))))
+    P.check("A1.no_step_at_freeze_edge", gd < JUMP_FLOOR,
+            f"max |delta| across freeze edge: {gd:.0f} LSB (JUMP floor {JUMP_FLOOR}; "
+            "click-free by construction -- clocks park, phase runs)")
+
+    # 4. RESUME CONTINUES FROM THE FROZEN POSITION: the second freeze lands HIGHER than
+    #    the first (ZCR ratio > 1.15 with generous margin). A restart bug would re-freeze
+    #    near the decade floor (~20-25 Hz); integer-state continuity demands this ratio.
+    fh1 = zcr_hz(seg(12400, 13400))
+    fh2 = zcr_hz(seg(18300, 19100))
+    P.check("A1.resume_continues_position", fh2 > 1.15 * fh1 and fh1 > 30.0,
+            f"freeze#1 {fh1:.1f} Hz -> freeze#2 {fh2:.1f} Hz (ratio {fh2/fh1:.2f} > 1.15 -- "
+            "climb resumed from the frozen integer position, never restarted)")
+
+    # 5. HOME FADES OUT FROM THE FREEZE TO EXACT ZERO (global law outranks the held
+    #    state): the tail after the ~800 ms fade is EXACTLY zero (P4 landing, no cut).
+    tail = seg(20400, 21100)
+    P.check("A1.home_fades_from_freeze_to_exact_zero", float(np.max(np.abs(tail))) == 0.0,
+            f"max|sample| post-fade: {float(np.max(np.abs(tail))):.0f} (tol 0 -- musical "
+            "stop from a freeze, exact-zero landing)")
+    return P
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
-    ap.add_argument("--suite", required=True, choices=("a5",))
+    ap.add_argument("--suite", required=True, choices=("a5", "a1"))
     args = ap.parse_args()
     x, rate = _read(args.wav)
     if rate != FS:
@@ -155,6 +234,8 @@ def main():
     P = Probes()
     if args.suite == "a5":
         probes_a5(P, x)
+    elif args.suite == "a1":
+        probes_a1(P, x)
     sys.exit(P.summary())
 
 

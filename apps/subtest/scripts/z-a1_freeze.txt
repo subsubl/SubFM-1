@@ -1,0 +1,38 @@
+# SUBTEST A1 adoption-wave proof — sweep freeze-on-rattle.
+# Grammar: SubCore tests/host.c read_script(). Panels only (the experimental MIDI path is
+# never exercised here, same guard as hello.txt). The freeze is click-free BY CONSTRUCTION:
+# under ST_FRZ the phase clock keeps advancing at the frozen increment (the tone rings ON at
+# the exact held frequency) while the Bresenham position clock and the pattern clock park --
+# nothing swaps, nothing steps, so the discontinuity audit sees sinusoid-scale deltas only.
+# Audit fact (grep, this wave): ZERO mid-sweep PLAY presses across all committed scripts --
+# every btn 12 outside this file lands on STOP (trigger), a non-sweep zone (release ramp,
+# ratified toggle untouched), or after a completed sweep. Frozen-contract safe: hello.wav
+# byte-identical with this act in tree (sha re-verified per build).
+# Timeline: default 10.0 s decade sweep from 20 Hz. Freeze at ~5.4 s in (geometric-mid
+# region, ~65-70 Hz), hold ~4 s (tone audibly RINGS the whole time -- the point of the
+# feature: study the spot where the box complained), resume, climb on, re-freeze HIGHER
+# (proves the resume continued from the frozen integer position, never restarted), then
+# HOME fades out FROM the freeze (global law: HOME always wins).
+# Buttons: BTN_PLAY = 12, BTN_HOME = 8. ENC_KNOB3 = 4 (pattern/zone).
+6000 enc 4 26        # KNOB3 detent 10 -> 36: SINE -> SWEEP zone (engine stopped: SILENT
+                     # swap, pattern armed -- the reference 10.0 s decade from 20 Hz)
+6600 btn 12          # trigger: the sweep begins its log climb 20 -> 200 Hz
+9000 shot            # B1: early climb (readout off the floor, rail dot moving)
+12000 btn 12         # A1 FREEZE: hold the climb RIGHT THERE (~5.4 s in, geometric-mid
+                     # region). Tone keeps ringing at the exact held frequency; head word
+                     # goes HOLD (solid magenta block), ctx caption reads "SWEEP HELD"
+12600 shot           # B2: the held frame -- HOLD word, frozen readout, parked rail dot
+# (hold continues between shots: the phase clock never stopped; the tone RINGS --
+#  this is the whole point of the feature: study the spot where the box complained)
+15600 shot           # B3: still held ~3.6 s later -- identical picture EXCEPT nothing
+                     # moved: frequency readout STATIC, rail dot parked (probe-proved)
+16000 btn 12         # RESUME: second PLAY press unparks the clocks; the climb continues
+                     # from precisely the frozen integer position
+17000 shot           # B4: climbing again (readout above the freeze value, dot moving)
+18000 btn 12         # re-FREEZE, now HIGHER in the decade -- proves position continuity:
+                     # a restart bug would freeze near 20 Hz again, this lands far above
+18600 shot           # B5: the second held frame (higher frequency numeral)
+19400 btn 8          # HOME from the freeze: the global law outranks the held state --
+                     # bounded fade (~800 ms) to EXACT zero, trim resets at the landing
+20600 shot           # B6: settled idle after the fade-out from a freeze
+21200 end

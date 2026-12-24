@@ -72,7 +72,7 @@ set should: no surprises, no menus in the way):
 | **KNOB 4** | Whatever the current voice needs: fine tune (±50 cents) for SINE & IMD, sweep duration for SWEEP, cycle count for BURST, bandwidth for NOISE — and NOISE now offers band presets (Full / Woofer / Deep / Crossover) that land the useful edges for you; your trim always stays put |
 | **White keys** | Nudge the frequency in semitones (each key pulls down or pushes up from the middle of the keyboard; the nudge sticks until you fade out with HOME) |
 | **Top-octave keys** | The highest octave drops you straight onto the points subs are usually checked at — 20, 40, 80, 120 and 200 Hz — so you can land on a test frequency without counting clicks; the last two tips its fine tune up or down |
-| **PLAY** | Start / stop. Stops are musical — everything fades to true silence, never cut off |
+| **PLAY** | Start / stop. Stops are musical — everything fades to true silence, never cut off. And during a sweep it does something new: press it mid-climb and the sweep **holds right there**, ringing at the exact frequency where your box complained, so you can study the spot; press again and the climb carries on from precisely where it stopped |
 | **HOME** | Fade to silence (about a second, gently) and reset the key nudge |
 | **SEL** | Open or close the menu — your music keeps playing underneath, always |
 | **OCT − / OCT +** | Jump straight to the bottom (20 Hz) or top (200 Hz) of the band in one press |
