@@ -526,7 +526,7 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
         gl_voice_off(&gl_v[GL_L_LEAD]);
 }
 
-static void app_audio(int32_t *out, uint32_t n)
+AG_RESIDENT static void app_audio(int32_t *out, uint32_t n)
 {   /* the platform's contract, unchanged: fill n stereo frames. The transport
      * runs FIRST (its ticks publish the activity buckets), then the mix. */
     clock_audio(n);
@@ -645,11 +645,24 @@ static void gl_paint_sky(void)
     lcd_fill(222u, 150, 6u, 12u, GLC_WOOD_DK);
 }
 
+/* ---- house string idiom: the chip has no printf; digits go out by hand
+ * (the dinghy.c put/put_u pattern, studied-not-copied, main-loop domain only) */
+static char *gl_put(char *p, const char *a) { while (*a) *p++ = *a++; *p = 0; return p; }
+static char *gl_put_u(char *p, uint32_t v)
+{
+    char b[10];
+    uint32_t n = 0;
+    do { b[n++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+    while (n) *p++ = b[--n];
+    *p = 0;
+    return p;
+}
+
 /* ---- HUD (48 rows at y=192): meter, beat lamps, status, lane mutes --------- */
 static void gl_draw_hud(void)
 {
     lcd_fill(0, 192, 240, 48, GLC_BG);
-    char buf[32];
+    char buf[40], *q;
     /* activity meter: the smoothed bucket weight, 0..255 -> a 120 px bar */
     uint32_t mw = (gl_weight_avg * 120u) / 255u;
     lcd_fill(8, 198, 120, 8, GLC_LAMP_OFF);
@@ -659,11 +672,21 @@ static void gl_draw_hud(void)
     uint32_t beat = gl_beats & 3u;
     for (uint32_t b = 0; b < 4u; b++)
         lcd_fill(8u + b * 12u, 212u, 8u, 8u, (b == beat) ? GLC_LAMP_ON : GLC_LAMP_OFF);
+    /* tempo + pattern line */
     uint32_t bpm10 = clock_bpm10();
-    snprintf(buf, sizeof buf, "%u.%u BPM %s", bpm10 / 10u, bpm10 % 10u, GL_PAT_NAMES[gl_pat_sel]);
+    q = gl_put_u(buf, bpm10 / 10u);
+    *q++ = '.'; *q++ = (char)('0' + bpm10 % 10u);
+    q = gl_put(q, " BPM ");
+    q = gl_put(q, GL_PAT_NAMES[gl_pat_sel]);
     draw_text_box(8, 222, 168, &FONT_S, buf, GLC_TEXT, 0);
-    snprintf(buf, sizeof buf, "%s cell %u/%u lap %u", clk_run ? "RUN" : "HALT",
-             gl_cell, GL_CELLS, gl_laps);
+    /* transport + position line */
+    q = gl_put(buf, clk_run ? "RUN " : "HALT");
+    q = gl_put(q, "cell ");
+    q = gl_put_u(q, gl_cell);
+    *q++ = '/';
+    q = gl_put_u(q, GL_CELLS);
+    q = gl_put(q, " lap ");
+    q = gl_put_u(q, gl_laps);
     draw_text_box(8, 231, 200, &FONT_S, buf, GLC_DIM, 0);
     /* lane mute indicators: K H B L, lit = that lane muted */
     static const char LANE_CH[4] = { 'K', 'H', 'B', 'L' };
