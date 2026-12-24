@@ -30,8 +30,10 @@
  *   SEL      opens/closes the MENU (sound keeps running underneath). Inside the menu:
  *            KNOB1 cursor, KNOB2 adjust the selected row, KNOB3/KNOB4 page forward/back.
  *            The musician-facing table lives in README.md; the rationale in TECHNICAL.md.
- *   USB-MIDI (EXPERIMENTAL): note-on triggers at the note folded into 20..200 Hz,
- *            CC7 = level. The host acceptance script never exercises this path.
+ *   USB-MIDI REMOTE (B-wave, TECHNICAL.md §20.1): note-on triggers at the note folded into
+ *            20..200 Hz; the ratified CC map (level / freq step / invert / mute / page) is
+ *            served over USB-MIDI OR the TRS jack through ONE main-loop dispatcher. The host
+ *            acceptance script never exercises this path.
  *
  * Audio-discipline posture (this app is a first-class consumer of the SubCore Audio
  * Guarantee, SUBWOOFER-MASTERPLAN.md §3): every ISR-visible parameter change rides a
@@ -62,10 +64,13 @@
  * (playbook §5.2, "build replaces boot") — stronger than boot-compute: no init
  * race, no RAM cost, regenerable + drift-checked by apps/subtest/tests.
  *
- * Nothing is kept between power-offs: no settings (store.h untouched -> zero anchor
- * risk), the knobs restart gentle, the engine boots SILENT, and the DISPLAY-menu
- * choices (animation / backdrop / palette) are SESSION-only by the same honest
- * posture — persisting them is future work, documented either way in TECHNICAL.md.
+ * Setup SURVIVES power cycles (Workstream C settle+silenGed writer; B-wave schema-2 seats):
+ * knobs, menu position, display choices, keymap pref, voltage calibration and soak program
+ * preference come back exactly as left. The engine still boots SILENT whatever was saved --
+ * the A5 safe-boot contract (sound only after an explicit owner action) -- and soak ARM /
+ * live progress NEVER persist: unattended loud automation comes back OFF (A7 doctrine
+ * extended; structural refusal in the record). EPOCH-1 records refuse loudly on the
+ * schema-2 upgrade (factory defaults, INFO-reported, never silently wrong).
  * The MASTER knob is the platform's, as always.
  */
 #define APP_NAME "SUBTEST"
@@ -128,6 +133,24 @@ static volatile uint32_t pub_nul_num;                 /* A3 cancellation-meter R
                                        (nothing to hunt). Proxy honesty: a guidance meter,
                                        never a measurement claim (voice-split law). */
 static volatile uint32_t pub_nul_den;
+static volatile uint32_t pub_mlact;                   /* B4: the MIDI CC7 LEVEL override latch
+                                                         (e->ml_act, ISR-owned) published as its
+                                                         OWN store -- NOT appended to pub_state:
+                                                         the schema-2 suite pins the pub_state
+                                                         expression verbatim ("| (e->sub ? 32u :
+                                                         0u);"), and a dedicated volatile keeps
+                                                         that contract byte-intact. Same A3
+                                                         precedent: stores only, the sample path
+                                                         above untouched, WAV sha continuity proof
+                                                         covers the addition. The VOLTS-page
+                                                         estimator mirrors the engine's level
+                                                         composition order with it. */
+static volatile uint32_t pub_rew_st;                   /* B3: REW tool state 0=OFF 1=RUNNING
+                                                         2=DONE (own store, pub_mlact precedent:
+                                                         pub_state stays PINNED, new truth gets
+                                                         its OWN address). Store-only, UI-rate. */
+static volatile uint32_t pub_rew_prog;                 /* B3: schedule progress, percent (0..100;
+                                                         UI-rate 32-bit division, pub_sw precedent) */
 static volatile uint32_t pub_bu;                      /* burst cycles completed this firing (the ISR's
                                                          exact phase-wrap counter, published as-is)      */
 static volatile uint32_t load_peak;                   /* the longest app_audio call, in timer ticks */
@@ -188,6 +211,45 @@ static volatile uint32_t flg_ph_arm;                    /* A3 tool arm: 0 = the 
                                        dual-leg instrument LIVE (L = reference leg,
                                        R = phase-offset + integer-delayed twin). Same
                                        session-only doctrine. */
+static volatile uint32_t flg_soak_arm;                  /* B2 soak arm (MRK_FLAG aux 10):
+                                       0 = OFF .. 1 = ARMED. SESSION-ONLY by the structural
+                                       ARM-exclusion law proven in part 1: neither this flag
+                                       nor ANY soak progress counter rides st_persist_t --
+                                       an unattended loud automation comes back OFF after
+                                       power loss (A7 danger-mode doctrine extended). The
+                                       consumer is the main-loop soak stepper, NOT the
+                                       engine: the machine commands only canonical owner
+                                       channels (freq/zone seats, flg_band) and the
+                                       ratified EV_MRESUME/EV_MMUTE events. */
+static volatile uint32_t flg_rew_arm;                   /* B3 REW chirp arm (MRK_FLAG aux 11):
+                                       0 = OFF .. 1 = ARMED. SAME session-only doctrine as
+                                       flg_ph_arm (A3): a measurement stimulus must not outlive
+                                       the session that asked for it -- power loss comes back
+                                       OFF, structurally (nothing rides st_persist_t). The
+                                       consumer is the ENGINE sample path (R leg only), latched
+                                       dip-gated exactly like band/pulse/ph_on: the swap lands
+                                       ONLY at envelope-zero moments. ONE automation master per
+                                       leg: while the chirp owns the R leg, the A3 phase/delay
+                                       tool yields (arbitration documented on-page + mirror-
+                                       tested); arming either yields any walker/soak machine. */
+static volatile uint32_t flg_xov_arm;                   /* A9: crossover sandbox arm
+                                       (MRK_FLAG aux 12): 0 = OFF .. 1 = FILTERING. SAME
+                                       session-only doctrine as flg_rew_arm (B3): a shaper
+                                       must not outlive the session that armed it -- power
+                                       loss comes back OFF, structurally (nothing rides
+                                       st_persist_t). NO machine arbitration: XOV shapes
+                                       whatever plays and owns NO source (§20.6). */
+static volatile uint32_t flg_xov_fam;                   /* A9: family cell mirror (0..2:
+                                       LR12/LR24/BW12) -- written ONLY by the MRK_CELL
+                                       aux-5 branch, read ONLY dip-gated at the envelope
+                                       zero (C5/P4: coefficient swaps never land mid-cycle). */
+static volatile uint32_t flg_xov_cnr;                   /* A9: corner cell mirror (0..5:
+                                       the committed 40..200 Hz grid) -- same doctrine. */
+static uint16_t st_xov_fam;                             /* A9: session cells -- EPOCH stays
+                                       2; the schema-2 record is FULL and 3u would need its
+                                       own conversation (forward guard honoured). UI-side
+                                       truth; the engine sees the mirrors above. */
+static uint16_t st_xov_cnr;
 static volatile uint32_t flg_ph_dly_ms;                 /* A3 integer delay on the R leg,
                                        0..50 ms. Sample conversion HALF-UP: n = (ms*44100
                                        + 500)/1000, clamped 2205 (< ring size 4096) --
@@ -238,6 +300,10 @@ static const int8_t KDELTA[12] = {-10, -8, -6, -5, -3, -1, 1, 2, 3, 5, 7, 9};
 #define EV_MCC 69u
 #define EV_CLRF 67u
 #define EV_CLRL 68u
+/* B-WAVE (B1): the two appended codes ride the SAME ring discipline (main writes,
+ * ISR reads, 32 slots) -- append-only numbering, existing codes untouched. */
+#define EV_MMUTE 70u    /* CC23>=64: mute request -> bounded release ramp (P4 law)   */
+#define EV_MRESUME 71u  /* CC23<64:  resume request -> attack-ramp re-entry          */
 static volatile uint32_t ev_q[32], ev_w, ev_r;
 static void ev_post(uint32_t e)
 {
@@ -851,6 +917,244 @@ static const uint16_t VOSS_TRIM[17] = {
  * hold. Source stays in the ratified +/-32768 domain, so every existing overflow
  * proof carries over unchanged. */
 
+static const uint16_t KM_ISO_CENT[13] = {
+    160, 200, 250, 315, 400, 500, 630,
+    800, 1000, 1250, 1600, 2000, 2500
+};
+/* Runtime band-lookup: the 13 standard ISO centres (x10 Hz), identical to
+ * ISO_CENTERS_X10 in gen_tables.py. The LED active-band predicate scans THIS
+ * table at UI rate (bounded integer compares, zero floats). */
+
+static const uint8_t KM_ISO_DET[27] = {
+    0, 0, 0, 0, 0, 12, 12, 25, 25, 38, 38, 51, 51, 63,
+    63, 76, 76, 89, 89, 101, 101, 115, 115, 127, 127, 127, 127
+};
+static const uint8_t KM_ISO_BAND[27] = {
+    0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
+    6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12
+};
+static const uint8_t KM_CHR_DET[27] = {
+    0, 0, 0, 0, 2, 5, 8, 11, 14, 18, 21, 24, 27, 30,
+    33, 37, 40, 43, 46, 49, 53, 56, 59, 62, 65, 69, 72
+};
+/* KM_CHR_FX carries the chromatic target frequencies for the PROBE/Test mirror
+ * (single source of truth lives here); the device builds its group predicate from
+ * KM_GRP_LO only, so the array is marked unused-on-device rather than carried dead
+ * quietly. Append-only emission: removing the marker would be a silent schema change. */
+static const uint16_t KM_CHR_FX[27]__attribute__((unused)) = {
+    164, 173, 184, 194, 206, 218, 231, 245, 260,
+    275, 291, 309, 327, 346, 367, 389, 412, 437,
+    462, 490, 519, 550, 583, 617, 654, 693, 734
+};
+static const uint16_t KM_GRP_LO[3] = {
+    164, 327, 654
+};
+/* B5/B6 KEYMAP relayout tables (preference dimension, ANCHORS default keeps the
+ * shipped grammar byte-identical). KM_ISO_*: the 27 keys map monotonically onto the
+ * 13 standard 1/3-octave centres (idx = k*13//27; every centre covered; redundancy
+ * across adjacent keys disclosed, monotonicity IS the contract). Out-of-band centres
+ * (16 Hz below the floor, 250 Hz above the ceiling) land on the BAND EDGE by
+ * nearest-detent -- 5 keys, invariant-counted and stated on-page. KM_CHR_*: the 27
+ * keys are the 27 semitones C0..D2 (A440 reference) for room-mode hunting; the 4
+ * notes below the 20.0 Hz floor clamp to it (invariant-counted, disclosed). All
+ * snap through the glide-mediated KN[0]/P[0] channel the anchors use (C5).
+ * KM_GRP_LO: octave-group thresholds for the LED active-band glow predicate.
+ * Every landing within one ladder rung of nominal; gates in invariants(). */
+
+static const uint8_t ACTRIM_Q8[20] = {
+    10, 29, 48, 67, 84, 100, 115, 128, 140, 151,
+    161, 170, 178, 185, 191, 197, 202, 206, 210, 213
+};
+/* B4 <20 Hz AC-coupling compensation shelf, Q8 factors per 10-x10Hz bucket:
+ * first-order high-pass MODEL (fc = 13.0 Hz, typical small-signal coupling corner),
+ * AMPLITUDE domain (the estimate is voltage-like: sqrt of the power ratio), normalised
+ * toward unity at the band ceiling. Monotone, bounded <=256. REACHABILITY disclosed:
+ * consulted only when fx < 20.0 Hz, and the only sub-floor source is the A7 SUBLOG
+ * ladder (top rung 15.0 Hz) -> buckets 0..14 are the live range (top ~191/256 = -2.4 dB
+ * at 15 Hz, self-consistent with the corner model); 15..19 are monotone reserves.
+ * The owner's real chain may differ: the row is a TOGGLE and the page says ESTIMATE,
+ * never measurement. Approximation honesty per mission; mirror-proved in-suite. */
+
+static const uint32_t CHIRP_INC[200] = {
+    1957570, 1977048, 2006266, 2025744,
+    2054961, 2074440, 2103657, 2123136,
+    2152353, 2171831, 2201049, 2220527,
+    2249745, 2278962, 2298440, 2327658,
+    2356875, 2386093, 2405571, 2434789,
+    2464006, 2493224, 2522441, 2551658,
+    2580876, 2610093, 2639311, 2668528,
+    2707485, 2736702, 2765920, 2795137,
+    2834094, 2863311, 2902268, 2931486,
+    2960703, 2999660, 3038616, 3067834,
+    3106790, 3145747, 3174964, 3213921,
+    3252878, 3291834, 3330791, 3369748,
+    3408704, 3447661, 3486617, 3525574,
+    3564531, 3603487, 3652183, 3691140,
+    3730096, 3778792, 3817749, 3866445,
+    3905401, 3954097, 4002793, 4041749,
+    4090445, 4139141, 4187837, 4236532,
+    4285228, 4333924, 4382620, 4441055,
+    4489751, 4538446, 4596881, 4645577,
+    4704012, 4752708, 4811143, 4859838,
+    4918273, 4976708, 5035143, 5093578,
+    5152013, 5210448, 5268883, 5337057,
+    5395492, 5453927, 5522101, 5580536,
+    5648710, 5716884, 5785058, 5853232,
+    5911667, 5989581, 6057755, 6125929,
+    6194103, 6262277, 6340190, 6408364,
+    6486278, 6564191, 6642104, 6710278,
+    6788191, 6875844, 6953757, 7031670,
+    7109584, 7197236, 7275149, 7362802,
+    7450454, 7538106, 7625759, 7713411,
+    7801064, 7888716, 7976368, 8073760,
+    8171152, 8258804, 8356196, 8453587,
+    8550979, 8648370, 8755501, 8852893,
+    8950284, 9057415, 9164546, 9271676,
+    9378807, 9485938, 9593068, 9709938,
+    9817069, 9933939, 10050809, 10167679,
+    10284549, 10401418, 10518288, 10644897,
+    10761767, 10888376, 11014985, 11141594,
+    11277942, 11404551, 11531161, 11667509,
+    11803857, 11940205, 12076553, 12222641,
+    12358989, 12505076, 12651163, 12797251,
+    12943338, 13089426, 13245252, 13401079,
+    13556905, 13712732, 13868558, 14034124,
+    14189950, 14355516, 14521081, 14686647,
+    14861952, 15037257, 15202822, 15387866,
+    15563171, 15738476, 15923520, 16108564,
+    16293608, 16488391, 16673435, 16868218,
+    17063001, 17257784, 17462307, 17666829,
+    17871351, 18075874, 18280396, 18494657,
+    18708919, 18923180, 19147181, 19371181
+};
+/* B3 REW-style exponential-sine-sweep schedule (feat/subtest-bwave part 2):
+ * ONE decade 20.0 -> 200.0 Hz in CHIRP_NSEG equal-dwell segments; each entry is the
+ * Q32 phase increment of the segment's GEOMETRIC-CENTRE frequency (x10 Hz units via
+ * INC_X10_Q7). Piecewise-constant-per-segment is the integer-honest approximation of
+ * the continuous log law -- no runtime pow/log (house law). Stair error bounded by
+ * sqrt(rho)-1 = 0.577% at the centre choice (gated in invariants(); disclosed on-
+ * page and to the probe). Total length CHIRP_TOTAL samples = exactly 4.0000 s at FS.
+ * The engine walks this table on the R leg ONLY while the tool is armed; the L leg
+ * is untouched BY CONSTRUCTION (probe proves bitwise identity, never assumes it).
+ * CHIRP_FX carries the same centres in x10 Hz as the PROBE's float-oracle witness
+ * (single source of truth lives here); unused-on-device is DISCLOSED, not silent. */
+
+static const uint16_t CHIRP_FX[200]__attribute__((unused)) = {
+    201, 203, 206, 208, 211, 213, 216, 218,
+    221, 223, 226, 228, 231, 234, 236, 239,
+    242, 245, 247, 250, 253, 256, 259, 262,
+    265, 268, 271, 274, 278, 281, 284, 287,
+    291, 294, 298, 301, 304, 308, 312, 315,
+    319, 323, 326, 330, 334, 338, 342, 346,
+    350, 354, 358, 362, 366, 370, 375, 379,
+    383, 388, 392, 397, 401, 406, 411, 415,
+    420, 425, 430, 435, 440, 445, 450, 456,
+    461, 466, 472, 477, 483, 488, 494, 499,
+    505, 511, 517, 523, 529, 535, 541, 548,
+    554, 560, 567, 573, 580, 587, 594, 601,
+    607, 615, 622, 629, 636, 643, 651, 658,
+    666, 674, 682, 689, 697, 706, 714, 722,
+    730, 739, 747, 756, 765, 774, 783, 792,
+    801, 810, 819, 829, 839, 848, 858, 868,
+    878, 888, 899, 909, 919, 930, 941, 952,
+    963, 974, 985, 997, 1008, 1020, 1032, 1044,
+    1056, 1068, 1080, 1093, 1105, 1118, 1131, 1144,
+    1158, 1171, 1184, 1198, 1212, 1226, 1240, 1255,
+    1269, 1284, 1299, 1314, 1329, 1344, 1360, 1376,
+    1392, 1408, 1424, 1441, 1457, 1474, 1491, 1508,
+    1526, 1544, 1561, 1580, 1598, 1616, 1635, 1654,
+    1673, 1693, 1712, 1732, 1752, 1772, 1793, 1814,
+    1835, 1856, 1877, 1899, 1921, 1943, 1966, 1989
+};
+
+static const int32_t XOV_LP_Q30[180] = {
+    8669, 17338, 8669, -2135279807, 1061572659,
+    1073741824, 0, 0, 0, 0,
+    19450, 38901, 19450, -2129203795, 1055539772,
+    1073741824, 0, 0, 0, 0,
+    43578, 87156, 43578, -2120121889, 1046554377,
+    1073741824, 0, 0, 0, 0,
+    77146, 154292, 77146, -2111078226, 1037644985,
+    1073741824, 0, 0, 0, 0,
+    136381, 272763, 136381, -2099078940, 1025882642,
+    1073741824, 0, 0, 0, 0,
+    211910, 423821, 211910, -2087146312, 1014252130,
+    1073741824, 0, 0, 0, 0,
+    8683, 17367, 8683, -2138829710, 1065122620,
+    8683, 17367, 8683, -2138829710, 1065122620,
+    19499, 38997, 19499, -2134502827, 1060838998,
+    19499, 38997, 19499, -2134502827, 1060838998,
+    43740, 87481, 43740, -2128012708, 1054445845,
+    43740, 87481, 43740, -2128012708, 1054445845,
+    77527, 155055, 77527, -2121522935, 1048091221,
+    77527, 155055, 77527, -2121522935, 1048091221,
+    137278, 274555, 137278, -2112870635, 1039677921,
+    137278, 274555, 137278, -2112870635, 1039677921,
+    213644, 427288, 213644, -2104219405, 1031332157,
+    213644, 427288, 213644, -2104219405, 1031332157,
+    8683, 17367, 8683, -2138829710, 1065122620,
+    1073741824, 0, 0, 0, 0,
+    19499, 38997, 19499, -2134502827, 1060838998,
+    1073741824, 0, 0, 0, 0,
+    43740, 87481, 43740, -2128012708, 1054445845,
+    1073741824, 0, 0, 0, 0,
+    77527, 155055, 77527, -2121522935, 1048091221,
+    1073741824, 0, 0, 0, 0,
+    137278, 274555, 137278, -2112870635, 1039677921,
+    1073741824, 0, 0, 0, 0,
+    213644, 427288, 213644, -2104219405, 1031332157,
+    1073741824, 0, 0, 0, 0
+};
+/* A9 XOV crossover bank (feat/subtest-bwave part 2): COMMITTED OFFLINE -- designed here (RBJ cookbook, float host math ONLY at design time), quantised to int32 Q30, then simulated SAMPLE-EXACTLY in integer arithmetic (xov_sim = the very DIRECT-FORM-I recursion this engine walks) against a float oracle. NO runtime float coefficient guessing (house law). Layout: family-major, corner-minor, fixed MAX-segment stride -- index ((fi*XOV_NCORN+ci)* XOV_NSECMAX+k)*5+j gives b0,b1,b2,a1,a2 of section k for family fi at corner ci; unused section slots carry the EXACT IDENTITY (b0=2^Q30, rest 0 => y=x), so a mis-index degrades to passthrough, never silence. Families: LR12 (one critically-damped Q=0.5 section == two cascaded first-order stages, 12 dB/oct), LR24 (two cascaded Butterworth sections, 24 dB/oct), BW12 (one Butterworth section, power-complementary comparator; its voltage sum is deliberately NOT flat -- disclosed, never hidden). Corner semantics: leg gain at the corner = Q^nseg (-6.02 dB both LR families / -3.01 dB BW12); quantisation fidelity and corner shift gated in xov_gates(). Complementarity laws ratified per family: LR = signed voltage-sum flatness (best sigma measured per corner, consistency across all six corners gated; winners disclosed as evidence), BW12 = power sum |LP|^2+|HP|^2 = 1. Signal domain: true-amplitude int samples; products fit int64 with margin (gated bounded over burst+impulse drives on the whole committed grid). */
+
+static const int32_t XOV_HP_Q30[180] = {
+    1067648573, -2135297145, 1067648573, -2135279807, 1061572659,
+    1073741824, 0, 0, 0, 0,
+    1064621348, -2129242696, 1064621348, -2129203795, 1055539772,
+    1073741824, 0, 0, 0, 0,
+    1060104523, -2120209045, 1060104523, -2120121889, 1046554377,
+    1073741824, 0, 0, 0, 0,
+    1055616259, -2111232518, 1055616259, -2111078226, 1037644985,
+    1073741824, 0, 0, 0, 0,
+    1049675852, -2099351703, 1049675852, -2099078940, 1025882642,
+    1073741824, 0, 0, 0, 0,
+    1043785066, -2087570133, 1043785066, -2087146312, 1014252130,
+    1073741824, 0, 0, 0, 0,
+    1069423538, -2138847077, 1069423538, -2138829710, 1065122620,
+    1069423538, -2138847077, 1069423538, -2138829710, 1065122620,
+    1067270912, -2134541825, 1067270912, -2134502827, 1060838998,
+    1067270912, -2134541825, 1067270912, -2134502827, 1060838998,
+    1064050094, -2128100189, 1064050094, -2128012708, 1054445845,
+    1064050094, -2128100189, 1064050094, -2128012708, 1054445845,
+    1060838995, -2121677990, 1060838995, -2121522935, 1048091221,
+    1060838995, -2121677990, 1060838995, -2121522935, 1048091221,
+    1056572595, -2113145190, 1056572595, -2112870635, 1039677921,
+    1056572595, -2113145190, 1056572595, -2112870635, 1039677921,
+    1052323346, -2104646693, 1052323346, -2104219405, 1031332157,
+    1052323346, -2104646693, 1052323346, -2104219405, 1031332157,
+    1069423538, -2138847077, 1069423538, -2138829710, 1065122620,
+    1073741824, 0, 0, 0, 0,
+    1067270912, -2134541825, 1067270912, -2134502827, 1060838998,
+    1073741824, 0, 0, 0, 0,
+    1064050094, -2128100189, 1064050094, -2128012708, 1054445845,
+    1073741824, 0, 0, 0, 0,
+    1060838995, -2121677990, 1060838995, -2121522935, 1048091221,
+    1073741824, 0, 0, 0, 0,
+    1056572595, -2113145190, 1056572595, -2112870635, 1039677921,
+    1073741824, 0, 0, 0, 0,
+    1052323346, -2104646693, 1052323346, -2104219405, 1031332157,
+    1073741824, 0, 0, 0, 0
+};
+/* R-leg highpass chains -- same layout/semantics as XOV_LP_Q30 above. */
+
+static const uint16_t XOV_CNR_X10[6] = {
+    400, 600, 900, 1200, 1600, 2000
+};
+/* Committed corner grid, 0.1 Hz units: 40.0 / 60.0 / 90.0 / 120.0 / 160.0 / 200.0 Hz -- the sweepable span mandated by the mission. */
+
+#define CHIRP_NSEG 200u       /* B3: committed segment count */
+#define CHIRP_DWELL 882u     /* B3: samples per segment */
+#define CHIRP_TOTAL 176400u     /* B3: = 4.0000 s * FS EXACTLY (no remainder) */
 #define FX_LO 200u            /* band floor: 20.0 Hz in 0.1 Hz units */
 #define FX_HI 2000u            /* band ceiling: 200.0 Hz */
 #define INC_X10_Q7 1246612u    /* f_x10 * 2^32/(10*FS); rel. err 1.42e-07 */
@@ -863,6 +1167,11 @@ static const uint16_t VOSS_TRIM[17] = {
 #define IMD_A2_Q15 6553u
 #define NOISE_SEED 2654435769u    /* fixed: reproducible host renders */
 #define NOISE_RMS_Q15 8192              /* RMS target pre-gain (crest headroom) */
+#define XOV_NFAM 3u            /* A9: families in the committed bank */
+#define XOV_NCORN 6u           /* A9: corners per family */
+#define XOV_NSECMAX 2u          /* A9: max biquad sections per family (stride) */
+#define XOV_QSHIFT 30              /* A9: coefficient quantisation shift (Q30) */
+#define XOV_SHIFTS 12               /* A9: state-domain guard bits (bootstrap headroom) */
 /* === END GENERATED TABLES === */
 
 /* A4 rest-interval ladder (hand-written scalars, DISCLOSED placement: these live OUTSIDE
@@ -881,6 +1190,16 @@ static const uint16_t VOSS_TRIM[17] = {
  * adopt_probes --suite a4 measures with strict-zero runs). */
 static const uint32_t CTA_REST_MS[5] = {0, 100, 200, 400, 800};
 static const uint32_t CTA_REST_N[5]  = {0, 4410, 8820, 17640, 35280};
+
+/* B3 hand-written engine scalar, DISCLOSED placement (outside the generated-tables block,
+   CTA_REST precedent): policy constant, not derived data. REW_XFADE is the R-leg
+   crossfade length in SAMPLES (~23.2 ms at FS=44100): the Q10 position multiplied by
+   32 is the EXACT Q15 blend weight (1024*32 = 32768), so no division ever touches the
+   sample path (house integer law). Both directions use the SAME ramp: arm fades the
+   chirp IN over the programme, completion/disarm fades it OUT to exact zero-weight --
+   click-free by construction at both edges, with NO shared-envelope dip (the L leg is
+   untouched byte-for-byte; probes_b3 witnesses that as array_equal, never assumes). */
+#define REW_XFADE 1024u
 
 
 /* ---- A3 delay-line pool: 4096 int16 = 8192 B static (.bss), disclosed against the
@@ -959,6 +1278,33 @@ typedef struct {
                                        stale audio from before the latch */
     uint8_t ph_on;                  /* A3 tool latch 0/1 (mailbox flg_ph_arm, SAME dip-gated
                                        doctrine; boot default 0 => frozen-contract path) */
+    uint8_t rew_on;                 /* B3: REW chirp source engaged 0/1 (mailbox flg_rew_arm
+                                       aux 11). ONE-SHOT: CHIRP_TOTAL samples consumed =>
+                                       rew_done=1 and the source releases back to the
+                                       transparent twin. Deliberately NOT dip-gated like
+                                       ph_on: the chirp crossfades the R leg locally over
+                                       REW_XFADE samples (see the sample path), so arm and
+                                       disarm need NO shared-envelope excursion -- the L
+                                       leg stays BYTE-EXACT through every edge, which is
+                                       the premise of the mission's bitwise-identity
+                                       witness. Disclosed deviation, mirror-tested. */
+    uint8_t rew_done;               /* B3: one-shot completed latch (the mailbox falling to
+                                       0 clears it: toggle off/on re-arms) */
+    uint16_t rew_xf;                /* B3: R-leg crossfade position Q10, 0..REW_XFADE
+                                       (0 = programme only, REW_XFADE = chirp only;
+                                       position*32 is the EXACT Q15 weight) */
+    uint32_t rew_ph;                /* B3: chirp phase accumulator (Q32, u32 wrap = phase
+                                       wrap; reset to 0 at every arm edge => deterministic
+                                       from-sample-0 sweep) */
+    uint16_t rew_seg;               /* B3: current schedule segment 0..CHIRP_NSEG-1 */
+    uint16_t rew_n;                 /* B3: samples consumed in the current segment */
+    /* ---- A9 XOV crossover sandbox (latched at the envelope zero like every
+     * shaping parameter -- C5/P4 doctrine; session-only, no persistence) ---- */
+    uint8_t xov_on;                  /* 0/1: chains engaged (mailbox flg_xov_arm) */
+    uint8_t xov_fam;                 /* family index 0..2 (LR12/LR24/BW12) */
+    uint8_t xov_cnr;                 /* corner grid index 0..5 (40..200 Hz) */
+    int32_t xst[2][2][4];            /* biquad states {x1,x2,y1,y2} per path; dim 2
+                                        MUST equal the emitted XOV_NSECMAX (mirror-tested) */
     uint32_t pkt_len;               /* A4 packet length in samples (= 13 half-cycles =
                                        6.5 cycles; 0 = lazy-init pending, set on the first
                                        packet sample so the derivation ALWAYS sees the
@@ -1116,9 +1462,62 @@ static uint32_t sweep_nsamples(uint32_t d127) { return (d127 * 44100u + 63u) / 1
 static uint32_t burst_cycles(uint32_t k4) { return 1u + (15u * k4) / 127u; }            /* 1..16 cycles */
 
 /* ---- state transitions (all envelope-mediated: P2/P4 taste) ---- */
+/* ===== A9 XOV: integer biquad walker (DIRECT-FORM-I, extended domain) =====
+ * EXACT mirror of gen_tables.xov_sim: Q30 coefficients from the COMMITTED tables,
+ * states in the <<XOV_SHIFTS domain (bootstrap headroom -- the plain domain
+ * deadlocks at low corners: measured, fixed, gated in stage-1), round-half-up at
+ * both steps. Overflow audit: |x| <= 32768 => x<<12 <= 2^27; |coef| <= 2^31;
+ * products <= 2^58; five-term sum < 2^61 << 2^63 (int64 accumulator). State
+ * bounds proven by the stage-1 gates (burst + impulse over the whole grid). */
+#define XOV_S 12                     /* must equal gen_tables XOV_SHIFTS (mirrored) */
+#define XOV_Q 30                     /* must equal gen_tables XOV_QSHIFT (mirrored) */
+static const uint8_t XOV_NSEG_MIRROR[3] = {1, 2, 1};   /* mirrors gen_tables
+                                      XOV_NSEG_PER_FAM {LR12, LR24, BW12} --
+                                      mirror-tested in the suite */
+
+static int32_t xov_step(int32_t x, const int32_t *c, int32_t *s)
+{
+    int64_t xs_ = (int64_t)x << XOV_S;
+    int64_t acc = (int64_t)c[0] * xs_ + (int64_t)c[1] * s[0]
+                + (int64_t)c[2] * s[1] - (int64_t)c[3] * s[2]
+                - (int64_t)c[4] * s[3] + (1 << (XOV_Q - 1));
+    int32_t yi = (int32_t)(acc >> XOV_Q);
+    int32_t y = (int32_t)((yi + (1 << (XOV_S - 1))) >> XOV_S);
+    s[1] = s[0]; s[0] = (int32_t)xs_;
+    s[3] = s[2]; s[2] = yi;
+    return y;
+}
+
+static int32_t xov_walk(const int32_t *cf, int32_t *st, int32_t x, uint8_t nseg)
+{
+    for (uint8_t k = 0; k < nseg; k++) x = xov_step(x, cf + 5 * k, st + 4 * k);
+    return x;
+}
+
+static void xov_flush(eng_t *e)
+{
+    for (int p = 0; p < 2; p++)
+        for (int k = 0; k < 2; k++)
+            for (int j = 0; j < 4; j++) e->xst[p][k][j] = 0;
+}
+
+static void xov_latch(eng_t *e)
+{
+    e->xov_on = (uint8_t)(flg_xov_arm & 1u);
+    e->xov_fam = (uint8_t)(flg_xov_fam & 3u);
+    if (e->xov_fam > 2u) e->xov_fam = 2u;      /* belt-and-braces clamp (UI mx = 2) */
+    e->xov_cnr = (uint8_t)(flg_xov_cnr & 7u);
+    if (e->xov_cnr > 5u) e->xov_cnr = 5u;      /* belt-and-braces clamp (UI mx = 5) */
+    xov_flush(e);   /* fresh deterministic start at EVERY latch (envelope zero) */
+}
+
 static void zone_reset(eng_t *e)
 {
     e->ph = 0; e->ph2 = 0;
+    /* A9: the XOV latch rides the SAME envelope-zero doctrine as band/pulse above --
+     * coefficient swaps and state flushes land HERE, never mid-cycle (C5/P4). One
+     * canonical sync point, every path (trigger, silent swap, dip completion). */
+    xov_latch(e);
     e->sw_pos = 0; e->sw_err = 0; e->sw_n = 0; e->sw_top = 0xFFFFFFFFu;
     e->bu_wraps = 0; e->bu_n = 0; e->bu_ph = 0;
     e->rng = NOISE_SEED; e->ny = 0;          /* fixed seed: reproducible renders (README evidence) */
@@ -1229,6 +1628,19 @@ static void ev_drain(eng_t *e)
                   reset at envelope zero. A1: a MIDI retrigger releases the freeze through
                   the SAME dip machinery -- the envelope-zero handover doctrine is untouched. */
         } else if (v == EV_MCC) e->ml_act = 1;                     /* CC7: level override until touched */
+        else if (v == EV_MMUTE) {                                  /* B1: bounded release ramp -- P4 law.
+                                                    "Instant" in the MUSICAL sense only: the ramp is bounded
+                                                    (~30 ms at REL_STEP) and lands on EXACT zero; a true
+                                                    zero-delay cut would be a click source, and this
+                                                    instrument has none. FRZ->REL: mute outranks the A1
+                                                    hold exactly as HOME does (global-silence parity). */
+            if (e->st == ST_RUN || e->st == ST_FRZ) e->st = ST_REL;
+        } else if (v == EV_MRESUME) {                              /* B1: attack-ramp re-entry from silence
+                                                    only (STOP or mid-HOME-fade, the EV_PLAY resume
+                                                    branch verbatim); mid-release/dip requests are
+                                                    ignored -- transients own themselves. */
+            if (e->st == ST_STOP || e->st == ST_HOME) begin_run(e);
+        }
         else if (v == EV_CLRF) e->mf_act = 0;  /* the panel wins on touch */
         else if (v == EV_CLRL) e->ml_act = 0;
     }
@@ -1373,6 +1785,18 @@ static void block_update(eng_t *e)
         if (e->st == ST_RUN) start_dip(e, e->zone);
         else if (e->st == ST_STOP && e->g_run <= 0) e->tri = (uint8_t)(flg_tri & 1u);
     }
+    /* A9: identical doctrine for the crossover sandbox (RUN dips through the swap,
+     * STOPPED lands silently, releases/dips/HOME fades DEFER). Every leg of the
+     * request -- arm, family, corner -- re-checks each block; the latch itself lives
+     * in zone_reset (one canonical sync point). NOTE the deliberate contrast with
+     * the REW arm site: XOV shapes whatever plays and owns NO source, so it yields
+     * nothing and is yielded to by nobody (documented, §20.6). */
+    if (((flg_xov_arm & 1u) != (uint32_t)e->xov_on)
+        || ((flg_xov_fam & 3u) != (uint32_t)e->xov_fam)
+        || ((flg_xov_cnr & 7u) != (uint32_t)e->xov_cnr)) {
+        if (e->st == ST_RUN) start_dip(e, e->zone);
+        else if (e->st == ST_STOP && e->g_run <= 0) xov_latch(e);
+    }
     /* A4: identical doctrine for the packet-family and rest mailboxes (RUN dips through,
      * STOPPED silent, releases/dips/HOME fades DEFER). A preset change WHILE RUNNING dips
      * to the envelope zero and re-latches the new member there -- the frequency snap rides
@@ -1388,6 +1812,27 @@ static void block_update(eng_t *e)
             e->rest_idx = (uint8_t)(rv > 4u ? 4u : rv);
         }
     }
+    /* B3: REW chirp arm -- DELIBERATELY NOT DIP-GATED (disclosed deviation from the
+     * band/pulse/ph_on consume doctrine): every OTHER mailbox dips because a parameter
+     * change is audible on BOTH legs and needs an envelope-zero landing; the chirp's
+     * edges are owned entirely by the R-leg crossfade in the sample path (REW_XFADE),
+     * which never touches the shared envelopes -- so dipping here would shake the L leg
+     * at the arm edge and BREAK the mission's bitwise-identity witness (L byte-exact
+     * unarmed-vs-armed). Instant latch, click-free by construction. Arming resets the
+     * schedule to segment 0 / phase 0 / n 0 => deterministic from-sample-0 sweep;
+     * disarming stops advancing (the fade-out ramp carries the release). Works from
+     * ANY state incl. STOPPED (the idle branch simply does not run the sample path;
+     * the ramp begins at the next trigger). */
+    if ((flg_rew_arm & 1u) != (uint32_t)e->rew_on) {
+        e->rew_on = (uint8_t)(flg_rew_arm & 1u);
+        if (e->rew_on) {                    /* arm EDGE: fresh one-shot */
+            e->rew_done = 0;
+            e->rew_ph = 0; e->rew_seg = 0; e->rew_n = 0;
+        }
+    }
+    /* done-latch hygiene: the mailbox falling to 0 clears rew_done so a toggle off/on
+     * re-arms (one-shot per arm, re-armable by hand -- disclosed on-page). */
+    if (!(flg_rew_arm & 1u)) e->rew_done = 0;
     /* A3: identical doctrine for the three phase-tool mailboxes. Degrees clamp 0..360 at
      * the latch (belt-and-braces; UI mx = 360); the delay converts to samples HALF-UP and
      * clamps below the ring size. Every change dips through and lands at the envelope
@@ -1515,6 +1960,12 @@ static void app_audio(int32_t *out, uint32_t n)
             else e->pol_g += slstep(d, POL_SLEW);
         }
         if (e->st == ST_STOP && e->g_run <= 0) {     /* idle: explicit zeros, full fill (P1/P3) */
+            /* B3: SILENT DRAIN -- output bytes are the explicit zeros below EITHER WAY
+             * (the branch writes them unconditionally), so the frozen-contract path is
+             * invariant BY CONSTRUCTION for every render that never arms REW (xf == 0:
+             * the guard is false, zero cost). Its only job is convergence: a HOME/stop
+             * racing the completion fade must not strand xf > 0 into the next session. */
+            if (e->rew_xf) e->rew_xf--;
             out[2u * i] = 0;
             out[2u * i + 1u] = 0;
             continue;
@@ -1878,6 +2329,72 @@ static void app_audio(int32_t *out, uint32_t n)
             nul_acc += (uint64_t)(sm < 0 ? -sm : sm);
             nul_ref += (uint64_t)((v < 0 ? -v : v) + (xr < 0 ? -xr : xr));
         }
+        /* ===== B3 REW CHIRP (R leg ONLY; one-shot log sweep 20.0 -> 200.0 Hz) =====
+         * Arbitration: the chirp OWNS the R leg while engaged (rew_xf > 0 or rising);
+         * the A3 tool yields its shaping for the duration (documented priority: a
+         * measurement stimulus outranks an adjustment instrument -- TECHNICAL.md §20.5).
+         * Crossfade, both directions, ONE ramp shape: xf counts UP toward REW_XFADE
+         * while the source is engaged and DOWN while released; the blend weight is
+         * EXACT: w = xf/REW_XFADE = xf/1024 (power-of-two => shift, no division).
+         * Blend: xr = v + ((cv - v) * xf >> 10) with cv the chirp sample through the
+         * SAME envelope chain as the programme (g_pat/g_run/g_lvl/pol_g -- one truth,
+         * two seats, A3 precedent): convex combination => |xr| <= max(|v|,|cv|) <=
+         * 32768 through sat16 (NO overshoot possible; endpoint-exact at xf = 0 and
+         * xf = REW_XFADE; floor bias <= 1 LSB INSIDE the ~23 ms fades only -- disclosed).
+         * Overflow audit: |cv - v| <= 65536, xf <= 1024 => product <= 2^26 << 2^31.
+         * Schedule walk: seg advances every CHIRP_DWELL samples; on the last segment's
+         * completion the source releases (rew_done = 1) and the fade-out ramp carries
+         * it home -- click-free at BOTH edges BY CONSTRUCTION, no shared-envelope dip
+         * anywhere => the L leg (v/xl/out[2i]) is untouched byte-for-byte. That is the
+         * mission's bitwise-identity witness, proven empirically by probes_b3
+         * (array_equal on the decoded L channel), never assumed. During the release
+         * fade the PHASE keeps advancing at the frozen segment's increment: the tail
+         * is a decaying TONE at the release frequency, not a decaying offset.
+         * rew_ph wraps u32 naturally (= phase wrap); the m15 chain bounds every
+         * product as ratified. Unarmed cost: one perfectly-predicted branch (xf == 0
+         * steady) + the transparent assignment above => frozen-contract path invariant
+         * BY CONSTRUCTION. */
+        if (e->rew_xf || (e->rew_on && !e->rew_done)) {
+            uint32_t inc = CHIRP_INC[e->rew_seg];
+            uint32_t pr = e->rew_ph;
+            int32_t cs = sst_sin(pr);                   /* same waveform family as the seats */
+            int32_t cv = m15(cs, e->g_pat);              /* SAME envelopes, SAME gains */
+            cv = m15(cv, e->g_run);
+            cv = m15(cv, e->g_lvl);
+            cv = m15(cv, e->pol_g);
+            if (e->rew_on && !e->rew_done) {
+                e->rew_ph = pr + inc;                    /* u32 wrap = phase wrap */
+                if (++e->rew_n >= CHIRP_DWELL) {
+                    e->rew_n = 0;
+                    if (e->rew_seg + 1u < CHIRP_NSEG) e->rew_seg++;
+                    else { e->rew_done = 1; }            /* one-shot complete: release */
+                }
+                if (e->rew_xf < REW_XFADE) e->rew_xf++;  /* fade IN */
+            } else if (e->rew_xf > 0) {
+                e->rew_ph = pr + inc;                    /* keep singing through the fade */
+                e->rew_xf--;                             /* fade OUT */
+            }
+            xr = v + (((cv - v) * (int32_t)e->rew_xf) >> 10);
+        }
+        /* ===== A9 XOV crossover (committed integer biquads; L=LOWPASS, R=HIGHPASS)
+         * Unarmed: ZERO cost beyond one perfectly-predicted branch -- v/xr pass
+         * through byte-identical, so the frozen-contract path is invariant BY
+         * CONSTRUCTION (hello.wav golden re-verified at delivery). Armed: the
+         * programme walks the committed chains PER LEG (L lowpass, R highpass --
+         * the ratified complementary topology; the sigma/polarity law is disclosed
+         * in TECHNICAL.md §20.6). Detector taps UPSTREAM stay RAW by design (the
+         * calibrated estimators see the unfiltered programme; this is a listening
+         * sandbox, not a measurement path -- honest niche framing). Arbitration:
+         * NONE needed -- XOV shapes whatever plays; it owns no source. Arm/family/
+         * corner changes ride the dip-gated envelope-zero latch (C5). */
+        if (e->xov_on) {
+            uint32_t xb = ((uint32_t)e->xov_fam * XOV_NCORN + e->xov_cnr) * XOV_NSECMAX * 5u;
+            /* (int32_t*) casts: xst[2][2][4] is contiguous; xov_walk walks it
+             * as flat section rows (5-coef stride / 4-state stride). The cast
+             * is layout-proven, not a hope -- mirror-tested below. */
+            v = xov_walk(XOV_LP_Q30 + xb, (int32_t *)e->xst[0], v, XOV_NSEG_MIRROR[e->xov_fam]);
+            xr = xov_walk(XOV_HP_Q30 + xb, (int32_t *)e->xst[1], xr, XOV_NSEG_MIRROR[e->xov_fam]);
+        }
         {
             int16_t xl = sat16(v);
             /* A3: sat16 -- NOT a bare (int16_t) cast. The cast WRAPS at the full-scale
@@ -1945,6 +2462,19 @@ static void app_audio(int32_t *out, uint32_t n)
      * path above is untouched — the WAV sha continuity proof covers this addition): */
     pub_sw = (e->zone == Z_SWEEP) ? (e->sw_pos > 65536u ? 1000u : e->sw_pos * 1000u / 65536u) : 0u;
     pub_bu = e->bu_wraps;
+    /* B4: the CC7 level latch, own store (see declaration). Store-only, UI-rate consumer. */
+    pub_mlact = e->ml_act ? 1u : 0u;
+    /* B3: REW tool state + schedule progress (stores only, UI-rate consumer on the
+     * REW page; the sample path above is untouched -- WAV sha continuity proof covers
+     * this addition, exactly as pub_mlact/pub_sw did). State: 0=OFF 1=RUNNING 2=DONE;
+     * RUNNING reflects SOUNDING truth -- an armed tool parked in pure idle (transport
+     * stopped mid-sweep) reads OFF, never a lying RUNNING (house honesty law). Progress
+     * = segment*100/NSEG as a UI-rate 32-bit divide (compiler strength-reduces the
+     * constant divisor; pub_sw precedent); DONE pins to 100 so the row never reads 99
+     * beside a completed schedule. */
+    pub_rew_st = e->rew_done ? 2u
+               : ((e->rew_on && !(e->st == ST_STOP && e->g_run <= 0)) ? 1u : 0u);
+    pub_rew_prog = e->rew_done ? 100u : ((uint32_t)e->rew_seg * 100u) / CHIRP_NSEG;
     t0 = fm1_ticks() - t0;                           /* load telemetry, TWOOP's pattern; note the
                                                        host stub's ticks are synthetic (README) */
     if (t0 > load_peak) load_peak = t0;
@@ -2133,6 +2663,24 @@ static void st_disc(int32_t cx, int32_t cy, int32_t r, uint16_t c)
  * future work, documented either way in TECHNICAL.md). Declared up here because the speaker
  * strip reads the backdrop choice; the DISPLAY menu writes them. */
 static uint8_t ui_vals[3] = {1, 0, 0};   /* animation ON / backdrop SUBTLE / palette HOUSE */
+/* ---- B-WAVE schema-2 setup seats (main-loop-owned; persisted through the st_persist_t
+ * keymap/cal_dv/actrim/soak_prog fields -- see the struct comment for the epoch-2
+ * doctrine: old field offsets never move, EPOCH-1 records refuse loudly, three refusal
+ * layers kept). Defaults ARE the honest starting states: ANCHOR keymap (shipped
+ * semantics), UNCALIBRATED voltage estimate (refuses to guess), AC shelf OFF, LADDER
+ * soak program. None of the four ever feeds the ISR directly: st_keymap branches the
+ * main-loop key dispatcher, st_cal_dv/st_actrim scale the main-loop estimate readout,
+ * st_soak_prog selects the main-loop soak program. ARM state and live soak PROGRESS
+ * are deliberately NOT seats here -- an unattended loud automation must come back OFF
+ * after power loss (A7 danger-mode doctrine extended), so they exist nowhere in the
+ * persisted record: a structural refusal no code path can violate by accident. */
+static uint8_t  st_keymap = 0;      /* 0 ANCHORS | 1 ISO 1/3-octave | 2 CHROMATIC sub-bass */
+static uint16_t st_cal_dv = 0;      /* multimeter calibration at the 50 Hz reference, decivolts;
+                                       0 = UNCALIBRATED (the estimate displays that fact, never
+                                       a guessed number -- refusal culture applied to physics) */
+static uint8_t  st_actrim = 0;      /* <20 Hz modeled AC-coupling shelf compensation 0=OFF 1=ON
+                                       (approximation honesty stated on-page; gen_tables curve) */
+static uint8_t  st_soak_prog = 0;   /* soak program preference 0=LADDER 1=NOISE 2=MIXED (B2) */
 
 /* ---- b.1 device-frame motif <- hero-exhibit bezel: the "physical instrument" cue. Content sits
  * in a recessed BG_DEEP well, rim-lit on top, plain below, LINE border outside. Drawn ONCE per
@@ -2886,7 +3434,18 @@ static void fmt_dbx10(char *b, int32_t v10)        /* "-12.3" / "0.0" style, fro
        the menu tunes, the play layer chooses what to tune). */
 enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
        MRK_FLAG = 3,
-       MRK_CELL = 4 };        /* A6: session-only calculator cells (aux = index into
+       MRK_CELL = 4,
+       MRK_SEAT = 5,
+       MRK_READ = 6 };        /* B4 appended (APPEND-ONLY: existing values unchanged):
+                                   a LIVE READOUT row -- displays a computed value through
+                                   its formatter but is NOT a control: ui_adjust has no
+                                   branch for it, so edits fall through and refuse (the
+                                   CALIB-page refusal doctrine, verbatim). Value colour
+                                   follows normal rows (it is information, not a muted
+                                   fixed label). The seat registry (ui_adjust branch) keeps
+                                   its part-1 aux namespaces: aux 0 keymap / 1 actrim /
+                                   2 soak_prog / 3 cal_dv. Append-only discipline: existing
+                                   values and namespaces unchanged. A6: session-only calculator cells (aux = index into
                                    st_room_cm below). Append-only discipline: existing
                                    values unchanged. P1: engine-setup rows owning a mailbox (aux 0 = polarity
                                  flg_pol max 1 | aux 1 = band flg_band max 3). Writes are
@@ -2895,14 +3454,28 @@ enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
 enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX,
        MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE, MFMT_COLOUR, MFMT_MTR,
        MFMT_SUB, MFMT_SUBWAVE, MFMT_CTA, MFMT_REST, MFMT_PHDEG, MFMT_PHDLY,
-       MFMT_ARM };   /* P1 additions
+       MFMT_ARM,
+       MFMT_KEYMAP,
+       MFMT_VRMSEST, MFMT_CALDV, MFMT_ACTRM,
+       MFMT_SOAKPROG, MFMT_SOAKARM, MFMT_SOAKLEFT, MFMT_SOAKCYC,
+       MFMT_REWARM, MFMT_REWST, MFMT_REWPRG,
+       MFMT_XOVARM, MFMT_XOVFAM, MFMT_XOVCNR };   /* B4 additions (APPEND-ONLY: existing
+                                   values unchanged): live Vrms estimate / calibration
+                                   entry / AC-trim toggle. B2 additions (APPEND-ONLY): soak
+                                   program name / arm state / phase countdown / cycle count.
+                                   B3 additions (APPEND-ONLY): REW arm state / tool state
+                                   (OFF-RUNNING-DONE) / schedule progress percent.
+                                   B-wave appends further formatters as their features land. */
+/* P1 additions
                                    appended (existing values unchanged): polarity degrees / noise-band
                                    preset name. Adoption wave appends MFMT_CEIL (A5 output-ceiling
                                    step name), MFMT_PULSE (A2 thump-train state), MFMT_COLOUR
                                    (A8 noise source method), MFMT_MTR (A6 room dimension in
                                    metres), MFMT_SUB / MFMT_SUBWAVE (A7 subsonic mode + wave
                                    select), MFMT_CTA / MFMT_REST (A4 preset member name +
-                                   rest-interval name) -- same discipline. */
+                                   rest-interval name) -- same discipline. B-wave appends
+                                   MFMT_KEYMAP (B5/B6 preference name); further B-wave
+                                   formatters append as their features land. */
 typedef struct {
     const char *label;
     uint8_t kind;
@@ -3002,6 +3575,17 @@ static const st_row_t ROWS_DISPLAY[] = {
     {"ANIMATION", MRK_UI, 0, MFMT_MOV, 0},
     {"BACKDROP",  MRK_UI, 1, MFMT_BDP, 0},
     {"PALETTE",   MRK_UI, 2, MFMT_PAL, 0},
+    {"KEYMAP",    MRK_SEAT, 0, MFMT_KEYMAP, 0},   /* B5/B6: the keyboard's personality --
+                                                     ANCHORS (the shipped grammar, DEFAULT),
+                                                     ISO 1/3-octave centres for matching an
+                                                     analyser's bands, or CHROMATIC C0..D2 for
+                                                     hunting the notes that excite room modes.
+                                                     Fourth row => note strip moves down 32 px
+                                                     and the thumbnails were recomposed into
+                                                     the freed band (A5/A2/A8 respace precedent);
+                                                     when a relayout mode is active the note
+                                                     strip DYNAMICALLY states the clamp truth
+                                                     (dynamic-note precedent, TONE advice line). */
 };
 /* ---- P1 wave-guide pages (R1/R2/R3+R8/R7). APPENDED after INFO on purpose: persisted
  * ui_page values 0..7 keep their meaning across the upgrade (append-only ordering doctrine,
@@ -3063,6 +3647,90 @@ static const st_row_t ROWS_ALIGN[] = {
                                                        ms/m/ft strip with c = 343 stated
                                                        in the page note) */
 };
+/* ---- B4 VOLTS page (feat/subtest-bwave part 2): the estimate readout. FOUR rows at
+ * the 32 px pitch (IMD precedent: rows fill the page, no glyph). Row kinds follow the
+ * append-only seat registry ratified in part 1: the two MRK_SEAT rows claim the EXISTING
+ * aux slots (3 = st_cal_dv decivolt entry, 1 = st_actrim shelf toggle) -- no new seat
+ * machinery, no schema growth. The ESTIMATE row is a READOUT: kind MRK_READ (appended
+ * to the row-kind enum in the SAME commit) has NO ui_adjust branch => edits refuse, the
+ * CALIB-page refusal doctrine verbatim. Unlike MRK_FIX its value keeps the normal row
+ * colour: it is LIVE information (it moves with the calibration and the commanded
+ * level), not a muted fixed label -- DIM2 would read as "dead", and it is not.
+ * The LEVEL row is the same MRK_KNOB aux 1 channel the TONE page uses (one canonical
+ * level seat, glide-mediated): the exact dBFS beside the estimate. */
+static const st_row_t ROWS_VOLTS[] = {
+    {"ESTIMATE", MRK_READ,  255, MFMT_VRMSEST, 0},   /* live Vrms estimate from the
+                                                         calibration-scaled amplitude;
+                                                         "UNCAL" while cal_dv == 0 (the
+                                                         refusal state: it never guesses) */
+    {"LEVEL",    MRK_KNOB, 1,   MFMT_DB,      0},     /* exact commanded dBFS (DBX10 scale;
+                                                         linear-in-dB ratified convention) */
+    {"CAL 50HZ", MRK_SEAT, 3,   MFMT_CALDV,   0},     /* B4: one-time multimeter entry,
+                                                         decivolts at the 50 Hz reference
+                                                         played at FULL level (mx 600 =
+                                                         60.0 V gate, step 1 dV) */
+    {"AC TRIM",  MRK_SEAT, 1,   MFMT_ACTRM,   0},     /* B4: <20 Hz modeled AC-coupling
+                                                         shelf OFF/ON; the approximation
+                                                         is stated in the page note */
+};
+/* ---- B2 SOAK page (feat/subtest-bwave part 2): unattended endurance automation.
+ * FOUR rows at the 32 px pitch (IMD/VOLTS precedent: rows fill the page, no glyph).
+ * Row kinds follow the append-only registries ratified in parts 1-2: PROGRAM binds the
+ * EXISTING schema-2 seat aux slot (2 = st_soak_prog, persisted -- a SETUP choice); ARM
+ * extends the mailbox namespace at aux 10 (flg_soak_arm, SESSION-ONLY by the structural
+ * ARM-exclusion law: power loss comes back OFF, proven structurally in-suite); LEFT and
+ * CYCLES are READOUTS of kind MRK_READ (no ui_adjust branch => edits refuse by absence,
+ * the CALIB-page refusal doctrine verbatim -- they display machine state, never take it).
+ * The countdown is the phase deadline minus now, formatted as S.s seconds while a RUN or
+ * COOL phase is live; the cycle counter counts completed RUN->COOL->RUN cycles. Both are
+ * main-loop statics rendered at UI rate -- zero ISR contact, zero sample-path effect. */
+static const st_row_t ROWS_SOAK[] = {
+    {"PROGRAM", MRK_SEAT, 2,   MFMT_SOAKPROG, 0},     /* B2: LADDER / NOISE / MIXED
+                                                         (persisted preference, seat aux 2) */
+    {"ARM",     MRK_FLAG, 10,  MFMT_SOAKARM,  0},     /* B2: OFF / ARMED -- session-only
+                                                         mailbox flg_soak_arm (aux 10) */
+    {"LEFT",    MRK_READ, 255, MFMT_SOAKLEFT, 0},     /* live phase countdown "12.3s"
+                                                         (readout: refuses edits) */
+    {"CYCLES",  MRK_READ, 255, MFMT_SOAKCYC,  0},     /* completed cycles this session
+                                                         (readout: refuses edits) */
+};
+/* B3 REW page rows: FOUR rows at the 32 px pitch (VOLTS/SOAK precedent: rows fill the
+ * page, no glyph). The tool is a ONE-SHOT measurement stimulus on the R leg ONLY --
+ * musician language throughout (voice-split law); the honest niche framing ("pairs with
+ * room-analysis software you run separately") lives in the README + page note, never
+ * overpromised on-device. */
+static const st_row_t ROWS_REW[] = {
+    {"ARM",   MRK_FLAG, 11,  MFMT_REWARM, 0},     /* B3: OFF / ARMED -- session-only mailbox
+                                                     flg_rew_arm (aux 11), same ARM-exclusion
+                                                     doctrine as the soak: power loss comes
+                                                     back OFF, structurally. */
+    {"STATE", MRK_READ, 255, MFMT_REWST,  0},     /* OFF / RUNNING / DONE -- engine truth via
+                                                     pub_rew_st (readout: refuses edits) */
+    {"PROG",  MRK_READ, 255, MFMT_REWPRG, 0},     /* schedule percent 0..100 via pub_rew_prog
+                                                     (readout: refuses edits; "IDLE" at rest) */
+    {"SPAN",  MRK_FIX,  255, MFMT_FIX,    "20 TO 200 HZ"},   /* the committed decade, stated
+                                                     as fact -- the schedule table IS the span */
+};
+/* A9: the crossover sandbox rows -- FOUR rows like every recent page append (the
+ * 32 px pitch x ~6-row geometry keeps four comfortable; the LAW row carries the
+ * honest disclosure IN MUSICIAN LANGUAGE). Session-only cells (aux 5/6), arm is a
+ * session mailbox (aux 12): power loss comes back OFF, structurally. */
+static const st_row_t ROWS_XOV[] = {
+    {"ARM",    MRK_FLAG, 12,  MFMT_XOVARM, 0},     /* A9: OFF / FILTERING -- session-only
+                                                     mailbox flg_xov_arm (aux 12); the
+                                                     ARM-exclusion doctrine extended to
+                                                     shapers: power loss returns OFF. */
+    {"FAMILY", MRK_CELL, 5,   MFMT_XOVFAM, 0},     /* A9: LR12 / LR24 / BW12 -- session
+                                                     cell aux 5, dip-gated consumption */
+    {"CORNER", MRK_CELL, 6,   MFMT_XOVCNR, 0},     /* A9: the committed 40..200 Hz grid
+                                                     (session cell aux 6; the Hz string
+                                                     reads the emitted table -- single
+                                                     source of truth) */
+    {"LAW",    MRK_FIX,  255, MFMT_FIX,    "LP LEFT - HP RIGHT"},  /* the complementary
+                                                     topology stated on-page; while ARMED
+                                                     the note strip says FILTERING BOTH
+                                                     LEGS (width-audited) */
+};
 static const st_row_t ROWS_CTA[] = {
     {"PRESET",    MRK_FLAG, 7, MFMT_CTA, 0},        /* A4: the eleven-member study family
                                                        (mailbox flg_cta). Selecting a member
@@ -3080,9 +3748,13 @@ static const st_row_t ROWS_CTA[] = {
                                                        honesty row: what the packets ARE */
 };
 enum { PG_MAIN = 0, PG_TONE, PG_SWEEP, PG_BURST, PG_NOISE, PG_IMD, PG_DISPLAY, PG_INFO,
-       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };   /* A6/A7/A4/A3
-                                     APPEND: persisted ui_page values 0..14 keep their meaning
-                                     (append-only law; the tail grew, nothing was inserted). */
+       PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };
+/* B4 appended PG_VOLTS at the TAIL (append-only law: persisted ui_page 0..16 keep their
+ * meaning; the tail grew, nothing was inserted). The enum body is kept on contiguous
+ * lines ON PURPOSE: the tail-literal guards in test_p1_features.py / test_adopt_features.py
+ * bind the ratified tail string verbatim, so every legal grow rewrites those literals in
+ * the SAME commit (authorized-drift culture) instead of silently rotting. A3/A6/A7/A4
+ * history lives in the PAGES[] comments below. */
 static const st_page_t PAGES[NPAGES] = {
     {"MAIN",      0,             0, 0},
     {"TONE",      ROWS_TONE,     (uint8_t)(sizeof ROWS_TONE / sizeof ROWS_TONE[0]),
@@ -3113,10 +3785,37 @@ static const st_page_t PAGES[NPAGES] = {
     {"CTA",       ROWS_CTA,      (uint8_t)(sizeof ROWS_CTA / sizeof ROWS_CTA[0]),
                                      "Study set, not conformance"},   /* A4 APPEND */
     {"ALIGN",     ROWS_ALIGN,    (uint8_t)(sizeof ROWS_ALIGN / sizeof ROWS_ALIGN[0]),
-                                     "C = 343 M/S - FLAT BAR CANCELS"},   /* A3 APPEND -- last
-                                     slot, matching the enum: persisted ui_page 0..15 keep
-                                     their meaning; the note STATES THE CONVENTION on-page
-                                     (c = 343 m/s, R8 parity) and names the hunt target */
+                                     "C = 343 M/S - FLAT BAR CANCELS"},   /* A3 APPEND -- the note
+                                     STATES THE CONVENTION on-page (c = 343 m/s, R8 parity) and
+                                     names the hunt target */
+    {"VOLTS",     ROWS_VOLTS,    (uint8_t)(sizeof ROWS_VOLTS / sizeof ROWS_VOLTS[0]),
+                                     "EST FROM ONE CAL AT 50HZ"},          /* B4 APPEND -- last
+                                     slot, matching the enum: persisted ui_page 0..16 keep their
+                                     meaning; the tail grew. The base note names the procedure
+                                     (one multimeter calibration at the 50 Hz reference); while
+                                     the modeled shelf is engaged the strip is REPLACED by the
+                                     approximation disclosure below -- honesty on-page, never
+                                     buried in docs. */
+    {"SOAK",      ROWS_SOAK,     (uint8_t)(sizeof ROWS_SOAK / sizeof ROWS_SOAK[0]),
+                                     "PAUSES PROTECT THE SUB"},            /* B2 APPEND -- new
+                                     tail slot: persisted ui_page 0..17 keep their meaning. The
+                                     base note states WHY the machine pauses (the programmed
+                                     cooldown rests protect the driver -- mission honesty); while
+                                     armed the strip is REPLACED by the cadence disclosure below. */
+    {"REW",       ROWS_REW,      (uint8_t)(sizeof ROWS_REW / sizeof ROWS_REW[0]),
+                                     "FOR YOUR ROOM SOFTWARE"},            /* B3 APPEND -- new
+                                     tail slot: persisted ui_page 0..18 keep their meaning. The
+                                     base note carries the honest niche framing IN MUSICIAN
+                                     LANGUAGE (this pairs with room-analysis software you run
+                                     separately -- it is a stimulus, not a measurement); while
+                                     RUNNING the strip is REPLACED by the R-leg disclosure. */
+    {"XOV",       ROWS_XOV,     (uint8_t)(sizeof ROWS_XOV / sizeof ROWS_XOV[0]),
+                                     "SHAPE THE BASS, NOT MEASURE IT"},          /* A9 APPEND --
+                                     new tail slot: persisted ui_page 0..19 keep their meaning.
+                                     The base note is the honest niche framing in musician
+                                     language: this sandbox SHAPES what you hear (a listening
+                                     tool for taste), it does not MEASURE your room (that is
+                                     the REW page's job with external software). */
 };
 
 static uint8_t menu_on, ui_page, ui_cur;
@@ -3146,6 +3845,21 @@ static uint32_t wk_t_next;          /* fm1_ms deadline of the next step */
 static uint32_t wk_arm_ms;          /* arm timestamp: grace window for dip + trigger latency */
 static volatile uint32_t pub_wk;    /* (mode << 8) | detent -- published for the LED chase lane */
 
+/* B3 ARBITRATION HELPER: releasing the REW measurement stimulus is a MAIN-LOOP action
+ * (mailbox write + UI dirty), symmetrical with wk_disarm()/soak_disarm(). Called at the
+ * walker-arm and soak-arm sites (one sound source at a time -- a timing reference
+ * deconvolves against the SILENCE of every other source) and at HOME (global stop law).
+ * The engine-side fade-out is owned by the sample-path crossfade (REW_XFADE): this only
+ * drops the mailbox, never touches audio state directly. Defined ABOVE its first caller
+ * (wk_arm) deliberately -- C single-pass compilation. */
+static void rew_release(void)
+{
+    if (flg_rew_arm & 1u) {
+        flg_rew_arm = 0;
+        ui_dirty = 1;
+    }
+}
+
 static void wk_disarm(void)
 {
     wk_mode = 0;
@@ -3158,6 +3872,12 @@ static void wk_arm(uint32_t mode)
     if (wk_mode == mode) { wk_disarm(); return; }        /* re-press toggles off */
     pat = mode == 1 ? LAD_RUNG : ARP_PAT;
     dwell = mode == 1 ? WK_SEQ_MS : WK_ARP_MS;
+    rew_release();                                          /* B3 ONE SOURCE AT A TIME: arming
+                                         the walk yields any REW measurement burst (the
+                                         reverse holds at the REW arm site -- arbitration
+                                         doctrine, mirrored in-suite). Toggle-off re-press
+                                         returns above BEFORE this line: cancelling the walk
+                                         never disturbs a quiet session. */
     wk_mode = (uint8_t)mode;
     wk_step = 0;
     wk_arm_ms = fm1_ms;
@@ -3174,6 +3894,166 @@ static void wk_arm(uint32_t mode)
     force_repaint = 1;                         /* header chip / readout follow zone+freq */
 }
 
+/* ---- B2 SOAK MACHINE (feat/subtest-bwave part 2): unattended endurance automation.
+ * DOCTRINE (ratified here, recorded in TECHNICAL.md §20.4):
+ *  - The stepper is MAIN-LOOP ONLY, wall-clock gated like the P1b walkers: two integer
+ *    comparisons per pass, ZERO blocking work. platform_poll() feeds the 8 s watchdog
+ *    every main-loop iteration REGARDLESS of soak state -- the machine can never starve
+ *    it (mission law: "NEVER starve watchdog/idle path").
+ *  - Audio precedence law: the machine commands ONLY canonical owner channels -- the
+ *    glide-mediated KN/P seats and the dip-gated mailboxes (flg_band) -- plus the
+ *    ratified EV_PLAY/EV_CLRF/EV_MMUTE/EV_MRESUME events. It NEVER touches ISR state,
+ *    never steps anything into the audio path (C5: every transition rides INC_SLEW or
+ *    lands at an envelope zero), and the engine keeps precedence: any owner action
+ *    disarms it instantly (hand beats machine, deterministic priority below).
+ *  - Programmed cooldown pauses: each RUN segment ends with EV_MMUTE (bounded release
+ *    ramp to EXACT zero -- P4 law, the B1-ratified machinery reused verbatim), holds
+ *    SOAK_COOL_MS of programmed rest, then EV_MRESUME (attack-ramp re-entry) starts the
+ *    next cycle. The rest IS the feature: it protects the driver and it is what makes
+ *    the session unattended-safe. Disclosed on-page (armed note) and in README.
+ *  - ARM-EXCLUSION (part-1 structural law, kept): neither flg_soak_arm nor ANY progress
+ *    counter (phase/step/cycle/deadlines) rides st_persist_t -- power loss comes back
+ *    OFF (A7 danger-mode doctrine extended to automation). The scan-test proof in
+ *    test_bwave_features.py::SchemaTwoPersistence covers the record; the B2 source
+ *    guards extend it to the new statics.
+ *  - Persistence interplay: the PROGRAM preference (st_soak_prog, schema-2 seat) IS
+ *    persisted -- it is a SETUP choice, not progress. KN[0] churn during a soak keeps
+ *    resetting the settle window, so coalescing writes NOTHING mid-session and exactly
+ *    once after it ends (walker precedent, verbatim).
+ * Cadence (compiled ratification, no tempo surface exists on this instrument -- the
+ * BURST-row rationale applies): RUN 20 s / COOL 10 s per cycle, until the owner stops.
+ * Programs: LADDER = cyclic drop-ladder walk (committed LAD_RUNG rungs, committed
+ * WK_SEQ_MS dwell); NOISE = band-preset sweep (flg_band 0..3, dip-gated swaps, 2.5 s
+ * per band); MIXED = alternating LADDER / NOISE segments. */
+#define SOAK_RUN_MS   20000u   /* stimulus segment length */
+#define SOAK_COOL_MS  10000u   /* programmed cooldown pause between cycles */
+#define SOAK_BAND_MS   2500u   /* NOISE/MIXED-noise band dwell */
+#define SOAK_GRACE_MS   400u   /* engine-stop grace: owner stopped it, don't fight */
+enum { SOAK_IDLE = 0, SOAK_RUN = 1, SOAK_COOL = 2 };
+static uint8_t  soak_phase;               /* SOAK_IDLE / SOAK_RUN / SOAK_COOL */
+static uint8_t  soak_prog;                /* latched program at arm (0 LADDER..) */
+static uint8_t  soak_step;                /* sub-step index inside the segment */
+static uint32_t soak_t_next;              /* fm1_ms deadline of the NEXT phase change */
+static uint32_t soak_t_sub;               /* fm1_ms deadline of the next sub-step */
+static uint32_t soak_run_ms;              /* fm1_ms stamp of current RUN start (grace) */
+static uint32_t soak_cyc;                 /* completed cycles (displayed, session-only) */
+static uint32_t soak_prev_arm;            /* edge-detect shadow of flg_soak_arm */
+
+static void soak_disarm(void)
+{
+    soak_phase = SOAK_IDLE;
+    flg_soak_arm = 0;                     /* the row shows OFF: hand beats machine, visibly */
+    ui_dirty = 1;
+}
+
+/* B2 ARBITRATION HELPER: the one-call hand-beats-machine yield used where the
+ * B5/B6 relayout-branch channel discipline applies (that branch is guard-scanned
+ * for raw mailbox tokens -- keeping the flg_ read HERE preserves the discipline
+ * VERBATIM while the keymap guard PINS this helper's presence, so deleting the
+ * arbitration fails the suite instead of passing by absence). Same law as the
+ * sanctioned wk_disarm() yield one line below: a key landing under ISO/CHROMATIC
+ * is the owner's hand on the freq channel; the soak yields instantly. */
+static void soak_yield_if_armed(void)
+{
+    if (flg_soak_arm & 1u) soak_disarm();
+}
+
+/* Which family the CURRENT segment belongs to (MIXED alternates by cycle parity). */
+static uint8_t soak_noise_seg(void)
+{
+    return (uint8_t)(soak_prog == 1u || (soak_prog == 2u && (soak_cyc & 1u)));
+}
+
+static uint32_t soak_dwell(void)
+{
+    return soak_noise_seg() ? SOAK_BAND_MS : WK_SEQ_MS;
+}
+
+/* Write the seat/mailbox state for the current sub-step of the current program.
+ * Canonical channels ONLY (doctrine above); glide/dip mediation is the engine's job. */
+static void soak_apply(void)
+{
+    if (soak_noise_seg()) {
+        /* NOISE-family segment: zone to NOISE, band preset stepped. The corner trim
+         * (context seat) is deliberately NOT snapped -- the soak commands BANDS, the
+         * owner's trim stays theirs (BAND_SNAP-snap is the row's job, not the machine's). */
+        if (pub_zone != Z_NOISE) { KN[2] = 90; P[2] = 90; }   /* pattern-seat detent for Z_NOISE */
+        flg_band = (uint32_t)(soak_step & 3u);                /* dip-gated swap at envelope zero */
+    } else {
+        /* LADDER-family segment: zone to SINE, committed rung walk */
+        if (pub_zone != Z_SINE) { KN[2] = 10; P[2] = 10; }    /* wk_arm precedent, verbatim */
+        KN[0] = LAD_RUNG[soak_step % 6u]; P[0] = KN[0];
+        ev_post(EV_CLRF);                                     /* panel wins on touch (anchor) */
+    }
+}
+
+/* One main-loop pass. `keys` is the held-key bitmap (takeover source #1). */
+static void soak_tick(uint32_t keys)
+{
+    uint32_t arm = flg_soak_arm & 1u;
+    /* --- arm edge detection (row toggle ON/OFF; session-only flag) --- */
+    if (arm && !soak_prev_arm) {
+        soak_prog = (uint8_t)(st_soak_prog % 3u);             /* latch the persisted preference */
+        soak_phase = SOAK_RUN;
+        soak_step = 0;
+        soak_cyc = 0;
+        soak_run_ms = fm1_ms;
+        soak_t_next = fm1_ms + SOAK_RUN_MS;
+        if (!(pub_state & 1u)) ev_post(EV_PLAY);              /* stopped: start so it is audible
+                                                                 at once (EV_PLAY from STOP only
+                                                                 begins run -- wk precedent) */
+        ev_post(EV_CLRF);
+        wk_disarm();                                          /* ONE automation master: arming
+                                                                 the soak yields any walker (the
+                                                                 arbitration doctrine -- both
+                                                                 machines would otherwise fight
+                                                                 over KN[0]) */
+        rew_release();                                        /* B3: ...and any REW measurement
+                                                                 burst (one sound source at a
+                                                                 time -- same doctrine, mirrored
+                                                                 at the walker-arm and REW-arm
+                                                                 sites; guard-pinned) */
+        soak_apply();                                         /* step 0 lands AT the arm edge */
+        soak_t_sub = fm1_ms + soak_dwell();
+        force_repaint = 1;
+    } else if (!arm && soak_prev_arm) {
+        soak_disarm();                                        /* owner toggled the row OFF */
+    }
+    soak_prev_arm = arm;
+    if (!arm) return;                                         /* IDLE: nothing to serve */
+
+    /* --- takeover: deterministic priority (hand beats machine, always) --- */
+    if (keys) { soak_disarm(); return; }
+    if (soak_phase == SOAK_RUN && !(pub_state & 1u) &&
+        fm1_ms - soak_run_ms > SOAK_GRACE_MS) { soak_disarm(); return; }
+
+    /* --- phase machine --- */
+    if (fm1_ms >= soak_t_next) {
+        if (soak_phase == SOAK_RUN) {
+            ev_post(EV_MMUTE);                                /* bounded ramp to EXACT zero (P4) */
+            soak_phase = SOAK_COOL;
+            soak_t_next = fm1_ms + SOAK_COOL_MS;
+        } else {                                              /* COOL -> next RUN cycle */
+            ev_post(EV_MRESUME);                              /* attack-ramp re-entry */
+            soak_cyc++;
+            soak_phase = SOAK_RUN;
+            soak_step = 0;                                    /* each cycle restarts its walk */
+            soak_run_ms = fm1_ms;
+            soak_t_next = fm1_ms + SOAK_RUN_MS;
+            soak_apply();                                     /* step 0 lands AT the resume edge */
+            soak_t_sub = fm1_ms + soak_dwell();
+        }
+        ui_dirty = 1;
+        force_repaint = 1;
+    }
+    if (soak_phase == SOAK_RUN && fm1_ms >= soak_t_sub) {
+        soak_step++;
+        soak_t_sub = fm1_ms + soak_dwell();
+        soak_apply();
+        ui_dirty = 1;
+    }
+}
+
 /* ---- STATE RECORDING (Workstream C, 2026-12-23): minimal honest persistence ----
  * Remembers the operator's setup across power cycles. Platform facts VERIFIED from
  * firmware/subcore platform.c + store.h (read, not assumed): settings_save/load wrap
@@ -3184,7 +4064,7 @@ static void wk_arm(uint32_t mode)
  * NOR flash ~100k erase cycles per sector. Writes are BOTH debounce-settle-gated AND
  * engine-silence-gated, so the ~50 ms erase (interrupts off) never overlaps rendering:
  * never click, never brick. Epoch field refuses stale schema cleanly on upgrade. */
-#define ST_PERSIST_EPOCH   1u        /* schema version; a bump makes older data refuse -> defaults */
+#define ST_PERSIST_EPOCH   2u        /* schema version; a bump makes older data refuse -> defaults */
 #define ST_PERSIST_SETTLE_MS 2000u   /* quiet-after-last-change before a write may land */
 enum { ST_P_FACTORY = 0, ST_P_RESTORED, ST_P_REFUSED };  /* boot-recall outcome (INFO reports it) */
 typedef struct {
@@ -3207,7 +4087,30 @@ typedef struct {
                                         EPOCH bump (or new struct fields within the 16-byte
                                         alignment); the refusal-on-corruption doctrine is unchanged
                                         (CRC32+magic+length still gate everything). */
-} st_persist_t;                      /* 14 bytes of fields (16 with struct alignment) << SECTOR_MAX */
+    /* ---- B-WAVE schema 2 (EPOCH 1 -> 2): the flags byte was saturated, so the
+     * mission-directed extensions ride NEW FIELDS, appended after flags. Layout law:
+     * old field offsets never move (forward-compatible by layout, same doctrine as
+     * the flags byte itself). An EPOCH-1 record is REFUSED on boot -> factory defaults
+     * (loud, INFO-reported, never silently wrong) -- the three-refusal-layer culture is
+     * kept verbatim: [1] magic+len+crc32 structural gate (free, platform store.h),
+     * [2] epoch gate (below), [3] per-field range gates (below). Wear math unchanged:
+     * the settle+silenGed writer cadence governs erase cycles (~100k/sector NOR life),
+     * and record growth 16 -> 20 bytes is irrelevant to cycle count (one erase per
+     * write regardless of payload size, SECTOR_MAX 4084 >> 20). */
+    uint8_t  keymap;                 /* B5/B6: 0 = ANCHORS (shipped semantics, DEFAULT),
+                                        1 = ISO 1/3-octave relayout, 2 = CHROMATIC sub-bass */
+    uint16_t cal_dv;                 /* B4: multimeter calibration, DECIVOLTS at the 50 Hz
+                                        reference tone (0 = UNCALIBRATED: the estimate
+                                        refuses to guess -- honesty state, displayed as such) */
+    uint8_t  actrim;                 /* B4: <20 Hz AC-coupling shelf compensation 0=OFF 1=ON
+                                        (modeled curve; approximation stated on-page) */
+    uint8_t  soak_prog;              /* B2: selected soak program 0=LADDER 1=NOISE 2=MIXED.
+                                        PROGRAM PREFERENCE persists; live PROGRESS and ARM
+                                        NEVER do -- an unattended loud automation must come
+                                        back OFF after power loss (A7 danger-mode doctrine
+                                        extended: refusal layer 3 keeps arm out of the record
+                                        structurally, so no code path can persist it by accident) */
+} st_persist_t;                      /* 19 bytes of fields (20 with struct alignment) << SECTOR_MAX */
 static uint8_t  st_persist_state = ST_P_FACTORY;   /* recall outcome; REFUSED is the loud diagnostic */
 static uint8_t  st_persist_force = 0;             /* SAVE-button request: skip settle, still silence-gated */
 static st_persist_t st_committed;                 /* last state written to flash (settle baseline) */
@@ -3226,6 +4129,14 @@ static uint8_t st_persist_valid(const st_persist_t *r)
     if (r->ui_vals[0] > 1u) return 0;             /* animation on/off           */
     if (r->ui_vals[1] > 2u) return 0;             /* backdrop SUBTLE/GRID/DUSK  */
     if (r->ui_vals[2] > 3u) return 0;             /* palette HOUSE/GREY/MONO/PAPER */
+    /* B-WAVE schema-2 range layer (refusal layer 3 of 3): every new field gated;
+     * out-of-band data REFUSES the whole record -> factory defaults, loud (INFO),
+     * never clipped-and-applied. cal_dv ceiling 600 = 60.0 V: any plausible meter
+     * reading at any plausible chain fits; garbage refuses. */
+    if (r->keymap > 2u) return 0;                 /* ANCHORS / ISO / CHROMATIC        */
+    if (r->cal_dv > 600u) return 0;               /* decivolts, 60.0 V ceiling        */
+    if (r->actrim > 1u) return 0;                 /* shelf OFF / ON                   */
+    if (r->soak_prog > 2u) return 0;              /* LADDER / NOISE / MIXED           */
     /* A8: the flags byte is schema-saturated (all 8 bits carry meaning: pol / band /
      * ceiling / pulse / pink), so EVERY byte value is a legal combination -- the
      * structural checks above (epoch, length, CRC) remain the only refusals. The
@@ -3248,6 +4159,15 @@ static void st_persist_pack(st_persist_t *r)
      * the whole byte, so a ceiling tweak is a settle-window reset like any other change. */
     r->flags = (uint8_t)((flg_pol & 1u) | ((flg_band & 3u) << 1) | ((flg_ceil & 7u) << 3)
                        | ((flg_pulse & 1u) << 6) | ((flg_pink & 1u) << 7));
+    /* B-WAVE schema-2 seats: appended fields, gathered exactly like the rest. The
+     * settle window resets on any of them moving (st_persist_same compares all four),
+     * so a calibration tweak or keymap flip coalesces through the SAME writer cadence
+     * as every other change -- wear math untouched. ARM/progress are not here because
+     * they are not in the record at all (structural refusal, see the seat declaration). */
+    r->keymap = (uint8_t)st_keymap;
+    r->cal_dv = st_cal_dv;
+    r->actrim = (uint8_t)st_actrim;
+    r->soak_prog = (uint8_t)st_soak_prog;
 }
 /* field-wise equality (no libc dependency assumed beyond what platform.c already pulls) */
 static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
@@ -3255,6 +4175,9 @@ static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
     uint32_t j;
     if (a->epoch != b->epoch || a->ui_page != b->ui_page || a->ui_cur != b->ui_cur || a->flags != b->flags)
         return 0;
+    if (a->keymap != b->keymap || a->cal_dv != b->cal_dv || a->actrim != b->actrim
+        || a->soak_prog != b->soak_prog)
+        return 0;                                 /* B-wave seats move the settle window like any change */
     for (j = 0; j < NP; j++) if (a->kn[j] != b->kn[j]) return 0;
     for (j = 0; j < 3; j++) if (a->ui_vals[j] != b->ui_vals[j]) return 0;
     return 1;
@@ -3264,6 +4187,62 @@ static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
 static uint32_t st_fx_now(void)
 {
     return (uint32_t)(((uint64_t)pub_inc * DISP_INV + (1u << 27)) >> DISP_SHIFT);
+}
+
+/* ---- B4 VRMS ESTIMATOR (UI rate only; ZERO ISR contact, ZERO audio-path effect) ----
+ * Model (ratified here, registered in TECHNICAL §20.3): the owner measures terminal
+ * voltage ONCE with a multimeter -- the 50 Hz reference tone played at FULL level
+ * (detent 127) -- and enters the reading in decivolts through the CAL 50HZ seat.
+ * Thereafter the instrument scales that calibration by the COMMANDED amplitude ratio:
+ * the estimate lives in the command domain (GAIN table, ceiling/sub caps, MIDI CC7
+ * override -- every stage that decides what the renderer is ASKED for), so the readout
+ * is stable, deterministic and exactly mirror-testable. Transient envelope ramps are
+ * deliberately NOT tracked (disclosed limitation: this is a commanded-level estimate,
+ * not an oscilloscope). est_cdV = cal_dv * 10 * g_eff / GAIN[127]: at the calibration
+ * point (detent 127, no caps, no MIDI) this equals cal_dv * 10 EXACTLY -- the estimate
+ * reproduces the entered reading BY CONSTRUCTION. Units: centivolts (0.01 V) for a
+ * one-decimal volts display; max 6000 => "60.0 V".
+ * AC-trim shelf: when engaged AND the sounding frequency sits below the band floor
+ * (reachable ONLY through the A7 SUBLOG ladder, top rung 15.0 Hz), the estimate is
+ * multiplied by ACTRIM_Q8[bucket]/256 -- a FIRST-ORDER 13 Hz COUPLING MODEL in the
+ * amplitude domain, an approximation stated on-page, never a measurement.
+ * Overflow audit (numbers machine-verified): cal_dv <= 600 (range gate), g_eff <= GAIN[127] = 32767 =>
+ * 600*10*32767 + 16383 = 196,618,383 < 2^31; quotient <= 6000 fits uint32; the
+ * division is 32-BIT (the A3-proved __udivdi3 ban honoured: uint64 MULTIPLY only,
+ * the house m15 idiom, cast down before the divide). Shelf stage: 6000*256+128 =
+ * 1,536,128 << 2^31 trivially bounded. UNCALIBRATED (cal_dv == 0) is the refusal state: the formatter
+ * prints "UNCAL" and NEVER guesses a number. */
+static uint32_t st_vrms_est_cdV(void)
+{
+    uint32_t g, ci, cdV, fx, b;
+    if (st_cal_dv == 0u) return 0u;                       /* UNCAL sentinel */
+    g = GAIN[KN[1] > 127u ? 127u : KN[1]];                /* commanded Q15 gain */
+    if (pub_mlact && midi_lvl_ovr <= 127u)                 /* B1: CC7 override active -- the */
+        g = GAIN[midi_lvl_ovr];                           /* engine's OWN latch, published */
+    ci = flg_ceil & 7u;                                   /* A5 ceiling composes AFTER, */
+    if (ci && g > CEIL_Q15[ci]) g = CEIL_Q15[ci];         /* stricter wins -- the engine's */
+    if ((flg_sub & 1u) && g > CEIL_Q15[2]) g = CEIL_Q15[2];  /* own composition order verbatim */
+    {   /* the u64 product is PROVEN < 2^31 above, so the cast is lossless and the
+         * divide stays 32-BIT -- the __udivdi3 ban forbids 64-bit DIVISION, not
+         * 64-bit MULTIPLY; same discipline as the A3 nul-meter (saturate/prove in
+         * wide, divide narrow). */
+        uint64_t num = (uint64_t)st_cal_dv * 10u * g + (uint64_t)(GAIN[127] / 2u);
+        cdV = (uint32_t)num / (uint32_t)GAIN[127];
+    }
+    fx = st_fx_now();
+    if ((st_actrim & 1u) != 0u && fx < FX_LO) {           /* sub-floor only (A7 reachability) */
+        /* Bucket mapping RATIFIED BY PART-1's disclosure (gen_tables ACTRIM_Q8 comment +
+         * invariant actrim_top_reachable_sane): bucket b = (fx_x10 - 1) / 10, so bucket 0
+         * covers 0.1..1.0 Hz and the TOP SUBLOG rung 15.0 Hz (150 x10Hz) lands on bucket
+         * 14 -> factor 191/256 = -2.4 dB, exactly the disclosed live-range top. (A plain
+         * fx/10 floor would land 15.0 Hz on bucket 15 and contradict the ratified text.)
+         * fx >= 1 always in practice (SUBLOG min rung = 10 x10Hz); the guard below is
+         * belt-and-braces for fx == 0. Buckets 15..19 are monotone reserves, unreachable. */
+        b = (fx > 0u) ? (fx - 1u) / 10u : 0u;
+        if (b > 19u) b = 19u;                             /* defensive clamp */
+        cdV = (cdV * ACTRIM_Q8[b] + 128u) >> 8;
+    }
+    return cdV;
 }
 
 /* row value strings — every readout the menu can show (buffers are caller-sized >= 16) */
@@ -3406,6 +4385,118 @@ static void st_row_value(const st_row_t *row, char *buf)
         scat(buf, ui_vals[2] == 0 ? "HOUSE" : ui_vals[2] == 1 ? "GREY"
                                  : ui_vals[2] == 2 ? "MONO" : "PAPER");
         break;
+    case MFMT_KEYMAP:                                        /* B5/B6: preference name.
+                                         Buffer discipline: callers are sized >= 16, longest
+                                         string stays <= 11 chars ("ISO 1/3 OCT"). */
+        scat(buf, st_keymap == 0u ? "ANCHORS" : st_keymap == 1u ? "ISO 1/3 OCT" : "CHROMATIC");
+        break;
+    case MFMT_VRMSEST: {                                     /* B4: the live terminal-voltage
+                                         estimate. UNCAL (cal_dv == 0) is the refusal state --
+                                         the instrument NEVER guesses a number it did not calibrate
+                                         (same doctrine as the ARM-exclusion refusals). With a
+                                         calibration stored: "X.Y V", centivolts -> one decimal.
+                                         Overflow/bounds: cdV <= 6000 => "60.0 V" = 6 chars + NUL
+                                         <= 16-byte caller buffers. */
+        if (st_cal_dv == 0u) { scat(buf, "UNCAL"); break; }
+        {
+            uint32_t cdV = st_vrms_est_cdV();
+            char frac[4];
+            fmt_u(buf, cdV / 100u);
+            scat(buf, ".");
+            fmt_u(frac, (cdV / 10u) % 10u);
+            scat(buf, frac);
+            scat(buf, " V");
+        }
+        break;
+    }
+    case MFMT_CALDV: {                                       /* B4: the stored calibration,
+                                         echoed in volts ("12.3 V") so the owner reads back what
+                                         the meter said; 0 stays the honest "UNCAL". Max
+                                         "60.0 V" (the 600 dV range gate) = 6 chars + NUL. */
+        if (st_cal_dv == 0u) { scat(buf, "UNCAL"); break; }
+        {
+            char frac[4];
+            fmt_u(buf, st_cal_dv / 10u);
+            scat(buf, ".");
+            fmt_u(frac, st_cal_dv % 10u);
+            scat(buf, frac);
+            scat(buf, " V");
+        }
+        break;
+    }
+    case MFMT_ACTRM:                                         /* B4: the modeled AC-coupling
+                                         shelf toggle. The APPROXIMATION disclosure rides the
+                                         note strip (st_draw_menu_page) exactly while it is
+                                         engaged -- on-page honesty, keymap-clamp precedent. */
+        scat(buf, (st_actrim & 1u) ? "ON" : "OFF");
+        break;
+    case MFMT_SOAKPROG:                                      /* B2: the persisted soak program
+                                         preference (seat aux 2). Names only -- the machine
+                                         latches it at the ARM edge, never mid-session. */
+        scat(buf, st_soak_prog == 0 ? "LADDER" : st_soak_prog == 1 ? "NOISE" : "MIXED");
+        break;
+    case MFMT_SOAKARM:                                       /* B2: arm state. OFF/ARMED from
+                                         the session-only mailbox; the countdown row carries
+                                         the live phase detail. Buffer discipline: <= 5 chars
+                                         against >= 16-byte callers. */
+        scat(buf, (flg_soak_arm & 1u) ? "ARMED" : "OFF");
+        break;
+    case MFMT_SOAKLEFT: {                                    /* B2: live phase countdown, S.s
+                                         seconds -- the phase deadline minus now, clamped at
+                                         zero (a late render never shows negative time). IDLE
+                                         reads "IDLE"; COOL counts the programmed rest down.
+                                         Integer tenths: (ms/100)/10 formatting, no float. */
+        if (!(flg_soak_arm & 1u)) { scat(buf, "IDLE"); }
+        else {
+            uint32_t left_ms = (soak_t_next > fm1_ms) ? (soak_t_next - fm1_ms) : 0u;
+            char tmp[8];
+            /* seconds.tenths in fx10 form: whole = ms/1000, tenth = (ms/100)%10 */
+            fmt_fx10(tmp, (left_ms / 1000u) * 10u + (left_ms / 100u) % 10u);
+            if (soak_phase == SOAK_COOL) scat(buf, "R");     /* rest countdown marker */
+            scat(buf, tmp);
+            scat(buf, "s");
+        }
+        break;
+    }
+    case MFMT_SOAKCYC:                                       /* B2: completed cycles this
+                                         session (RUN->COOL->RUN counted at each resume).
+                                         Session-only by the ARM-exclusion law. */
+        fmt_u(buf, soak_cyc);
+        break;
+    case MFMT_REWARM:                                        /* B3: OFF / ARMED -- mailbox
+                                         truth (flg_rew_arm aux 11). Session-only by the
+                                         ARM-exclusion law: power loss comes back OFF. */
+        scat(buf, (flg_rew_arm & 1u) ? "ARMED" : "OFF");
+        break;
+    case MFMT_REWST:                                         /* B3: engine truth via the
+                                         published store: OFF / RUNNING / DONE. The one-shot
+                                         completes into DONE and stays there until the hand
+                                         toggles ARM off/on (re-armable by hand, disclosed). */
+        scat(buf, pub_rew_st == 2u ? "DONE" : (pub_rew_st == 1u ? "RUNNING" : "OFF"));
+        break;
+    case MFMT_REWPRG:                                        /* B3: schedule percent, UI-rate
+                                         store (pub_rew_prog). At rest the row says IDLE --
+                                         never a stale number. */
+        if (pub_rew_st == 0u) scat(buf, "IDLE");
+        else { fmt_u(buf, pub_rew_prog); scat(buf, "%"); }
+        break;
+    case MFMT_XOVARM:                                        /* A9: OFF / FILTERING --
+                                         mailbox truth at UI rate */
+        scat(buf, (flg_xov_arm & 1u) ? "FILTERING" : "OFF");
+        break;
+    case MFMT_XOVFAM: {                                      /* A9: family name from
+                                         the session cell (clamped: the UI mx gates
+                                         it; the clamp is belt-and-braces) */
+        static const char *const XF[3] = {"LR12", "LR24", "BW12"};
+        scat(buf, XF[st_xov_fam > 2u ? 2u : st_xov_fam]);
+        break;
+    }
+    case MFMT_XOVCNR:                                        /* A9: corner, Hz -- the
+                                         committed grid is the SINGLE SOURCE OF TRUTH
+                                         (XOV_CNR_X10 emitted by gen_tables) */
+        fmt_u(buf, (uint32_t)(XOV_CNR_X10[st_xov_cnr > 5u ? 5u : st_xov_cnr] / 10u));
+        scat(buf, " Hz");                          /* review-r1 unit-casing law: Hz lower-case */
+        break;
     default:
         scat(buf, row->fixval ? row->fixval : "");
         break;
@@ -3432,6 +4523,9 @@ static void ui_adjust(int32_t delta)
         P[row->aux] = (uint32_t)x;
         if (row->aux == 0) ev_post(EV_CLRF);        /* the panel wins on touch: MIDI pitch off */
         if (row->aux == 0 && wk_mode) wk_disarm();  /* TONE AT / F1 TONE edits are freq takeovers */
+        if (row->aux == 0 && (flg_soak_arm & 1u)) soak_disarm();  /* B2: same law -- a seat edit
+                                                 is the owner's hand on the freq control; BOTH
+                                                 automation masters yield (one master doctrine) */
         if (row->aux == 1) ev_post(EV_CLRL);        /* MIDI level off */
         ui_dirty = 1;
     } else if (row->kind == MRK_UI) {
@@ -3466,7 +4560,10 @@ static void ui_adjust(int32_t delta)
                    : row->aux == 2 ? flg_ceil : row->aux == 3 ? flg_pulse
                    : row->aux == 4 ? flg_pink : row->aux == 5 ? flg_sub
                    : row->aux == 6 ? flg_tri : row->aux == 7 ? flg_cta
-                   : row->aux == 8 ? flg_rest : flg_ph_arm;
+                   : row->aux == 8 ? flg_rest : row->aux == 9 ? flg_ph_arm
+                   : row->aux == 10 ? flg_soak_arm
+                   : row->aux == 11 ? flg_rew_arm
+                   : row->aux == 12 ? flg_xov_arm : flg_ph_arm;
         uint32_t mx  = row->aux == 0 ? 1u : row->aux == 1 ? 3u
                    : row->aux == 2 ? 7u : row->aux == 7 ? 11u
                    : row->aux == 8 ? 4u : 1u;
@@ -3479,6 +4576,12 @@ static void ui_adjust(int32_t delta)
             } else if (row->aux == 1) {
                 flg_band = (uint32_t)v;
                 if (v) { KN[3] = (uint8_t)BAND_SNAP[v - 1u]; P[3] = (uint32_t)BAND_SNAP[v - 1u]; }
+                /* B2 ARBITRATION: the NOISE-family soak segment COMMANDS flg_band every
+                 * sub-step -- an owner band edit while a noise segment is live is a hand
+                 * on a machine channel, so the machine yields (hand beats machine). A
+                 * ladder-segment edit does NOT collide (the mailbox is inert in SINE
+                 * zone): the owner's choice stands until the program's next noise cycle. */
+                if (v && (flg_soak_arm & 1u) && soak_noise_seg()) soak_disarm();
             } else if (row->aux == 2) {
                 flg_ceil = (uint32_t)v;
             } else if (row->aux == 3) {
@@ -3501,15 +4604,50 @@ static void ui_adjust(int32_t delta)
                     KN[0] = (uint8_t)CTA_DET[v - 1u];
                     P[0] = (uint32_t)CTA_DET[v - 1u];
                     KN[2] = 65; P[2] = 65;
+                    /* B2 ARBITRATION: member selection forces zone BURST AND snaps the freq
+                     * seat -- both are machine channels under ANY soak program, so the
+                     * machine yields (v == 0 leaves the seats untouched: no collision, no
+                     * disarm -- the band doctrine verbatim). */
+                    if (flg_soak_arm & 1u) soak_disarm();
                 }
             } else if (row->aux == 8) {
                 flg_rest = (uint32_t)v;
-            } else {
+            } else if (row->aux == 9) {
                 flg_ph_arm = (uint32_t)v;          /* aux 9: the A3 tool arm */
+            } else if (row->aux == 10) {
+                flg_soak_arm = (uint32_t)v;        /* aux 10: B2 soak arm -- APPEND-ONLY
+                                                     extension of the mailbox namespace */
+            } else if (row->aux == 11) {
+                flg_rew_arm = (uint32_t)v;         /* aux 11: B3 REW arm -- APPEND-ONLY
+                                                     extension; unlisted aux beyond 11 REFUSES
+                                                     rather than guesses (stranger-controller
+                                                     law). ARBITRATION (documented, §20.5):
+                                                     arming the measurement stimulus yields
+                                                     EVERY other sound-source machine -- one
+                                                     stimulus at a time, because a timing
+                                                     reference deconvolves against SILENCE of
+                                                     every other source. The reverse holds at
+                                                     the walker/soak arm sites (rew_release()).
+                                                     Seat edits (freq/zone/etc.) do NOT yield
+                                                     the chirp: it overlays the R leg and the
+                                                     L programme continues untouched BY DESIGN
+                                                     (the bitwise-identity witness proves it). */
+                if (v) { wk_disarm(); soak_disarm(); }
+            } else if (row->aux == 12) {
+                flg_xov_arm = (uint32_t)v;         /* aux 12: A9 crossover arm --
+                                                     APPEND-ONLY extension (namespace
+                                                     now 0..12; unlisted beyond REFUSES
+                                                     rather than guesses -- stranger-
+                                                     controller law). NO machine
+                                                     arbitration: XOV is a SHAPER, not
+                                                     a sound source -- it never owns a
+                                                     channel, so walkers/soak/REW run
+                                                     through it (documented contrast
+                                                     with aux 11, §20.6). */
             }
             ui_dirty = 1;
         }
-    } else if (row->kind == MRK_CELL && row->aux >= 3u) {
+    } else if (row->kind == MRK_CELL && (row->aux == 3u || row->aux == 4u)) {
         /* A3: the cell namespace EXTENDS past the room trio (aux 0..2 stay ROOM --
          * append-only discipline): aux 3 = phase degrees (step 1 DEGREE -- the owner's
          * 1-degree promise, mx 360), aux 4 = delay ms (step 1, mx 50). Both mirror into
@@ -3528,17 +4666,73 @@ static void ui_adjust(int32_t delta)
             if (row->aux == 3u) flg_ph_deg = (uint32_t)v;
             else flg_ph_dly_ms = (uint32_t)v;
         }
-    } else if (row->kind == MRK_CELL) {
+    } else if (row->kind == MRK_CELL && (row->aux == 5u || row->aux == 6u)) {
+        /* A9: the cell namespace EXTENDS past the phase pair (aux 0..2 room, 3..4
+         * phase -- append-only discipline): aux 5 = crossover FAMILY (mx 2:
+         * LR12/LR24/BW12), aux 6 = CORNER index (mx 5: the 40..200 Hz grid). Step 1
+         * per detent = the next member (dial-resolution law). Both mirror into the
+         * engine mailboxes; consumption is dip-gated at the envelope zero (C5/P4:
+         * a coefficient swap never lands mid-cycle). NO persistence (session input;
+         * EPOCH stays 2 -- the schema-2 record is FULL, and 3u would need its own
+         * conversation: forward guard honoured). */
+        uint16_t *cell = row->aux == 5u ? &st_xov_fam : &st_xov_cnr;
+        uint32_t mx = row->aux == 5u ? 2u : 5u;
+        int32_t v = (int32_t)*cell + delta;
+        if (v < 0) v = 0;
+        if ((uint32_t)v > mx) v = (int32_t)mx;
+        if ((uint32_t)v != *cell) {
+            *cell = (uint16_t)v;
+            if (row->aux == 5u) flg_xov_fam = (uint32_t)v;
+            else flg_xov_cnr = (uint32_t)v;
+        }
+    } else if (row->kind == MRK_CELL && row->aux <= 2u) {
         /* A6: session-only calculator cells (room dimensions). Step 5 cm per detent
          * (delta is already folded to +/-1 by the nav rule), clamped to the legal
          * room range. NO engine contact, NO persistence (documented choice: dims are
-         * session input, the flags byte is saturated, EPOCH stays 1). */
+         * session input, the flags byte is saturated, EPOCH stays 1).
+         * A9 HARDENING: this branch now binds aux <= 2 EXPLICITLY -- a stray
+         * future aux beyond the XOV pair falls through EVERY branch and
+         * refuses (stranger-controller law); it can never index st_room_cm
+         * out of bounds. Append-only discipline: aux 0..2 unchanged. */
         int32_t v = (int32_t)st_room_cm[row->aux] + delta * (int32_t)ST_ROOM_STEP;
         if (v < (int32_t)ST_ROOM_LO) v = (int32_t)ST_ROOM_LO;
         if (v > (int32_t)ST_ROOM_HI) v = (int32_t)ST_ROOM_HI;
         if ((uint32_t)v != (uint32_t)st_room_cm[row->aux]) {
             st_room_cm[row->aux] = (uint16_t)v;
             ui_dirty = 1;
+        }
+    } else if (row->kind == MRK_SEAT) {
+        /* B-WAVE schema-2 PREFERENCE SEATS (st_persist_t: keymap/cal_dv/actrim/soak_prog).
+         * Seat registry (append-only): aux 0 = st_keymap (mx 2: ANCHORS / ISO / CHROMATIC);
+         * aux 1 = st_actrim (mx 1); aux 2 = st_soak_prog (mx 2); aux 3 = st_cal_dv (mx 600,
+         * step 1 decivolt -- calibration is a once-ever act: exact meter entry beats dial
+         * comfort). Each branch writes its OWN typed seat, clamped to its legal range;
+         * consumers read the seat at their own rate (key dispatcher / estimate formatter /
+         * soak machine) -- this branch never touches audio state. Unlisted aux REFUSES
+         * rather than guesses (the stranger-controller law, applied in-menu). The settle-
+         * gated writer coalesces every edit through the SAME cadence as any other change
+         * (st_persist_same compares all four seats). */
+        int32_t v;
+        if (row->aux == 0u) {                       /* st_keymap: B5/B6 dimension */
+            v = (int32_t)st_keymap + delta;
+            if (v < 0) v = 0;
+            if (v > 2) v = 2;
+            if ((uint32_t)v != st_keymap) { st_keymap = (uint8_t)v; ui_dirty = 1; }
+        } else if (row->aux == 1u) {                /* st_actrim: B4 shelf toggle */
+            v = (int32_t)st_actrim + delta;
+            if (v < 0) v = 0;
+            if (v > 1) v = 1;
+            if ((uint32_t)v != st_actrim) { st_actrim = (uint8_t)v; ui_dirty = 1; }
+        } else if (row->aux == 2u) {                /* st_soak_prog: B2 program */
+            v = (int32_t)st_soak_prog + delta;
+            if (v < 0) v = 0;
+            if (v > 2) v = 2;
+            if ((uint32_t)v != st_soak_prog) { st_soak_prog = (uint8_t)v; ui_dirty = 1; }
+        } else if (row->aux == 3u) {                /* st_cal_dv: B4 decivolt entry */
+            v = (int32_t)st_cal_dv + delta;
+            if (v < 0) v = 0;
+            if (v > 600) v = 600;
+            if ((uint32_t)v != st_cal_dv) { st_cal_dv = (uint16_t)v; ui_dirty = 1; }
         }
     }
     /* MRK_FIX: refusal is the designed behaviour (nothing to do) */
@@ -4344,29 +5538,37 @@ static void st_glyph_align(void)
     cv_text(212, 34, &FONT_S, "100", st_tok(ST_DIM));
     cv_blit(0, 156);
 }
-static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed */
+static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed.
+                                                    B5/B6: KEYMAP made this the FOURTH row -> the
+                                                    note strip moved down 32 px and these
+                                                    thumbnails were recomposed into the freed
+                                                    18 px band @186..204 (A5/A2/A8 respace
+                                                    precedent: identity preserved, scale
+                                                    reduced -- SUBTLE ground / GRID horizon+
+                                                    rays / DUSK gradient+disc, active frame
+                                                    magenta exactly as before). */
 {
     int32_t i, x;
     uint32_t r;
-    cv_begin(240, 44, st_tok(ST_BG));
+    cv_begin(240, 18, st_tok(ST_BG));
     for (i = 0; i < 3; i++) {
         x = 40 + i * 58;
         if (i == 0) {                                    /* SUBTLE: plain ground */
-            cv_rect(x, 8, 44, 26, st_tok(ST_BG_DEEP));
+            cv_rect(x, 2, 44, 14, st_tok(ST_BG_DEEP));
         } else if (i == 1) {                             /* GRID: horizon + rays */
-            cv_line(x, 21, x + 44, 21, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 40, 100));
-            cv_line(x + 22, 8, x, 34, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
-            cv_line(x + 22, 8, x + 44, 34, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
+            cv_line(x, 9, x + 44, 9, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 40, 100));
+            cv_line(x + 22, 2, x, 16, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
+            cv_line(x + 22, 2, x + 44, 16, st_mix(st_tok(ST_CYAN), st_tok(ST_BG), 55, 100));
         } else {                                         /* DUSK + SUN: gradient sliver + disc */
-            for (r = 0; r < 26; r += 2)
-                cv_rect(x, 8 + (int32_t)r, 44, 2,
-                        st_mix(st_tok(ST_PEACH), st_tok(ST_MAGENTA), r * 100 / 26, 100));
-            st_disc(x + 22, 18, 6, st_tok(ST_SUN));
+            for (r = 0; r < 14; r += 2)
+                cv_rect(x, 2 + (int32_t)r, 44, 2,
+                        st_mix(st_tok(ST_PEACH), st_tok(ST_MAGENTA), r * 100 / 14, 100));
+            st_disc(x + 22, 9, 3, st_tok(ST_SUN));
         }
-        st_box(x - 1, 7, 46, 28,
+        st_box(x - 1, 1, 46, 16,
                (uint32_t)i == ui_vals[1] ? st_tok(ST_MAGENTA) : st_tok(ST_RULE));
     }
-    cv_blit(0, 158);
+    cv_blit(0, 186);
 }
 /* one editor row: selected = stronger magenta-tinted band (22 % — one step up from SURF's 12 %,
  * owner review r1: the old band read too faint at arm's length) + magenta tick + TEXT value;
@@ -4506,12 +5708,37 @@ static void st_draw_menu_page(void)
     if (pg->note) {
         cv_begin(240, 16, st_tok(ST_BG));
         {
-            uint32_t nw = (uint32_t)text_w(&FONT_S, pg->note);
+            /* B5/B6: when the owner reinterprets the keyboard, the note strip SPEAKS THE
+             * CONSEQUENCE (clamp disclosures -- honesty on-page, not buried in docs). Both
+             * strings stay <= 26 chars, width-audited against FONT_S ~7.5 px/char at 240 px;
+             * ALL-CAPS matches the ALIGN note precedent for technical statements. */
+            const char *note = pg->note;
+            if (ui_page == PG_DISPLAY && st_keymap == 1u) note = "16+250 LAND ON BAND EDGES";
+            if (ui_page == PG_DISPLAY && st_keymap == 2u) note = "LOW 4 NOTES CLAMP TO 20 HZ";
+            /* B4: while the modeled AC-coupling shelf is engaged, the VOLTS strip SAYS SO --
+             * the <20 Hz trim curve is a first-order 13 Hz MODEL, an approximation, never a
+             * measurement of the owner's real chain (mission honesty law; keymap-clamp
+             * precedent for state-dependent disclosures). Width-audited: 24 chars x ~7.5 px
+             * = ~180 px < 240 px canvas, same budget as the base note. */
+            if (ui_page == PG_VOLTS && (st_actrim & 1u)) note = "SUB-20HZ TRIM IS A MODEL";
+            /* B2: while the soak machine is armed, the strip discloses the CADENCE it is
+             * running (the programmed rest is part of the feature, stated on-page like the
+             * B4 model disclosure). Width-audited: 18 chars x ~7.5 px = ~135 px < 240 px. */
+            if (ui_page == PG_SOAK && (flg_soak_arm & 1u)) note = "RUN 20S - REST 10S";
+            /* B3: while the REW sweep is RUNNING the strip discloses WHERE the stimulus
+             * lives (R leg only -- the honest framing the base note carries). Width-audited:
+             * 22 chars x ~7.5 px = ~165 px < 240 px. */
+            if (ui_page == PG_REW && pub_rew_st == 1u) note = "SWEEPING RIGHT CHANNEL";
+            /* A9: while the crossover is armed the strip discloses that BOTH legs
+             * are being shaped (the topology itself lives on the LAW row). Width-
+             * audited: 19 chars x ~7.5 px = ~143 px < 240 px. */
+            if (ui_page == PG_XOV && (flg_xov_arm & 1u)) note = "FILTERING BOTH LEGS";
+            uint32_t nw = (uint32_t)text_w(&FONT_S, note);
             /* ST_MID: describing text lifted one house-gray step above DIM (owner review r1 —
              * DIM-on-BG read faint at 240 px). DIM2 stays reserved for the deliberately-muted
              * refusal signal on fixed rows. Sentence case with proper units (Hz/kHz/dB): the
              * panel voice reads calmer than ALL-CAPS shout at this size. */
-            cv_text(st_center_x(nw), 0, &FONT_S, pg->note, st_tok(ST_MID));
+            cv_text(st_center_x(nw), 0, &FONT_S, note, st_tok(ST_MID));
         }
         cv_blit(0, 34u + pg->n * 32u + 6u);
     }
@@ -4629,12 +5856,23 @@ static void app_main(void)
             flg_ceil = (rec.flags >> 3) & 7u;
             flg_pulse = (rec.flags >> 6) & 1u;      /* A2 */
             flg_pink = (rec.flags >> 7) & 1u;       /* A8 */
+            /* B-WAVE schema-2 seats land here too -- PARAMETERS ONLY, same contract:
+             * a recalled keymap/calibration/shelf/soak-preference changes what the
+             * instrument WILL do when operated, never that it IS sounding. The soak
+             * ARM is not recalled because it was never recorded (structural refusal). */
+            st_keymap = rec.keymap;
+            st_cal_dv = rec.cal_dv;
+            st_actrim = rec.actrim;
+            st_soak_prog = rec.soak_prog;
             st_persist_state = ST_P_RESTORED;
         } else {
             for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];   /* the compiled gentle defaults */
             flg_pol = 0; flg_band = 0; flg_ceil = 0; flg_pulse = 0; flg_pink = 0; /* factory: normal
                                       polarity, FULL band, ceiling OFF, traditional burst, white-ish
                                       noise (A2/A8 byte-transparent defaults) */
+            st_keymap = 0; st_cal_dv = 0; st_actrim = 0; st_soak_prog = 0;   /* B-wave factory: ANCHORS
+                                      semantics, UNCALIBRATED estimate (refuses to guess), shelf OFF,
+                                      LADDER program -- the honest starting states, every one */
             st_persist_state = (rc == 0) ? ST_P_REFUSED : ST_P_FACTORY;
         }
         st_persist_pack(&st_committed);               /* seed the settle baseline: no gratuitous first write */
@@ -4653,6 +5891,7 @@ static void app_main(void)
     for (;;) {
         uint32_t keys, down, b, rel, udown;
         static uint32_t prev_nstate = 0;          /* upper-register hold state (edge detect) */
+        static uint32_t prev_km = 0;              /* B5/B6: full-matrix hold state (relayout edge detect) */
         uint32_t nt_all = fm1_in.notes;           /* bits 0..26 = F3..G5 (full panel truth) */
         platform_poll();
 
@@ -4660,6 +5899,35 @@ static void app_main(void)
           for (j = 0; j < NKEYS; j++) if (nt_all >> KB[j] & 1u) keys |= 1u << j; }
         down = keys & ~prev;
         prev = keys;
+        if (st_keymap != 0u) {
+            /* ---- B5/B6 RELAYOUT MODES (KEYMAP preference dimension, schema-2 seat) ----
+             * ISO(1)/CHROMATIC(2) claim the FULL 27-key matrix as ABSOLUTE frequency
+             * selectors: each rising edge snaps KN[0]/P[0] to the committed detent table
+             * through the SAME glide-mediated channel the upper-register anchors use
+             * (C5: nothing is ever stepped into the audio path), posts EV_CLRF (the
+             * ladder wins on touch, anchor precedent) and yields any walker (hand beats
+             * machine, encoder-drain law). Redundant neighbouring keys (shared ISO
+             * centres, disclosed) repeat their landing -- deterministic, idempotent per
+             * edge. The shipped ANCHORS grammar runs byte-identical whenever the
+             * preference is 0: the frozen hello.wav contract lives entirely inside the
+             * else branch below (drift-guarded in tests/test_bwave_features.py::KeymapPref).
+             * Out-of-band landings clamp to the band edge and the note strip SPEAKS IT
+             * (dynamic-note precedent, TONE advice line). */
+            uint32_t rise27 = nt_all & ~prev_km;
+            prev_km = nt_all;
+            for (k = 0; k < 27u; k++)
+                if (rise27 >> k & 1u) {
+                    uint8_t det = (uint8_t)(st_keymap == 1u ? KM_ISO_DET[k] : KM_CHR_DET[k]);
+                    KN[0] = det;
+                    P[0] = (uint32_t)det;
+                    ev_post(EV_CLRF);
+                    force_repaint = 1;
+                }
+            if (rise27 && wk_mode) wk_disarm();
+            if (rise27) soak_yield_if_armed();   /* B2: full-matrix hand yield via the
+                                                 * guarded helper (channel discipline) */
+        } else {
+            /* the shipped ANCHORS grammar, VERBATIM below (frozen WAV-sha contract) */
         for (k = 0; k < NKEYS; k++)
             if (down >> k & 1u) ev_post(k);       /* the nudge goes to the ISR, which owns trim (UNCHANGED) */
 
@@ -4684,11 +5952,20 @@ static void app_main(void)
           if (udown & 32u){ int32_t x = (int32_t)KN[3] - 1; KN[3] = (uint8_t)(x < 0 ? 0 : x); P[3] = KN[3]; force_repaint = 1; } /* context step down  */
           if (udown & 64u){ int32_t x = (int32_t)KN[3] + 1; KN[3] = (uint8_t)(x > 127 ? 127 : x); P[3] = KN[3]; force_repaint = 1; } /* context step up */
         }
+        }   /* end ANCHORS-mode frozen grammar (B5/B6 relayout branches take precedence above) */
 
         b = fm1_input_edges(&rel);
-        if (b & (1u << BTN_PLAY)) ev_post(EV_PLAY);    /* trigger / stop — everywhere, menu or not */
-        if (b & (1u << BTN_HOME)) { ev_post(EV_HOME); wk_disarm(); } /* silence-with-fade — global;
-                                            the walk dies with it (global law, no exceptions) */
+        if (b & (1u << BTN_PLAY)) { ev_post(EV_PLAY);
+            /* B2 ARBITRATION: an explicit PLAY press is owner transport intent -- it
+             * disarms the soak machine too (stop-during-run yields via the engine-stop
+             * grace path as well; this edge also covers stop-during-COOL, where the
+             * engine is silent BY DESIGN and the grace path cannot see it). Hand beats
+             * machine, deterministically, at the earliest possible pass. */
+            if (flg_soak_arm & 1u) soak_disarm(); }    /* trigger / stop — everywhere, menu or not */
+        if (b & (1u << BTN_HOME)) { ev_post(EV_HOME); wk_disarm(); soak_disarm(); rew_release(); } /* silence-with-fade — global;
+                                            the walk AND the soak machine AND the REW stimulus die with it
+                                            (global law, no exceptions -- an unattended automation or a
+                                            measurement burst must never outlive an explicit owner stop) */
         if (b & (1u << BTN_SEL)) {                     /* the ONE menu key: sound keeps running */
             menu_on = (uint8_t)(menu_on ? 0u : 1u);
             st_roll_snap();                            /* page change snaps the readout (c.3 rule) */
@@ -4743,10 +6020,17 @@ static void app_main(void)
              * continuously WHILE playing is not written until the instrument goes silent. */
             st_persist_force = 1;
         }
-        if ((b & (1u << BTN_ARP)) && !(b & (1u << BTN_HOME))) wk_arm(2); /* P1b LIVE: arpeggiated
+        if ((b & (1u << BTN_ARP)) && !(b & (1u << BTN_HOME))) {
+            if (flg_soak_arm & 1u) soak_disarm();   /* ARBITRATION: hand beats machine -- arming a
+                                                       walker while the soak is armed yields the
+                                                       soak FIRST (last hand action wins, symmetric
+                                                       with the soak arm edge yielding walkers) */
+            wk_arm(2); }                            /* P1b LIVE: arpeggiated
                                             figure over the rungs (HOME in the same pass wins --
                                             global law, no resurrection via a queued EV_PLAY) */
-        if ((b & (1u << BTN_SEQ)) && !(b & (1u << BTN_HOME))) wk_arm(1); /* P1b LIVE: the drop
+        if ((b & (1u << BTN_SEQ)) && !(b & (1u << BTN_HOME))) {
+            if (flg_soak_arm & 1u) soak_disarm();   /* same arbitration, verbatim */
+            wk_arm(1); }                            /* P1b LIVE: the drop
                                             ladder 120 -> 20 Hz, dwell per rung, chase-marked */
         /* Intentionally-unused buttons (documented rationale in TECHNICAL.md §buttons):
          * BTN_ENV(4):   envelope editing parked per owner masterplan ratification pending
@@ -4799,6 +6083,14 @@ static void app_main(void)
                     if (k == 0 && wk_mode) wk_disarm();   /* hand beats machine: a freq-knob turn
                                                              cancels the walk (the owner's own edit
                                                              then applies on top, glide-mediated) */
+                    if (k == 0 && (flg_soak_arm & 1u)) soak_disarm();  /* B2: same law, verbatim --
+                                                     a freq-knob turn during a soak session is owner
+                                                     intent to take over; the machine yields at once */
+                    if (k == 2 && (flg_soak_arm & 1u)) soak_disarm();  /* B2: KNOB3 is the ZONE seat --
+                                                     both machine families command it (SINE or NOISE),
+                                                     so a zone-knob turn is likewise a hand on a
+                                                     machine channel. The walk's zone-drift disarm is
+                                                     the precedent extended to the soak. */
                     int32_t x = (int32_t)KN[k] + e_;   /* fixed 1-detent = 1 unit: deterministic
                                                            for measurement (README deviation note);
                                                            TWOOP's velocity scaling deliberately absent */
@@ -4839,12 +6131,60 @@ static void app_main(void)
             }
         }
 
+        /* ---- B2 SOAK machine step (doctrine at soak_tick above). ONE call site, main-loop
+         * only, AFTER the walker block so an armed walk disarms cleanly on the same pass if
+         * arbitration fired; wall-clock gated, zero blocking work -- platform_poll() has
+         * already fed the watchdog this iteration, so the idle path can NEVER be starved
+         * (mission law). `keys` is the held-key bitmap: takeover source #1, verbatim. */
+        soak_tick(keys);
+
 #ifndef SUBTEST_NO_MIDI
-        /* EXPERIMENTAL USB-MIDI trigger (masterplan D3 default = keep, marked experimental):
-         * unchanged from v0.1 — note-on folds the note into 20..200 Hz and triggers; CC7 = level.
-         * The host acceptance script NEVER exercises this path; the guard lets a build strip it.
-         * Concurrency: the main loop writes ONLY the mailboxes and posts events; the override
-         * flags live in ISR-owned state and flip on event drain. */
+        /* ---- B1 MIDI REMOTE CONTROL (owner-unparked candidate; the documented CC map).
+         * CONSUMPTION LAW: midi_get is called HERE, in the main loop, and NOWHERE else --
+         * never in ISR context (the platform polls the TRS jack at 2 kHz into a queue;
+         * the app drains it at its own pace). Both REAL transports feed this ONE
+         * dispatcher: USB-MIDI (class-compliant) and the TRS MIDI IN jack. There is NO
+         * BLE MIDI on this platform and none is attempted anywhere (masterplan F3 law).
+         * OMNI-CHANNEL by design: a single-purpose instrument answers whatever the
+         * listening position sends (documented deviation from multi-client practice;
+         * rationale in TECHNICAL.md §B1).
+         *
+         * CC MAP (ratified set; append-only discipline -- unknown CCs are IGNORED,
+         * never guessed at, so a stranger's controller cannot mutate state by accident):
+         *   CC 7  LEVEL     0..127 -> master-gain override that RIDES THE GLIDE (C5:
+         *                   midi_lvl_ovr -> g_lvl_tgt slew; any panel touch cancels it
+         *                   via EV_CLRL). Pre-existing v0.1 path, PROMOTED to documented.
+         *   CC 20 FREQ DN   one detent down per message (fold law: magnitude never
+         *                   stacks; a held key delivering repeats = repeated steps).
+         *   CC 21 FREQ UP   one detent up per message. Both walk the canonical KN[0]/P[0]
+         *                   seat the encoder walks -> the engine's increment glide carries
+         *                   every transition (C5), the walker yields (hand beats machine,
+         *                   encoder-drain precedent), and the ladder wins over any stale
+         *                   note override (EV_CLRF, panel-touch semantics verbatim).
+         *   CC 22 INVERT    TOGGLE polarity/invert -- never absolute, so one momentary
+         *                   switch from the couch flips A/B. Writes the ONE canonical
+         *                   mailbox flg_pol that the POLARITY and PHASE pages share (no
+         *                   divergence possible); the engine crossfades pol_g through
+         *                   zero at block rate (C5) and the persist writer settles it
+         *                   like any other setup change.
+         *   CC 23 MUTE      d2 >= 64 -> mute request; d2 < 64 -> resume. "Instant" in
+         *                   the MUSICAL sense only: the ISR answer is a bounded release
+         *                   ramp to EXACT zero (P4 law -- a zero-delay cut would be a
+         *                   click source and this instrument has none), resume is the
+         *                   attack-ramp re-entry from silence. The walker keeps its
+         *                   schedule through a mute (transport state is independent of
+         *                   automation state; documented, not coupled).
+         *   CC 24 PAGE      d2 % NPAGES -> jump the menu to that page and OPEN it (a
+         *                   remote jump that is invisible is useless; sound keeps
+         *                   running -- house law). Cursor resets and the readout snaps
+         *                   exactly like the SEL page-change rule. Modulo the LIVE
+         *                   enum: this job can never strand on a stale page count.
+         *   note-on (vel>0) the pre-existing experimental trigger, UNCHANGED: folds the
+         *                   note into the band by octave shifts and re-triggers.
+         * Concurrency: every job writes MAIN-LOOP-owned state only (canonical KN/P
+         * seats, setup mailboxes, UI vars) or posts event-ring codes -- byte-identical
+         * discipline to the panel handlers above. Zero ISR-path pixel/LED writes;
+         * audio precedence untouched (the ISR knows nothing this block exists). */
         {
             uint8_t st_, d1, d2;
             while (midi_get(&st_, &d1, &d2)) {
@@ -4855,9 +6195,39 @@ static void app_main(void)
                     while (inc_ < INC_MIN) inc_ <<= 1;
                     midi_inc_ovr = inc_;
                     ev_post(EV_MNOTE);
-                } else if (type == 0xB0u && d1 == 7u) {
-                    midi_lvl_ovr = d2 & 127u;
-                    ev_post(EV_MCC);
+                } else if (type == 0xB0u) {
+                    if (d1 == 7u) {                            /* LEVEL: rides the glide */
+                        midi_lvl_ovr = d2 & 127u;
+                        ev_post(EV_MCC);
+                    } else if (d1 == 20u || d1 == 21u) {       /* FREQ STEP ±1 detent   */
+                        int32_t x = (int32_t)KN[0] + (d1 == 21u ? 1 : -1);
+                        if (x < 0) x = 0;
+                        if (x > 127) x = 127;
+                        if ((uint32_t)x != KN[0]) {
+                            if (wk_mode) wk_disarm();          /* hand beats machine    */
+                            if (flg_soak_arm & 1u) soak_disarm();  /* B2: a remote freq step
+                                                                      is owner intent too -- the
+                                                                      soak machine yields (the
+                                                                      panel-knob precedent above,
+                                                                      extended to the wire) */
+                            KN[0] = (uint8_t)x;
+                            P[0] = (uint32_t)x;                /* glide-mediated (C5)   */
+                            ev_post(EV_CLRF);                  /* the ladder wins on touch */
+                            force_repaint = 1;
+                        }
+                    } else if (d1 == 22u) {                    /* INVERT: toggle, never absolute */
+                        flg_pol = flg_pol ? 0u : 1u;
+                        force_repaint = 1;
+                    } else if (d1 == 23u) {                    /* MUTE / RESUME         */
+                        ev_post((d2 >= 64u) ? EV_MMUTE : EV_MRESUME);
+                    } else if (d1 == 24u) {                    /* PAGE: modulo the LIVE enum */
+                        ui_page = (uint8_t)(d2 % NPAGES);
+                        ui_cur = 0;
+                        menu_on = 1;                           /* the jump SHOWS       */
+                        st_roll_snap();                        /* c.3 rule, SEL parity */
+                        force_repaint = 1;
+                    }
+                    /* unknown CC: ignored -- no silent state changes (above) */
                 }
             }
         }
@@ -4900,9 +6270,37 @@ static void app_main(void)
                                        : pub_sw * 27u / 1000u;
                 if (idx > 26u) idx = 26u;
                 for (i = 0; i < 27u; i++) fm1_led_key(KEY_LED(14u + i), (int)(i == idx));
-            } else {
+            } else if (st_keymap == 0u) {
                 for (i = 0; i < NKEYS; i++)                    /* the held white keys light under the fingers */
                     fm1_led_key(KEY_LED(KB[i]), (int)(keys >> i & 1u));
+            } else {
+                /* B5/B6 relayout modes claim the FULL 27-key matrix (full-surface rule):
+                 * bright lane = pressed keys (<=27 writes, chase arbitration UNTOUCHED --
+                 * this branch only runs when NOT chasing). Glow lane (separate mono layer,
+                 * NON-RGB owner law): the ACTIVE-BAND indicator dims every key sharing the
+                 * sounding frequency's neighbourhood -- nearest ISO centre (mode 1, bounded
+                 * scan of KM_ISO_CENT) or octave group (mode 2, KM_GRP_LO thresholds).
+                 * Budget: <=27 bright + <=27 glow per pass ONLY while a relayout mode is
+                 * active; ANCHORS mode writes zero key-glows (SEL landmark only -- shipped
+                 * behaviour byte-identical). Held keys suppress their own glow (bright wins
+                 * the cell; the glow means 'band-mate at rest'). */
+                uint32_t fx = st_fx_now(), grp = 0u, bnd = 0u, best = 0x7FFFFFFFu, j;
+                if (st_keymap == 1u) {
+                    for (j = 0; j < 13u; j++) {
+                        uint32_t d = fx > KM_ISO_CENT[j] ? fx - KM_ISO_CENT[j]
+                                                         : KM_ISO_CENT[j] - fx;
+                        if (d < best) { best = d; bnd = j; }
+                    }
+                } else {
+                    grp = fx >= KM_GRP_LO[2] ? 2u : fx >= KM_GRP_LO[1] ? 1u : 0u;
+                }
+                for (i = 0; i < 27u; i++) {
+                    int held = (int)(nt_all >> i & 1u);
+                    fm1_led_key(KEY_LED(14u + i), held);
+                    int mate = st_keymap == 1u ? (KM_ISO_BAND[i] == bnd)
+                                               : ((i / 12u) == grp);
+                    fm1_led_key_glow(KEY_LED(14u + i), (int)(mate && !held));
+                }
             }
             /* Menu landmark: SEL glows on the dim layer while the menu is open -- a capability-honest
              * "you are in the menu" beacon. FM-1 rows render on-screen and the matrix carries no
@@ -5031,10 +6429,21 @@ static void app_main(void)
          * host because every gate derives from fm1_ms). P1: the TONE page joins the cadence
          * WHILE A TONE RUNS — its R6 advice line keys to the sounding frequency, and trim /
          * MIDI / anchor changes do not dirty the UI themselves, so the poll keeps the guidance
-         * honest against what the owner actually hears. */
+         * honest against what the owner actually hears. B4: the VOLTS page joins the SAME
+         * cadence while running -- its estimate keys to pub_inc (frequency -> shelf bucket)
+         * and to the CC7 level latch, neither of which dirties the UI by itself. */
         if (menu_on && (ui_page == PG_SWEEP || ui_page == PG_BURST || wk_mode ||
                         (ui_page == PG_TONE && (pub_state & 1u)) ||
-                        (ui_page == PG_ALIGN && (flg_ph_arm & 1u))) &&
+                        (ui_page == PG_ALIGN && (flg_ph_arm & 1u)) ||
+                        (ui_page == PG_VOLTS && (pub_state & 1u)) ||
+                        /* B2: the SOAK page's countdown row keys to the machine's phase
+                         * deadlines, which do not dirty the UI by themselves -- same 100 ms
+                         * cadence while ARMED (IDLE shows the static "IDLE" readout). */
+                        (ui_page == PG_SOAK && (flg_soak_arm & 1u)) ||
+                        /* B3: the REW page's STATE/PROG rows key to engine publishes that do
+                         * not dirty the UI themselves -- same 100 ms cadence while RUNNING or
+                         * DONE (OFF shows the static readouts). */
+                        (ui_page == PG_REW && pub_rew_st != 0u)) &&
             fm1_ms - t_menu_poll >= 100u) {
             t_menu_poll = fm1_ms;
             ui_dirty = 1;

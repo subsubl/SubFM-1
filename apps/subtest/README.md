@@ -93,15 +93,16 @@ set should: no surprises, no menus in the way):
 |---|---|
 | **KNOB 1** | Move the cursor between rows |
 | **KNOB 2** | Change the selected row — every tiny turn moves it one step |
-| **KNOB 3 / KNOB 4** | Page forward / page back through the sixteen pages |
+| **KNOB 3 / KNOB 4** | Page forward / page back through the pages |
 | **PLAY / HOME / keys** | Keep working exactly as above — the menu is a layer, not a cage |
 
 The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, **SWEEP**,
 **BURST**, **NOISE**, **IMD** (one editing page per voice, with the numbers spelled out),
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
 the identity string to quote when you ask for help) — plus the working guides **POLARITY**,
-**PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, the **CTA** packet bench, and the
-**ALIGN** phase tool (all below).
+**PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, the **CTA** packet bench, the
+**ALIGN** phase tool, the **VOLTS** estimate readout, the **SOAK** endurance runner, the
+**REW** measurement-sweep bench, and the **XOV** crossover sandbox (all below).
 
 **ROOM — what does my room want?** Dial your listening room's length, width and height
 (one detent = five centimetres, two to ten metres) and the page answers with the three
@@ -151,6 +152,79 @@ getting a feel — the page says plainly that it isn't a certification lab — a
 other guide settings it lives only until the power goes off, so nothing surprising ever
 comes back on its own.
 
+**VOLTS — how loud is it, really?** Decibels are relative; volts are the thing your
+speaker actually sees. The VOLTS page gives you both, side by side: the exact level
+number you commanded, and an estimate of the terminal voltage, in volts. It works by
+trust, once: play the 50 Hz reference tone at full level, put a multimeter on your
+speaker terminals, read the voltage, and type that number into the CAL row (one step per
+detent, up to 60.0 V). From then on the ESTIMATE row scales your calibration by the level
+you're commanding — turn the level down and the estimate follows, honestly, because the
+two numbers are linked by your own measurement, not by a guess. Until you've entered a
+calibration the estimate refuses to invent one: it says UNCAL, and means it. Two honest
+limits, printed where you can see them: the estimate describes the level you COMMANDED,
+not an oscilloscope trace of every transient — and the AC TRIM row, when you switch it on,
+applies a model of what happens to very low frequencies below 20 Hz through a coupling
+network. That curve is an approximation of a typical corner, not a measurement of your
+particular system; while the trim is on, the note strip says so. Your meter always wins.
+
+**SOAK — let it run itself.** Some checks are about endurance, not instant reads: does
+the box stay composed over twenty minutes, how does it sound after it's warm? The SOAK
+page arms a machine that runs stimulus cycles for you — twenty seconds of tone, then a
+ten-second programmed rest, then the next cycle, around the clock until you act. Pick
+the program first (LADDER walks the classic drop ladder 120→80→60→40→30→20 Hz and back;
+NOISE sweeps the four band presets; MIXED alternates them cycle by cycle), then turn the
+ARM row on. The screen counts each phase down for you, ticks the completed cycles, and
+says plainly what the rhythm is while it runs. The rests are the feature, not a pause in
+it: they give the driver a break and keep an unattended session gentle. Two habits are
+built in for safety. First, any hand beats the machine — touch a key, turn the frequency
+or voice knob, press PLAY or HOME, or arm ARP/SEQ, and the soak yields instantly, with
+your edit applied on top; nothing ever fights you for the knobs. Second, power loss comes
+back OFF: the program choice is remembered, but a running session never resumes by
+itself after a reboot — a loud automation must be asked for, every time. On battery
+planning [E]: at the default gentle level expect hours of runtime on a full charge of
+the kind of pack this class of device carries (~2000 mAh-class); long unattended
+sessions are fine, but the honest number depends on your level and your speaker's draw,
+so treat any figure you hear elsewhere as an estimate until your own meter says
+otherwise. ([E] marks planning estimates, not measurements — same honesty rule as the
+VOLTS page.)
+
+**REW — hand the timing to the software you trust.** Some jobs want a real analyzer:
+walk the band from low to high and let your room-correction software draw the curve.
+Arm the REW page and the instrument plays one smooth logarithmic sweep, 20 to 200 Hz
+over four seconds, exactly once — through the right channel only. Your left channel
+keeps sounding whatever you had running, completely untouched: we didn't just promise
+that, we proved it by recording the same performance twice — once with the sweep armed,
+once never armed — and showing the two left channels match sample for sample, every
+sample. An honest word about this page's niche: without an external analysis workflow
+(a calibrated microphone and room software beside you), it's a fancy tone exercise —
+it earns its keep exactly when you have that workflow, and stays quiet about anything
+else. The screen answers while it works: the ARM row takes the command (turn the adjust
+knob up to arm it, back down to stop — any hand beats the machine, instantly), STATE
+moves RUNNING → DONE on its own, PROG counts up and never lies (it settles at 100% the
+moment the sweep finishes), and SPAN prints the band. While sound sweeps, the note
+strip says plainly *SWEEPING RIGHT CHANNEL* — you always know which side is working.
+Power loss comes back OFF: a one-shot measurement burst is something you ask for, every
+time. And the panel lamps stay their honest monochrome selves — brightness and motion
+only, never a colour they can't make.
+
+**XOV — shape the bass instead of measuring it.** Every other page here listens; this one
+*plays*. Arm the XOV page and the two outputs split into a classic crossover pair: the
+left speaker keeps the lows and rolls off the highs, the right does the opposite, and the
+two curves complement each other across the corner you choose — 40 to 200 Hz, six spots,
+one detent per step. Three filter families to pick from (LR12 for a gentle single-stage
+slope, LR24 for the steep house classic, BW12 for a mid slope), and the page prints its
+own rule so you never have to remember it: LP LEFT - HP RIGHT. Changes land smoothly,
+never mid-cycle — flip the family or walk the corner while a tone plays and the swap
+rides the zero crossing, the same no-click discipline as everything else here. While it's
+arming, the note strip says FILTERING BOTH LEGS, so you always know the sound you hear is
+the shaped one. Same honesty law as the rest of the working pages: power loss comes back
+OFF — a shaper is something you ask for, every time — and the numbers you hear are the
+numbers the offline design tables promise, because the instrument runs the published
+integer coefficients, nothing guessed at run time. An honest word on the niche: this page
+is for *shaping by ear* — pairing it with an external analyzer turns it into a genuine
+crossover workbench, and on its own it's still a very good way to hear what a corner
+frequency does to a room.
+
 Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
 with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the
 sweep has travelled (SWEEP), how many cycles of the burst have gone by (BURST), where
@@ -193,6 +267,44 @@ Two things worth knowing about the menu:
   badge. The probe is only a probe if its balance never changes — a variable ratio would
   hide exactly the strain you came to hear.
 
+## Playing from the listening position
+
+If your computer or pedalboard speaks MIDI, SUBTEST answers over **USB** or the
+**3.5 mm TRS MIDI input** — either wire, same behaviour. There is no wireless on
+this instrument, by design. Every remote job does exactly what the matching panel
+control does, with the same smooth fades; nothing ever jumps.
+
+| From your controller | What it does here |
+| --- | --- |
+| Any note (velocity > 0) | Plays that pitch, folded into the sub range, and starts the tone |
+| Volume slider (controller 7) | Output level, eased in — the same glide as the LEVEL knob |
+| Controller 20 / 21 | Step the frequency down / up, one click per message |
+| Controller 22 | Flip polarity (phase) — tap once to flip, again to flip back |
+| Controller 23 (64–127) | Instant quiet; (0–63) brings the tone back at the same pitch and level |
+| Controller 24 | Jump the screen to that menu page — the sound never stops |
+
+Anything else your controller sends is ignored, so a stranger's gear can't scramble
+your settings by accident. The screen keeps showing what the PANEL says; if you then
+touch a knob, the panel wins and the remote override steps aside.
+
+## Choosing how the keys behave
+
+Under **DISPLAY → KEYMAP** the panel keys can work three ways — pick one and it is
+remembered for next time:
+
+- **Anchors** (the factory way): low keys pull the tone down, high keys push it up,
+  one press at a time — the way this instrument has always behaved.
+- **ISO bands**: every key jumps straight to a standard one-third-octave centre,
+  16 Hz to 250 Hz, so you can land exactly on the bands your analyser shows. The
+  two centres outside this instrument's voice (16 and 250 Hz) rest at its edges —
+  the screen tells you so while this mode is chosen.
+- **Chromatic notes**: every key plays one fixed sub-bass note, from C0 up to D2 —
+  walk the keys to find the notes that make your room ring. The four lowest notes
+  rest at the bottom of the range; the screen says so too.
+
+While a relayout mode is active, the keys beneath your fingers light up, and the
+dim companion light shows which neighbours share the band you're hunting in.
+
 ## The two little speakers
 
 They're not decoration — they're a picture of the sound, drawn in three languages at once
@@ -233,10 +345,12 @@ an airport flip-board and land together. Mid-flight and landed:
 
 ![Rolling digits caught mid-roll — places staggered, old digits exiting upward](docs/screens/roll-midflight.png)
 
-*(The full gallery lives in [`docs/screens/`](docs/screens/) — nineteen renders covering
-every menu page, both opt-in backdrops, the accessibility palette, the animation-off
-equivalence and the six-frame speaker proof sequence above. Every number quoted anywhere in
-this project is re-measurable from the committed files with `scripts/pxaudit.py`.)*
+*(The full gallery lives in [`docs/screens/`](docs/screens/) — thirty-one renders covering
+every menu page (including the VOLTS estimate readout, the SOAK endurance runner, the REW
+measurement bench and the XOV crossover sandbox), both opt-in backdrops, the accessibility
+palette, the animation-off equivalence and the six-frame speaker proof sequence above.
+Every number quoted anywhere in this project is re-measurable from the committed files
+with `scripts/pxaudit.py`.)*
 
 ## The guided check-ups
 

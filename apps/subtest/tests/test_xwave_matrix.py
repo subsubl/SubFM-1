@@ -39,7 +39,14 @@ NP = 4                                     # knobs: freq / level / pattern / con
 NPAGES = 12
 PAGE_ROWS = {0: 0, 1: 2, 2: 1, 3: 1, 4: 2, 5: 4, 6: 3, 7: 0,
              8: 4, 9: 4, 10: 4, 11: 4}   # PAGES[].n in order (NOISE gained the BAND row)
-ST_PERSIST_EPOCH = 1
+# B-WAVE schema-2: the epoch is parsed LIVE from source (frozen-literal trap law).
+# The bump 1 -> 2 is mission-directed work (B4 calibration / B5-B6 keymap / B2 soak
+# preference seats; the flags byte was schema-saturated by A8). The mirror follows
+# the source; test_epoch_constant_and_diagnostic_strings_in_source STILL pins the
+# literal so every future bump forces an explicit conversation. Note: PAGE_ROWS/NPAGES
+# above are the X-WAVE-era historical snapshot (12 pages); the live enum truth is
+# parsed in tests/test_bwave_features.py::parse_page_enum (append-only anchors asserted).
+ST_PERSIST_EPOCH = int(re.search(r"#define ST_PERSIST_EPOCH\s+(\d+)u", APPC).group(1))
 ST_PERSIST_SETTLE_MS = 2000
 
 
@@ -170,9 +177,10 @@ class PersistenceContract(unittest.TestCase):
     """
 
     def _rec(self, epoch=ST_PERSIST_EPOCH, kn=(61, 100, 10, 64), ui_page=0, ui_cur=0,
-             ui_vals=(1, 0, 0), flags=0):
+             ui_vals=(1, 0, 0), flags=0, keymap=0, cal_dv=0, actrim=0, soak_prog=0):
         return {"epoch": epoch, "kn": list(kn), "ui_page": ui_page, "ui_cur": ui_cur,
-                "ui_vals": list(ui_vals), "flags": flags}
+                "ui_vals": list(ui_vals), "flags": flags,
+                "keymap": keymap, "cal_dv": cal_dv, "actrim": actrim, "soak_prog": soak_prog}
 
     def _valid(self, r):
         """Mirror of st_persist_valid() -- the refusal truth table."""
@@ -196,9 +204,20 @@ class PersistenceContract(unittest.TestCase):
             return False
         if r["ui_vals"][2] > 3:
             return False
+        # B-WAVE schema-2 range layer (refusal layer 3): mirrors st_persist_valid()'s
+        # new-field gates exactly (exhaustive proofs live in test_bwave_features.py).
+        if r.get("keymap", 0) > 2:
+            return False                  # ANCHORS / ISO / CHROMATIC
+        if r.get("cal_dv", 0) > 600:
+            return False                  # decivolts, 60.0 V ceiling
+        if r.get("actrim", 0) > 1:
+            return False                  # shelf OFF / ON
+        if r.get("soak_prog", 0) > 2:
+            return False                  # LADDER / NOISE / MIXED
         if r.get("flags", 0) > 0x07:      # P1: bits 3-7 must be zero (band <= 3, pol <= 1)
-            return False
-        return True
+            return False                  # NOTE: historical P1-era lens kept self-consistent;
+        return True                       # the LIVE app.c saturates the flags byte (A8 doctrine,
+                                          # canonical truth in tests/test_adopt_features.py)
 
     def test_default_record_is_valid(self):
         self.assertTrue(self._valid(self._rec()))
@@ -249,10 +268,12 @@ class PersistenceContract(unittest.TestCase):
                 self.assertLessEqual(f, 0x07)                   # nothing spills into future bits
 
     def test_record_fits_sector_payload(self):
-        """14 defined bytes (16 with struct alignment) << SECTOR_MAX (4084): persistence never
-        approaches the sector limit."""
-        size = 4 + NP + 1 + 1 + 3 + 1                                # epoch,kn,page,cur,vals,flags
-        self.assertEqual(size, 14)
+        """Schema-2 record: 19 defined bytes (20 with struct alignment -- u32 epoch leads,
+        cal_dv 2-byte aligned) << SECTOR_MAX (4084). B-wave appended four fields AFTER
+        flags (old offsets never move within schema 2); wear math untouched: one erase per
+        write regardless of payload size, and the settle+silenGed cadence is unchanged."""
+        size = 4 + NP + 1 + 1 + 3 + 1 + 1 + 2 + 1 + 1   # epoch,kn,page,cur,vals,flags,keymap,cal_dv,actrim,soak_prog
+        self.assertEqual(size, 19)
         self.assertLess(size, 4096 - 12)
 
     def test_settle_wear_arithmetic(self):
@@ -270,7 +291,10 @@ class PersistenceContract(unittest.TestCase):
                            "realistic wear should outlive five years")
 
     def test_epoch_constant_and_diagnostic_strings_in_source(self):
-        self.assertIn("#define ST_PERSIST_EPOCH   1u", APPC)
+        # B-WAVE: the pin moved 1u -> 2u ON PURPOSE (owner mission directive: struct
+        # extension via EPOCH bump + old-record migration refusal + wear-math upkeep).
+        # The literal stays pinned so the NEXT bump also forces an explicit conversation.
+        self.assertIn("#define ST_PERSIST_EPOCH   2u", APPC)
         self.assertIn("#define ST_PERSIST_SETTLE_MS 2000u", APPC)
         for s in ("SETUP RESTORED", "SAVED DATA UNREADABLE", "FACTORY DEFAULTS"):
             self.assertIn('"%s"' % s, APPC, "INFO diagnostic string %r missing" % s)

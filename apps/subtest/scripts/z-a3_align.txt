@@ -14,7 +14,17 @@
 #    5600 shot A   MAIN page, tone running (unarmed baseline for the suite)
 #    6000 btn 8    HOME -- linear fade to exact zero (isolation; probe checks tails)
 #    7200 btn 3    menu OPEN   (toggle 1: closed->open)
-#    7600 enc 5 -1 BACKWARD WRAP hop: page 0 -> 15 (ALIGN) -- append-order law, exercised
+#    7300 enc 5 -1 BACKWARD WRAP hop #1: page 0 -> 18 (REW, the B3-appended tail)
+#    7500 enc 5 -1 BACKWARD WRAP hop #2: page 18 -> 17 (SOAK)
+#    7700 enc 5 -1 BACKWARD WRAP hop #3: page 17 -> 16 (VOLTS)
+#    7900 enc 5 -1 BACKWARD WRAP hop #4: page 16 -> 15 (ALIGN) -- the append-only law
+#                  exercised LIVE four times: MAIN's backwards neighbour IS the newest tail
+#                  slot, so reaching ALIGN now takes FOUR spaced single detents (B3 AUDIT
+#                  2026-12-24: THREE hops carried it when SOAK was the tail; two when VOLTS
+#                  was; the hop count grows with the tail -- the z-a4 precedent, one grow
+#                  later). Every audio timestamp below is UNCHANGED: navigation is
+#                  audio-neutral, so the recorded WAV golden is invariant across this
+#                  re-derivation (verified at delivery).
 #    8000 shot B   ALIGN defaults: TOOL OFF / OFFSET 0 deg / DELAY 0 ms; bar FULL (honest
 #                  "identical legs, nothing cancelling"); strip "0 MS = 0.00 M = 0.0 FT"
 #    8600 enc 3 1  arm TOOL (row 0 flag) while STOPPED -> silent latch, flg_ph_arm=1
@@ -43,8 +53,18 @@
 5600 shot A-main-unarmed
 6000 btn 8
 7200 btn 3
-7600 enc 5 -1
-8000 shot B-align-defaults
+7300 enc 5 -1
+7500 enc 5 -1
+7700 enc 5 -1
+7900 enc 5 -1
+8100 enc 5 -1                 # A9 AUDIT: hop #5 added (0 -> 19 XOV -> 18 REW -> 17 SOAK -> 16
+                              #   VOLTS -> 15 ALIGN) when PG_XOV(19) appended -- the five-hop
+                              #   backward-wrap chain, re-derived in the SAME commit as the enum
+                              #   grow. Navigation is AUDIO-NEUTRAL: WAV golden invariant.
+8300 shot B-align-defaults    # A9 re-time: 8000 -> 8300 so the frame captures the page AFTER the
+                              #   fifth hop lands (shots are counted, not timed; no probe window
+                              #   keys this stamp -- the armed-trigger 8600 and everything audio
+                              #   downstream are UNTOUCHED)
 8600 enc 3 1
 9000 shot C-tool-armed
 9400 enc 2 1

@@ -1,0 +1,54 @@
+# z-b3_rew.txt -- B3 REW measurement-stimulus proof script (B-wave part 2).
+# Story: cold boot -> PLAY trigger (reference tone at the default seats,
+#   KN[0]=61 -> 60.0 Hz rung) -> menu open -> ONE backward wrap hop onto the
+#   NEW tail (REW) -> factory-idle evidence -> ARM detent (row 0): the one-shot
+#   log sweep fires on the R leg ONLY (20.0 -> 200.0 Hz; CHIRP_TOTAL = 176400
+#   samples = 4.0000 s EXACTLY at FS=44100) -> mid-sweep + done evidence ->
+#   disarm -> RE-ARM (a FRESH one-shot from segment 0 / phase 0: re-armability
+#   witnessed, restart-from-the-bottom proven) -> second-sweep evidence ->
+#   menu close (sound STILL running, house law) -> STOP (bounded release to
+#   EXACT zero, P4) -> >= 4.5 s silent tail (settle+silenGed writer).
+# Navigation is AUDIO-NEUTRAL: the REW rows are readouts plus one flag; nothing
+# here touches the programme. The L leg must stay BYTE-EXACT through every B3
+# edge -- that is the mission's bitwise-identity witness, measured by
+# scripts/bwave_probes.py --suite b3 (array_equal on the DECODED channels at
+# both edges + frozen-contract invariance via --host-tests), never assumed.
+# Timeline constants PINNED by tests::B3RewLockstep reading BOTH files.
+6000 btn 12                   # PLAY: trigger the ratified SINE at the default seats (reference tier)
+6600 shot A-play-baseline     # A: play layer, tone running -- unarmed twin baseline (L == R exactly)
+7000 btn 3                    # menu OPEN (toggle 1: closed->open) -- sound keeps running (house law)
+7150 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 0 -> 19 (XOV, the A9-appended
+                              #   tail) -- A9 AUDIT: PG_XOV(19) appended AFTER PG_REW(18), so REW is
+                              #   no longer the newest neighbour; the B3-era ONE-hop law GREW to two
+                              #   spaced single detents (0 -> 19 -> 18), re-derived in the SAME commit
+                              #   as the enum grow. Navigation is AUDIO-NEUTRAL: the recorded WAV
+                              #   golden is invariant across this re-derivation (verified by re-render
+                              #   + sha compare at delivery).
+7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #2: page 19 -> 18 (REW) -- the page reached
+7900 shot B-rew-idle          # B: REW factory state -- ARM "OFF" / STATE "OFF" / PROG "IDLE" /
+                              #   SPAN "20 TO 200 HZ": the stimulus at rest. Session-only by the
+                              #   ARM-exclusion law: power loss comes back OFF, structurally.
+8400 enc 3 1                  # ARM detent OFF -> ARMED (row 0 flag, the cursor starts on it): the
+                              #   rising edge latches flg_rew_arm (mailbox aux 11), yields any
+                              #   walker/soak (none armed here), and the R-leg crossfade fades the
+                              #   sweep IN over REW_XFADE samples (~23 ms). NO shared-envelope dip
+                              #   (disclosed deviation from the dip-gated consume doctrine): the
+                              #   L leg never learns the arm ever happened.
+8900 shot C-rew-running       # C: early-sweep evidence -- STATE "RUNNING", PROG climbing, note
+                              #   strip discloses "SWEEPING RIGHT CHANNEL" (where the stimulus lives)
+12600 shot D-rew-done         # D: one-shot COMPLETE -- STATE "DONE", PROG "100%": the release fade
+                              #   landed on EXACT zero weight and R is back to the transparent twin
+13100 enc 3 -1                # ARM toggle OFF: FLAG rows CLAMP-INCREMENT (v = cur + delta,
+                              #   mx = 1), so the way BACK down is a NEGATIVE detent --
+                              #   disarm + done-latch hygiene (mailbox falls to 0 -> rew_done
+                              #   clears; one-shot per arm, re-armable by hand, disclosed)
+13600 enc 3 1                 # ARM toggle ON again: a FRESH one-shot from segment 0 / phase 0
+                              #   (deterministic from-sample-0 sweep; the probe proves the restart
+                              #   begins at the BOTTOM of the decade, not wherever the first ended)
+14200 shot E-rearm-running    # E: second-sweep evidence -- STATE "RUNNING" again, schedule reset
+17900 shot F-rew-done2        # F: second one-shot COMPLETE -- DONE / 100% again (intra-render
+                              #   repetition: the schedule walk is deterministic, twice over)
+18300 btn 3                   # menu CLOSE (toggle 2: open->closed) -- sound STILL running (house law)
+18500 shot G-play-postclose   # G: play layer post-close, tone still running at the reference tier
+18800 btn 12                  # STOP: bounded release ramp to EXACT zero (P4 -- never a cut)
+23300 end                     # >= 4.5 s silent tail: the settle+silenGed writer commits (host-log witness)

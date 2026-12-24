@@ -1813,6 +1813,597 @@ can be rushed to house standard without risking the delivered contracts. Zero im
 shipped core; the §18.6 design sketch remains the build spec.
 
 
+## 20. B-WAVE REGISTER (`feat/subtest-bwave`; owner unparked ALL deferred candidates)
+
+Owner ruling 2026-12-24 ("No need to park anything, finish it all during night"): the
+B-wave implements B1–B6 plus A9 on top of post-merge main (bc122bf), under every house
+law. Items land one commit at a time; each carries its own proof ladder. This register
+records design rationale per item; measurements live in the PR body and are reproducible
+from the committed scripts.
+
+### 20.1 B1 — MIDI remote control over the real transports (USB-MIDI + TRS jack)
+
+**Design.** One dispatcher in `app_main` drains `midi_get()` at the main-loop rate and
+routes both REAL platform surfaces into it: USB-MIDI (class-compliant) and the TRS MIDI
+IN jack (31250 baud, polled at 2 kHz by the platform). There is NO BLE MIDI on this
+platform (masterplan F3, overseer-verified against fm-1-subcore docs/API.md) and none is
+attempted anywhere in this tree. The src return tag (1=USB, 2=TRS) is deliberately
+DISCARDED: transport-independent dispatch is the point — the listening position should
+not care which wire is hot. Omni-channel by design (status channel nibble masked off):
+a single-purpose instrument answers whatever the couch sends; multi-client channel
+routing would be a footgun here, not a feature. Documented deviation, stated loudly.
+
+**Ratified CC map** (append-only discipline; unknown numbers are IGNORED, never guessed
+— refusal culture so a stranger's controller cannot mutate state by accident):
+
+| Message | Job | Engine path | C5 story |
+| --- | --- | --- | --- |
+| note-on vel>0 | trigger + fold into 20–200 Hz (pre-existing v0.1 path, UNCHANGED) | `EV_MNOTE` mailbox | increment glide |
+| CC 7 | level override 0..127 | `EV_MCC` → `g_lvl_tgt` | master-gain glide (rides it) |
+| CC 20/21 | freq step ∓1 detent per message (fold law: magnitude never stacks; clamps refuse silently) | canonical `KN[0]/P[0]` seat + `EV_CLRF` (ladder wins on touch, anchor precedent) + walker yields (`wk_disarm`, encoder-drain precedent) | increment glide carries every transition |
+| CC 22 | polarity/invert TOGGLE (never absolute — one momentary switch must A/B reliably) | the ONE canonical `flg_pol` mailbox shared by POLARITY+PHASE pages (no divergence possible) | `pol_g` crossfade through zero, bounded (POL_SLEW arithmetic) |
+| CC 23 ≥64 / <64 | mute request / resume request | new appended codes `EV_MMUTE`(70)/`EV_MRESUME`(71) on the same 32-slot ring | "instant" in the MUSICAL sense only: bounded release ramp (~30 ms at REL_STEP) landing on EXACT zero, then attack-ramp re-entry. A zero-delay cut would be a click source (P4 law); the probe measures exact-zero samples inside the mute window |
+| CC 24 | page jump = `d2 % NPAGES` (modulo the LIVE enum — the NPAGES-trap law; script hops kept below the append-only horizon so growth cannot strand them) | UI vars + menu opens + `st_roll_snap` (SEL parity) | n/a (UI); sound never stops (house law) |
+
+**Concurrency law.** Every job writes MAIN-LOOP-owned state only (canonical KN/P seats,
+setup mailboxes, UI vars) or posts event-ring codes — byte-identical discipline to the
+panel handlers. Zero ISR-path pixel/LED writes; audio precedence untouched (the ISR knows
+nothing this block exists). Source-guarded in `tests/test_bwave_features.py`: exactly one
+`midi_get` call site, inside `app_main`, never inside the ISR-side region; dispatch block
+contains no persistence/LED/canvas/engine-struct tokens.
+
+**What the host rig CAN and CANNOT simulate (honest report).** `tests/host.c` queues
+arbitrary messages on BOTH surfaces at timed events (`T midi ST D1 D2` src=1, `T trs …`
+src=2) — so dispatch logic, transport parity, and the full audio response ARE rig-provable
+(committed `scripts/z-b1_midi.txt` exercises every ratified job plus an unknown-CC inert
+witness; `scripts/bwave_probes.py --suite b1` measures 23 checks on the real WAV, all
+passing, estimator self-tested in-run). What the rig CANNOT simulate: USB enumeration
+latency, TRS baud-level/opto-isolation signalling, controller hardware quirks (velocity
+curves, aftertouch, SysEx beyond the 3-byte queue slot), MIDI thru/merge chains, real
+poll jitter vs the 2 kHz platform poll. Those are DEVICE-LEVEL behaviours and are
+deferred to the bench WITH THAT STATEMENT — nothing about them is claimed proven here.
+One rig fact worth recording: host.c parses script data bytes with `%u` (decimal only) —
+hex literals like `0x07` silently become 0; the committed script uses decimal payloads
+and the pinning test enforces it.
+
+**Budget attribution.** Image +192 B (86,176 → 86,368 of 581,564); RAM .data+.bss
+unchanged 27,088 of 98,304; pool unchanged 42,240 of 344,064. Frozen hello.wav sha256
+INVARIANT across the whole B1 change (re-measured after every render): the dispatcher is
+cold during acceptance renders (hello.txt carries no MIDI events — purity-guarded in the
+suite). Package identity FM-1_650 (dev) unchanged; version stays 0.3; no tag acts.
+
+### 20.2 B5+B6 — KEYMAP preference dimension (ONE coherent switchable design)
+
+**Design decision (builder's call, ratified here).** B5 (chromatic sub-bass notes)
+and B6 (ISO 1/3-octave relayout) are not two features but two VALUES of one
+preference dimension, shipped as a single row on DISPLAY (`KEYMAP`, fourth row,
+new `MRK_SEAT` row kind appending the kind enum after `MRK_CELL`) writing the
+schema-2 `st_keymap` seat: {0 = ANCHORS (DEFAULT, shipped semantics), 1 = ISO,
+2 = CHROMATIC}. One row, one persisted field, one drift-guard surface — instead of
+two parallel mechanisms that could disagree. The registry extends append-only
+(aux 1 actrim / 2 soak_prog / 3 cal_dv serve B4/B2 in their own commits; unlisted
+aux REFUSES rather than guesses).
+
+**Frozen-grammar law.** Mode 0 runs the shipped grammar BYTE-IDENTICALLY: the
+relayout branch gates on `st_keymap != 0` and the entire white-key nudge + upper-
+register anchor block lives verbatim in the else path. Proofs: frozen hello.wav
+sha256 `0c3bee8e…41a0a` re-measured INVARIANT after the change; the z-b1 MIDI
+proof render re-rendered at `f0694933…c54` INVARIANT (regression gate through the
+whole stack); source guards pin the anchor lines and the branch ordering.
+
+**Relayout semantics.** ISO(1)/CHROMATIC(2) claim the FULL 27-key matrix as
+ABSOLUTE frequency selectors: rising edge → committed detent table → KN[0]/P[0]
+through the SAME glide-mediated channel the anchors use (C5), EV_CLRF posted
+(ladder wins on touch), walkers yielded (hand beats machine). Tables are
+gen_tables-family artifacts (`keymap_tables()`: idx(k)=k*13//27 monotone
+surjection onto the 13 standard centres; chromatic = MIDI 12..38 from the A440
+reference), invariant-gated: monotonicity, full centre coverage, disclosed clamp
+counts (ISO: 5 keys — 16 Hz centre below floor, 250 Hz above ceiling, landing on
+band edges; CHR: 4 keys C0..D#0 clamped to the 20 Hz floor), span endpoints exact.
+The ON-PAGE note strip states both clamp truths dynamically (≤26-char strings,
+width-audited; TONE advice-line precedent).
+
+**LED language (NON-RGB owner law).** Relayout modes extend the held-key bright
+lane to all 27 bits (≤27 writes/pass, chase arbitration untouched) and add an
+ACTIVE-BAND indicator on the separate mono glow layer: ISO glows keys sharing the
+nearest-centre band of the sounding frequency (bounded scan of KM_ISO_CENT),
+chromatic glows the octave group (KM_GRP_LO thresholds). Budget delta reported
+honestly: ANCHORS mode writes ZERO key-glows (SEL landmark only — shipped
+behaviour byte-identical); relayout adds ≤27 glow writes/pass. Held keys suppress
+their own glow (bright wins the cell).
+
+**Host-rig proof (z-b5_keymap.txt + bwave_probes --suite b5, ALL 13 PASS).** Real
+render measurements: ISO bit-12 lands 50.40 Hz vs table rung 50.40 Hz (exact);
+CHR bit-24 lands 64.97 vs 65.00 Hz; restored-ANCHORS nudge measures 54.60 Hz =
+SEMITRIM-derived ((LADDER×SEMITRIM[9])>>15) with the nearest rival snap candidate
+16.0% away — grammar identity PROVED by discrimination, not assumed. Every
+transition audited against the C5 floor (max sample-delta 87/94/93/66 LSB < 512).
+Menu navigation never stops the sound (deepest block −21.9 dBFS). Boot silence
+exact to trigger−100 ms; the renderer's half-buffer attack PRE-ROLL (150 samples,
+hello-render parity) is pinned as bounded rather than hidden. STOP tail EXACT
+zero; host log witnessed `settings 0 saved (20 B)` at 17201 ms — the schema-2
+record committing in the silent tail, persistence end-to-end. Double-render
+determinism: sha256 `a5074121…90bf5` BYTE-EQUAL ×2.
+
+**Suite infrastructure.** test_menu_math.MenuNavigation upgraded to LIVE parsing
+of NPAGES + per-page row counts from source (NPAGES-trap law; the stale NPAGES=15
+mirror would have false-greened the moment pages appended). test_bwave_features
+gains KeymapPref (assignment law recomputed independently, glow predicates total
+over their domains, dispatch-branch channel discipline, seat clamps, geometry +
+note widths) and BOTH-FILES timeline pins for the b5 constants. Suites: 244 OK
+(subtest) + 113 OK (repo); gen_tables --check OK. Image 87,312 B (+1,136 vs
+baseline; tables + dispatch + rows), RAM/pool unchanged, FM-1_650 intact.
+
+### 20.3 B4 — VOLTS page: one-point multimeter calibration + Vrms estimate readout
+
+**Design decision (builder's call, ratified here).** The part-1 seat registry
+reserved `st_cal_dv` (aux 3) and `st_actrim` (aux 1) for exactly this commit; B4
+consumes them WITHOUT schema growth — no new persisted fields, no new seat
+machinery. One new PAGE appended at the enum tail (`PG_VOLTS`, NPAGES 16→17;
+persisted ui_page 0..16 keep their meaning), four rows at the 32 px pitch (IMD
+precedent: rows fill the page, no glyph):
+
+- **ESTIMATE** — kind `MRK_READ` (appended to the row-kind enum at value 6,
+  APPEND-ONLY): a LIVE READOUT with NO `ui_adjust` branch — edits refuse by
+  absence, the CALIB-page refusal doctrine verbatim. Unlike `MRK_FIX` its value
+  keeps the normal row colour: it is information that moves, not a muted label.
+- **LEVEL** — the SAME `MRK_KNOB aux 1` canonical seat the TONE page uses
+  (exact commanded dBFS beside the estimate; one level channel, proven by
+  measurement in the b4 suite, check `level_walk.lands_on_table`).
+- **CAL 50HZ** — `MRK_SEAT aux 3`: one-time multimeter entry, step 1 dV, gate
+  mx 600 (60.0 V ceiling, range layer refuses out-of-band records loudly).
+- **AC TRIM** — `MRK_SEAT aux 1`: modeled <20 Hz coupling shelf OFF/ON.
+
+**Estimator model (command domain, integer-only, UI rate).**
+`est_cdV = cal_dv * 10 * g_eff / GAIN[127]`, where `g_eff` mirrors the engine's
+OWN level composition order verbatim: CC7 latch (`pub_mlact && midi_lvl_ovr <=
+127`) → A5 ceiling (`flg_ceil & 7`, stricter wins) → A7 subsonic cap
+(`CEIL_Q15[2]`). At the calibration point (detent 127, no caps, no MIDI) the
+estimate equals `cal_dv * 10` EXACTLY — the entered reading reproduced BY
+CONSTRUCTION. Units: centivolts, displayed one-decimal ("12.3 V", max "60.0 V").
+`cal_dv == 0` is the UNCAL REFUSAL state: the formatter prints "UNCAL" and
+never guesses. Transient envelope ramps are deliberately NOT tracked (disclosed
+limitation: a commanded-level estimate, not an oscilloscope).
+
+**Overflow audit (machine-verified, mirrored in-suite over the whole domain):**
+cal_dv ≤ 600, g_eff ≤ 32767 ⇒ numerator ≤ 600*10*32767 + 16383 = 196,618,383
+< 2^31; quotient ≤ 6000 fits uint32; the u64 product is CAST DOWN before the
+divide so the division stays 32-BIT (the A3-proved `__udivdi3` ban forbids 64-bit
+DIVISION, not 64-bit MULTIPLY — same saturate-wide/divide-narrow discipline as
+the A3 nul-meter). Shelf stage: 6000*256+128 = 1,536,128, trivially bounded.
+
+**ACTRIM shelf application + bucket mapping.** Applied ONLY when engaged AND
+`fx < FX_LO` (20.0 Hz — reachable solely through the A7 SUBLOG ladder). Bucket
+law ratified against part-1's own disclosure text: `b = (fx_x10 - 1) / 10`, so
+bucket 0 covers 0.1..1.0 Hz and the TOP rung 15.0 Hz lands on bucket 14 →
+factor 191/256 = −2.4 dB, exactly the invariant-gated `actrim_top_reachable_sane`
+entry (a plain `fx/10` floor would land 15.0 Hz on bucket 15 and contradict the
+ratified text — caught during implementation, fixed before commit). Buckets
+15..19 are monotone reserves, unreachable. The approximation is stated ON-PAGE:
+while the trim is engaged the note strip reads "SUB-20HZ TRIM IS A MODEL"
+(width-audited, keymap-clamp-disclosure precedent); base note names the
+procedure ("EST FROM ONE CAL AT 50HZ").
+
+**Concurrency law.** The estimator runs at UI rate inside the row formatter —
+ZERO ISR contact, ZERO sample-path effect (proved structurally in-suite:
+exactly one call site, inside `st_row_value`; audio region clean). The CC7 latch
+needed publishing: `pub_mlact` is a DEDICATED volatile store (A3 stores-only
+precedent) rather than a pub_state bit append — the schema-2 suite pins the
+pub_state expression verbatim, and a dedicated store keeps that contract
+byte-intact. The VOLTS page joins the existing 100 ms slow-poll cadence WHILE
+RUNNING (TONE-page precedent) so the live estimate tracks frequency/CC7 changes
+that do not dirty the UI themselves.
+
+**Frozen-contract coherence fixes riding THIS commit (first page append).**
+The NPAGES-trap audit re-derived every navigation-dependent surface under the
+live enum (17 pages): tail-literal guards refreshed with authorization comments
+(test_p1_features.py::test_enum_tail_is_fifteen_pages, test_adopt_features.py
+x3); z-a3's single backward-wrap hop became TWO spaced detents (0→16→15, the
+z-a4 precedent one grow later); z-a4's TWO-hop CTA walk became THREE
+(0→16→15→14, pinned 8600 event preserved, all downstream timestamps untouched);
+menu_tour's retired "15+1=16=0 (mod 16)" wrap beat re-derived as a seventeen-
+page leg WITH a new VOLTS shot beat (Z @35550) and the close/finale re-timed
+(U @36150, end @36600) — SHOT_INTENT follows (the stale 35700 entry DELETED,
+not left to pass by absence). README: the stale "sixteen pages" control-table
+cell de-numbered; VOLTS guide section added in musician language (both voice-
+split ban-lists honored, verified in-suite). All frozen baselines held: hello
+render sha256 0c3bee8e… INVARIANT; z-b1 regression render f0694933…c54
+BYTE-IDENTICAL; z-b5 determinism a5074121…90bf5 BYTE-IDENTICAL (both re-rendered
+post-append and probe-verified).
+
+**Proof ladder (verbatim-condensed).** `scripts/z-b4_volts.txt` (naming law:
+sorts AFTER hello.txt; acceptance pick intact): trigger → menu open → ONE
+backward wrap hop onto VOLTS (newest-neighbour law) → UNCAL refusal witnessed →
+25 spaced single detents enter cal_dv=25 (fold rule) → ESTIMATE flips live →
+6-detent LEVEL walk (canonical seat, glide) → AC TRIM toggle (note-strip
+disclosure; NOTHING audible changes — gated shelf + UI-only estimator) → close
+→ STOP → ≥3.5 s silent tail where the settle+silenGed writer commits
+cal_dv=25/actrim=1 (host-log witness: "settings 0 saved (20 B)" @21201 ms,
+identical across both renders). Determinism: double-render BYTE-EQUAL, sha256
+`f27eae9edae10ac2c5399fca2519ae40203f10430e1ff3978f7054998f44b46d` ×2, render
+logs identical. Probes `bwave_probes.py --suite b4` on the real render:
+**15/15 PASS** — selftest 97.000 Hz; boot exact zeros (150-sample pre-roll
+bounded, hello parity); menu continuity −22.7 dBFS deepest block; frequency
+seat 60.40 Hz in ALL FOUR windows vs LADDER[61] (0.5% budget); CAL-entry RMS
+drift 0.027 dB (≤0.3); LEVEL-walk glide delta 88 LSB (<512 JUMP floor) and
+measured drop 2.28 dB vs GAIN-table prediction 2.27 dB (≤1.0); trim toggle
+silent (RMS −15.48→−15.48, freq 60.40→60.40); stop tail EXACT zero over
+169,621 samples; tail window 3846 ms ≥ 3500; span witness 24996 ms ≥ END−10.
+Suites: **263 OK (subtest: +19 = VrmsEstimateMirror 8 + VoltsPageGuards 8 +
+B4VoltsLockstep 3) + 113 OK (repo)**; gen_tables --check OK (no new tables —
+the estimator consumes the part-1 generated ACTRIM_Q8/GAIN/CEIL_Q15 verbatim).
+Budget attribution vs the 87,312-B baseline: image **87,872 B (+560**: page +
+rows + formatters + estimator + publish**)**, RAM .data+.bss **27,104 B —
+reported UNCHANGED by the budget tool across both builds** (the dedicated
+`pub_mlact` store is a 4-byte .bss addition absorbed within the tool's reported
+granularity; stated as-measured, not explained away), pool 42,240 B
+unchanged**. Package 612,263 B identity FM-1_650 (sha moved with content, as
+any code change does); version stays 0.3; app.json description 263 ≤ 280
+preserved; no tag/release acts.
+
+### 20.4 B2 — SOAK: unattended endurance automation (machine + cooldown pauses + [E] runtime notes)
+
+**Design decision (builder's call, ratified here).** B2 consumes the schema-2 seat
+`st_soak_prog` (aux 2, reserved in part-1) WITHOUT further schema growth, and appends
+ONE page at the enum tail (`PG_SOAK`, NPAGES 17→18; persisted ui_page 0..17 keep their
+meaning — every frozen-nav surface re-derived IN THIS SAME COMMIT: z-b4 gained a second
+backward hop (its ONE-hop wrap law now lands on SOAK), z-a3 gained hop #1 at 7400 ms,
+z-a4 gained hop #4 at 9100 ms with shot B re-timed 9000→9300, menu_tour's retired
+"16+1≡0 (mod 17)" wrap beat became a SOAK visit + shot (AA — the alphabet is exhausted,
+the millisecond IS the identity) + "17+1≡0 (mod 18)" wrap, SHOT_INTENT's stale 36150
+entry DELETED not left to pass by absence). Navigation is AUDIO-NEUTRAL: all four
+regression goldens re-rendered BYTE-IDENTICAL in this commit (z-b1 f0694933…, z-b4
+f27eae9e…, z-b5 a5074121…) — the re-derivation moved screens, never sound.
+
+**The machine.** Main-loop-only stepper `soak_tick(keys)`, wall-clock gated like the
+P1b walkers (two integer comparisons per pass, ZERO blocking work — the 8 s watchdog
+feed `platform_poll()` runs EVERY iteration regardless of soak state, structurally
+guaranteed by `SoakPageGuards.test_watchdog_structure_no_blocking_in_machine` +
+`test_single_call_site_and_unconditional_poll`: banned-token scan of the function body
+plus poll-before-machine index ordering). Cadence compiled-ratified, disclosed on-page
+while armed ("RUN 20S - REST 10S", width-audited ≤26 chars): RUN 20 000 ms / COOL
+10 000 ms; LADDER-family dwell WK_SEQ_MS 800 ms (committed LAD_RUNG rungs, CYCLIC —
+unlike the walker's one-shot hold-at-bottom, disclosed difference); NOISE-family dwell
+SOAK_BAND_MS 2500 ms (flg_band = step & 3, dip-gated swaps, zone snap KN[2]=90 when
+leaving other zones; the owner's corner trim is NEVER snapped — BAND_SNAP-snap is the
+row's job). Programs: 0 LADDER / 1 NOISE / 2 MIXED (parity alternation by completed
+cycle, `soak_cyc & 1`). Cooldown pauses reuse the B1-ratified machinery VERBATIM:
+RUN end posts EV_MMUTE (bounded release ramp landing on EXACT zero — P4), COOL holds
+programmed rest, resume posts EV_MRESUME (attack-ramp re-entry) — the rest IS the
+feature (driver protection + unattended safety), never a gap in the doctrine.
+
+**Arbitration (hand beats machine, at EVERY owner channel).** Arm-edge latches the
+persisted preference (`st_soak_prog % 3`) and yields any walker (one automation master,
+arming soak disarms walk); the reverse also holds (ARP/SEQ arming yields soak FIRST).
+Disarm triggers: keys held; engine stopped > 400 ms grace during RUN (owner stop);
+freq-knob turn (encoder drain, k==0 — walker precedent verbatim); ZONE-knob turn
+(k==2 — both families command the zone seat); TONE AT / F1 TONE seat edit (aux 0);
+band-row edit WHILE a noise segment is live (the mailbox is a machine channel then; a
+ladder-segment edit does not collide — disclosed asymmetry); CTA member selection
+(v != 0 forces zone BURST + snaps the freq seat — collision under ANY program);
+MIDI CC20/21 remote freq step (the wire is owner intent too — panel-knob precedent
+extended); ISO/CHROMATIC key landings via `soak_yield_if_armed()` (routed through the
+helper so the B5/B6 relayout-branch channel-discipline guard keeps ZERO raw flg_
+tokens AND now PINS the helper's presence — deleting the arbitration FAILS the suite
+instead of passing by absence); PLAY press (covers stop-during-COOL, where the engine
+is silent BY DESIGN and the grace path cannot see it); HOME (global silence law, no
+exceptions). Row OFF toggle disarms visibly (ARM reads OFF — hand beats machine,
+visibly).
+
+**ARM-exclusion (part-1 structural law, extended).** Neither `flg_soak_arm` nor ANY
+progress counter (phase/step/cycle/deadlines/run-stamp/arm-shadow) rides `st_persist_t`
+or pack()/recall(): power loss comes back OFF — an unattended loud automation must be
+asked for, every time (A7 danger-mode doctrine extended). The PROGRAM PREFERENCE does
+persist (setup choice, not progress). Proved structurally by
+`SoakPageGuards.test_arm_exclusion_scan_extension` (struct-body + pack-body forbidden-
+token scans beside the positive `r->soak_prog` pin).
+
+**Countdown UI.** LEFT row (`MRK_READ` — refuses edits by absence, CALIB doctrine):
+"IDLE" disarmed; else integer-tenths phase deadline minus now (`(ms/1000)*10 +
+(ms/100)%10` through `fmt_fx10`, clamped at zero — a late render never shows negative
+time), "R"-marked during COOL (the programmed rest counting down IS visible). CYCLES
+row: completed RUN→COOL→RUN cycles, session-only. The 100 ms poll gate covers the
+armed countdown (deadlines do not dirty the UI themselves). Persistence interplay:
+KN[0] churn during a session keeps resetting the settle window — the writer coalesces
+to silence gaps (render-time log witness: one commit inside the first COOL — a 10 s
+rest IS a legitimate silence gap the ratified writer may use — and one after STOP).
+
+**Proof ladder (real renders, calibrated-estimator methodology).** Script
+`scripts/z-b2_soak.txt` (pinned lockstep BOTH-files by `B2SoakLockstep`): trigger →
+menu open → ONE backward wrap hop onto SOAK (newest-neighbour law) → arm detent →
+full cycle witnessed → menu close mid-cycle-2 → owner takeover detent → STOP → ≥4.5 s
+silent tail. Suite `--suite b2` (probes_b2, 21 checks, ALL PASS on render sha
+446a9d19…): estimator selftests at the two hardest frequencies (20.0/120.4 Hz, ≤0.2%);
+boot silence EXACT zeros; baseline rung61 60.40 Hz; arm edge glide-bounded (174 LSB
+< 512 — C5); arm edge LOCATED empirically by departure scan (latency-independent
+anchor); **24/24 RUN1 targeted settled-tail rung landings within the ratified 1.5%
+budget**, one CONSECUTIVE six-edge circuit fully passed, all six rungs observed
+(120.4/79.3/60.4/39.8/29.8/20.0 Hz); **cooldown pause located EMPIRICALLY: longest
+exact-zero run 9967 ms at [28828, 38795] ms** (≥8500 required; onset/end inside bounded
+margins of the compiled deadlines 28800/38800; both ramps bounded 174 LSB — the pause
+arrives and leaves on ramps, never a cut either way); cycle-2 re-entry at rung 99
+(120.40 Hz) then motion to rung 76 (79.34 Hz) BEHIND THE CLOSED MENU (house law);
+menu-close continuity −23.8 dBFS deepest block; **takeover differential**: post-detent
+frequencies agree within 0.000% across ≥3 MISSED 800 ms edges AND park at 30.30 Hz —
+1.68% off the nearest rung centre against a 1.2% guard whose floor is the committed
+ladder's GLOBAL minimum off-centre distance (1.656%, detent 60 vs rung 61, computed
+off gen_tables): a live machine sits EXACTLY on a centre, the hand cannot — the offset
+IS the fingerprint; STOP ramp bounded (45 LSB), trailing exact silence 4968 ms.
+Determinism: double-render byte-equality (446a9d19… ×2). NOISE/MIXED families are NOT
+rendered (disclosed): schedule proved exhaustively by the pure-python mirror
+(`SoakMachineMirror`: exact deadlines, cyclic rung walk, band sweep, MIXED parity,
+takeover priority, grace window, countdown-formatter arithmetic pinned against the C
+source literal) + the channel-guard source pins; they ride the SAME canonical channels
+measured here.
+
+**Battery/runtime planning notes [E]** (estimated, host rig cannot measure device
+current draw — stated as such, cost-census convention): the FM-1 class carries a
+~2000 mAh-pack; at the default gentle level and moderate duty the soak cadence (67%
+acoustic duty incl. rests) is unattended-safe for hours-scale sessions [E]. The honest
+figure depends on commanded level and the speaker's draw; README states it as an
+estimate with the meter-wins rule, never as a measurement. Device confirmation owed
+(V-series bench), exactly like the VOLTS calibration entry.
+
+**Budget attribution** vs the 87,312-B part-1 baseline: image **89,536 B (+2,224**:
+machine + page + rows + formatters + arbitration hooks + statics**)**, RAM .data+.bss
+**27,136 B** (+32 vs the B4-era 27,104 as reported by the budget tool — soak statics
+absorbed within reported granularity; stated as-measured), pool **42,240 B unchanged**.
+Package 612,263 B identity FM-1_650 (sha 6234a095… moved with content, as any code
+change does); version stays 0.3; app.json description 263 ≤ 280 preserved verbatim;
+features list preserved; no tag/release acts. Frozen hello.wav contract re-verified
+INVARIANT on the FINAL tree: sha256
+0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a (1,993,216 frames).
+
+### 20.5 B3 — REW: R-leg measurement chirp, bitwise-identity witness, differential-control proof
+
+**Design decision (builder's call, ratified here).** B3 appends ONE page at the enum
+tail (`PG_REW`, NPAGES 18→19; persisted ui_page 0..18 keep their meaning — every
+frozen-nav surface re-derived IN THIS SAME COMMIT: z-b2's wrap law gained hop #2 at
+7650 ms (its ONE-hop beat now lands REW first), z-b4 went TWO hops (7400/7650) with
+shot B re-timed 7900→8150 (shots are counted, not keyed by stamp), z-a3 FOUR spaced
+hops (7300/7500/7700/7900), z-a4 FIVE (8300/8500/8700/8900/9100, shot B kept at 9300
+= fifth hop 200 ms clear), menu_tour's wrap section became the nineteen-page edition
+("18 + 1 = 19 = 0 (mod 19)", landings mod the LIVE enum). Navigation is audio-neutral:
+proven, not assumed — the four regression goldens re-rendered BYTE-IDENTICAL after the
+re-derivations (z-b1 f0694933…c54 / z-b2 446a9d19…99f6 / z-b4 f27eae9e…46d / z-b5
+a5074121…bf5, each sha-compared against its registered golden).
+
+**Schedule (committed offline; gen_tables family, single computation two views).**
+`chirp_schedule(200 segments, 882-sample dwell)` walks a geometric decade 20.0→200.0 Hz:
+per-segment Q32 phase increments `inc = (fx_c * INC_X10_Q7) >> 7` at log-space midpoint
+centres (equalises relative stair error at both segment edges). Gates (all asserted in
+gen_tables, `--check` enforced): 200×882 = 176,400 samples = 4.0000 s × FS EXACTLY;
+fx AND inc strictly monotone; band bracketed by FMIN/FMAX; stair error bounded 0.577%
+(ratified < 0.6%); u32-safe increments (max-phase audit). The engine walks `CHIRP_INC`;
+the probe oracle reads `CHIRP_FX` (same centres, x10 Hz) — never two schedules to drift
+apart. Emission marks `CHIRP_FX __attribute__((unused))` (oracle view only; disclosed).
+
+**Sample path (R leg ONLY; L leg structurally untouched).** At full engagement
+(xf == REW_XFADE = 1024) the convex blend `xr = v + ((cv − v) * xf >> 10)` is
+ENDPOINT-EXACT: weight 1024/1024 ⇒ xr == cv bitwise; overflow audited
+(|cv − v| ≤ 65,536 × xf ≤ 1,024 ⇒ product ≤ 2^26, int-safe). Release fade keeps the
+source singing at the frozen segment's increment (decaying tone, not decaying offset);
+idle-STOP silent-drain converges a stranded xf so the frozen contract (out[2i+1] ==
+out[2i]) holds BY CONSTRUCTION for every non-chirp render, at zero cost when xf == 0.
+
+**DISCLOSED DEVIATION (arm latch NOT dip-gated).** Every other mailbox rides the shared
+start_dip envelope excursion because a parameter change is audible on BOTH legs. The
+chirp's edges are owned ENTIRELY by the R-leg crossfade, which never touches the shared
+envelopes — dipping would shake the L leg at the arm edge and DESTROY the mission's
+bitwise-identity witness. The latch is therefore instant (fresh schedule from sample 0,
+deterministic; works from ANY state including STOPPED). This is a deliberate, documented
+exception to the consume doctrine, not an oversight.
+
+**Arbitration (ONE source at a time; six closures mirrored).** Arming the chirp yields
+walkers AND soak (`wk_disarm(); soak_disarm();` at the aux-11 write branch — a timing
+reference deconvolves against the SILENCE of every other source); arming either machine
+yields the chirp (`rew_release()` at wk_arm and the soak-arm site); BTN_HOME releases
+all three (global-stop census: rew_release call sites = 3, guard-pinned). Mailbox namespace
+appended aux 11 = flg_rew_arm (LAST fallback in the read chain; unlisted aux beyond 11
+REFUSES — stranger-controller law). ARM state and progress counters are SESSION-ONLY:
+power loss returns the tool OFF (ARM-exclusion doctrine extended; structural scan-test
+family covers the new statics). Publish stores `pub_rew_st` (OFF/RUNNING/DONE — sounding
+truth: an armed tool parked in pure idle reads OFF, never a lying RUNNING) and
+`pub_rew_prog` (seg×100/NSEG; DONE pinned to 100, never 99 beside a finished schedule).
+
+**THE MISSION WITNESS (proven bitwise, never assumed).** `scripts/z-b3rw_ctrl.txt` is
+`z-b3_rew.txt` with EXACTLY THREE events removed (the ARM detents at 8400/13100/13600 —
+structural diff pinned by tests::B3RewLockstep reading BOTH files). Rendered unarmed,
+its decoded LEFT channel compares against the armed render's via
+`np.array_equal(L_armed, L_ctrl)` over the full 1,027,328-sample span: **True**. The
+witness is non-vacuous by paired checks: R channels bitwise-EQUAL before the arm edge
+(nothing fired early), R channels bitwise-DIFFER inside the first sweep (the stimulus
+really fired), control spread max|L−R| == 0.0 EXACTLY over its whole span (the identical
+audio stream never splits without an arm). Determinism chains: armed ×2 =
+96c43ec29c688d4385e7c4283886f1c4d7808218f6e8dc0ee45655a82e72b2e2; control ×2 =
+b68f6718260fc280d3e78814f579cdfce0a08e178af34ed6fcad48d7831029b5. Note the forensic
+detail: the CONTROL render was byte-stable across the armed script's one revision (the
+clamp-increment disarm fix below changed no control event), while the armed render moved
+exactly once — the differential is surgical.
+
+**PROBE-CAUGHT FINDING (fixed in the same ladder, culture intact).** The first probe run
+failed re-arm: FLAG rows CLAMP-INCREMENT (`v = cur + delta`, mx = 1), so the scripted
+"+1" disarm was a silent NO-OP at cur == mx — the way back down is a NEGATIVE detent
+(`enc 3 -1`). Script fixed, lockstep pins the DIRECTION permanently (arm UP / disarm
+DOWN / re-arm UP), finding recorded here so the next child doesn't rediscover it.
+
+**Two-pillar spectral proof (honest methodology; limits stated ON THE PROBE).** A
+single 882-sample segment holds LESS THAN ONE CYCLE below ~105 Hz (20.6 Hz × 19 ms =
+0.41 cycles) — no windowed-DFT estimator resolves sub-cycle content, and pretending
+otherwise would be fabricated precision. PILLAR A: per-segment DFT tracking at the four
+HIGH-band centres where ≥ 2 cycles fit (segs 145/160/175/190; windows anchored in SAMPLE
+space to the sample-exact arm edge, inset 20 samples from boundaries): tracks CHIRP_FX
+within 0.54% worst (budget 0.6% = estimator selftest share < 0.3% measured 0.180% +
+window-edge leakage). PILLAR B: EXACT CYCLE INTEGRAL — rising zero-crossings over the
+fully-engaged span ARE the phase-walk's cycles (endpoint-exact blend), compared against
+OVERLAP-WEIGHTED table expectation Σ cinc[i]×overlap/2³²: measured 307 vs expected 307.3
+(0.3 off; tolerance ±4 models the structural ±1-per-edge floor, disclosed). Quarter-
+monotonic rise with the same overlap weighting: 27.3 → 48.6 → 85.0 → 149.8 Hz measured
+vs 27.3/48.2/85.2/150.4 table — strictly rising, |cycles off| ≤ 2 per quarter. Estimator
+selftests run on EVERY invocation (house discipline) at 1 kHz AND the four measured
+centre frequencies through identical window shapes. One-shot completion: spread returns
+to EXACT 0.0 at 12,425.6 ms vs nominal 12,399.8 (gate ±300 ms for the ~23 ms release
+fade); re-arm replays the SAME committed schedule (seg-160 freq delta 0.00% between
+sweeps); STOP lands on EXACT zeros on BOTH channels (P4); boot silence exact. Suite b3:
+15/15 PASS on the real renders. Latency gates carry the block-quantisation law honestly:
+mailbox consumption sits at audio-block boundaries which can PRECEDE the event stamp
+(measured −0.2 ms and −4.7 ms; gate −16..+400 ms).
+
+**Screens (vision-self-assessed, critically).** Seven named shots A..G per render.
+Arm-vs-control SCREEN PARITY proven by sha: splash ×2, A-play-baseline, B-rew-idle,
+G-play-postclose BITWISE IDENTICAL armed-vs-control (navigation/menu frames never touch
+the sound story); the four mid-sweep frames DIFF exactly where designed. Self-scores:
+B-rew-idle 5/5 (ARM OFF / STATE OFF / PROG IDLE / SPAN 20 TO 200 HZ; note "FOR YOUR
+ROOM SOFTWARE" — the honest niche framing lives ON the page; page counter 19/19 confirms
+LIVE NPAGES parsing; footer legend intact; zero clipping), C-rew-running 5/5 (ARM ARMED /
+STATE RUNNING / PROG 10% / note strip switched to "SWEEPING RIGHT CHANNEL" — the on-page
+disclosure of WHICH side is working), D-rew-done 5/5 (STATE DONE / PROG 100% pinned),
+D-control counterpart 5/5 (OFF/OFF/IDLE — never armed, exactly the differential). All
+frames: highlight on ARM row, values right-aligned, no overlaps/clipping/missing elements.
+Expected deltas described, not assumed: running→done flips STATE and pins PROG; control
+counterparts stay at the factory triple in every mid-sweep frame.
+
+**Budget attribution** vs the 87,312-B part-1 baseline: image **91,120 B (+3,808 total;
++1,584 over the B2-era 89,536 — engine fields + consume latch + blend + publish stores +
+page/rows/formatters + mailbox tail + hooks)**, RAM .data+.bss **27,152 B** (+16 vs the
+B2-era 27,136 — the eng_t B3 fields; stated as-measured), pool **42,240 B unchanged**.
+Package 612,263 B identity FM-1_650 (sha 31a807b2…7b11 moved with content, as any code
+change does); version stays 0.3; app.json description 263 ≤ 280 preserved verbatim;
+features list preserved; no tag/release acts. Frozen hello.wav contract re-verified
+INVARIANT on the FINAL tree (--host-tests): sha256
+0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a (1,993,216 frames).
+Suites: subtest **289 OK** (285 + 4 B3 lockstep/wiring tests) · repo **113 OK** ·
+gen_tables `--check` OK · regression probe suites b1/b2/b4/b5 ALL PASS on fresh renders.
+
+### 20.6 A9 — XOV crossover sandbox: engine wiring, page, cascade re-derivation, physics proofs
+
+Stage 1 (commit `89cc1a3`) delivered the offline pipeline and its gates: RBJ designs for
+three families (LR12 one critically-damped section Q=0.5; LR24 two cascaded Butterworth
+sections; BW12 one Butterworth section, power-complementary comparator whose voltage sum
+is deliberately NOT flat — disclosed, never hidden), six corners 40–200 Hz, Q30 int32
+quantisation (16-bit is physically impossible here: the LP numerator b0 ≈ 1.6e-5 at the
+40 Hz corner would quantise to ZERO — a dead filter), integer DF-I simulation in an
+extended <<12 state domain (round-half-up at both steps; the plain-domain recursion has
+an exact-zero fixed point at low corners — the bootstrap-deadlock gate caught it), and
+exact-integer-period gain windows (P = m·FS/f samples; partial-cycle windows are formally
+phase-biased — a MEASUREMENT defect, caught empirically at −8.9 dB off target on LR12/BW12
+at 40 Hz while LR24 accidentally read near-correct). Complementarity witnesses at design
+time: LR signed-sum deviation 3.8e-11 dB (sign ±1 per theory), BW12 power-sum 1.9e-11.
+Stage 1 shipped the tables DORMANT (`__attribute__((unused))`): image unchanged at
+91,120 B, package sha unchanged — cost deferred, attributed at consumption.
+
+Stage 2 (this commit) wakes the bank and wires it:
+
+- **Sample path**: when armed, each leg walks its committed chain per sample
+  (`xov_walk(XOV_LP_Q30 + xb, …)` left, `XOV_HP_Q30 + xb, …` right — the ratified
+  complementary topology, printed on-page as LP LEFT - HP RIGHT). Unarmed: one
+  predictable branch, `v`/`xr` pass through untouched ⇒ the frozen hello.wav contract is
+  INVARIANT BY CONSTRUCTION and was re-verified on the final tree. The `(int32_t *)` casts
+  at the call sites are layout-proven (the `[2][2][4]` state arrays are contiguous;
+  `xov_walk` reads flat section rows) — clang treats the mismatch as an ERROR on the host
+  path, so the cast is compile-checked, not hoped.
+- **Consume discipline**: arm/family/corner ride ONE dip-gated envelope-zero latch
+  (`xov_latch` in `zone_reset` + control-rate request): RUNNING dips through, STOPPED
+  lands silently, releases/dips/HOME defer; chain states FLUSH at every latch (the x9
+  twin-exact gates prove no residue). Mailboxes `flg_xov_arm/fam/cnr` are SESSION-only
+  (aux 12 extends the FLAG namespace; unlisted aux beyond 12 refuses — stranger-controller
+  law); cells `st_xov_fam/st_xov_cnr` are session (aux 5/6 extend MRK_CELL; EPOCH stays 2 —
+  the schema-2 record is FULL and 3u would need its own conversation: forward guard
+  honoured). Power loss comes back OFF, structurally — the ARM-exclusion doctrine extended
+  to shapers. Arbitration contrast with REW, documented on-page: XOV shapes whatever is
+  playing, owns NO source, yields nothing and is yielded to by nobody.
+- **Hardening found en route**: the ROOM cell branch now binds `aux <= 2` explicitly (a
+  stray future aux falls through every branch and refuses instead of indexing
+  `st_room_cm` out of bounds); the corner formatter obeys the review-r1 unit-casing law
+  (`" Hz"` lower-case — DriftGuard caught the violation on first write, fixed in the same
+  commit; the guard demonstrably binds).
+
+**Nav cascade re-derived IN THE SAME COMMIT as the enum grow** (hop-grows-with-the-tail
+precedent, now four grows deep: ALIGN←VOLTS←SOAK←REW←XOV). NPAGES 19→20; every backward
+wrap grid grew: z-b2/z-b3/z-b3ctrl/z-b4 gained hop #0 @7150 (existing audio timestamps
+UNTOUCHED); z-a3 gained hop #5 @8100 with shot B retimed 8000→8300 (screen-only); z-a4
+re-opened @8000 with a SIX-hop 200 ms grid 8100..9100 (shot @9300 and the preset walk
+@9400+ untouched); menu_tour gained the XOV beat @36600 and the TWENTY-page wrap edition
+(19+1=20=0 mod 20), U/close/end re-timed. Evidence that navigation stayed AUDIO-NEUTRAL
+and the re-derivations were MANDATORY (not cosmetic):
+
+- All six z-b* golden WAVs re-rendered BYTE-IDENTICAL *despite the inserted hops*
+  (f0694933… / 446a9d19… / 96c43ec2… / b68f6718… / f27eae9e… / a5074121…) — the hops move
+  pixels, never samples.
+- menu_tour old-vs-new: overlap prefix IDENTICAL sample-for-sample; the +174 ms length
+  delta is exactly the re-timed tail.
+- z-a3/z-a4 old-script-under-new-engine diffs localise EXACTLY at the trigger stamps
+  (13699.8 ms ARMED / 11395.2 ms REST) and nowhere before: the stale hop counts walk the
+  WRONG page under the grown enum (documented failure mode — "a stale hop count walks the
+  WRONG page's rows"), which is why the same-commit re-derivation law exists.
+
+**Physics proof (suite x9, `scripts/z-xov.txt`)** — methodology per mission law:
+calibrated estimators + the COMMITTED TABLES as prediction source (never a separate
+model); the external glitch_detect STEP class is INADMISSIBLE on clean sine content and
+was not resurrected. Story: default-seat tone (~60.4 Hz measured) → menu → ONE backward
+hop onto XOV(19) → FAMILY LR12→LR24 → CORNER walked 40→60→90→120 Hz (spaced single
+detents, fold rule) → ARM (dip-gated engage) → steady window → DISARM via NEGATIVE detent
+(the FLAG clamp-increment law) → close → stop. Eight gates, ALL PASS on the real render:
+boot silence exact; estimator selftest 60.000 Hz (0 mHz err); UNARMED twin exact
+(including across the menu-open + hop — nav neutrality PROVEN on the render); armed
+L−R split **+23.85 dB measured vs +23.25 dB predicted from the integer chains** (tol
+1.5 dB; LP −0.56 / HP −23.81 — textbook 24 dB/oct × log₂(120/60.4)); deep sub-corner
+rejection ≥ +15 dB; DISARMED twin exact (flush honesty); stop-to-exact-zero tail ≥ 1 s
+(1599 ms measured). Determinism: double-render byte-equality `7558cd27…` ×2.
+Lockstep: `A9XovLockstep` pins every TX9_*/X9_END_MS constant against z-xov.txt reading
+BOTH files (fold rule, ARM edge polarity ±1, even toggle bookkeeping, tail budget);
+`XovMirrorGuards` binds the hand-written `XOV_NSEG_MIRROR{1,2,1}` to gen_tables and
+freezes family order. Wiring guard refreshed (choices tuple grew to six suites —
+append-only applied to the test surface too).
+
+**Budget attribution** (corrected decomposition; the stage-2 commit message mislabelled
+the delta as "+2,312 vs part-1" — forward-corrected here, no history rewritten): image
+**93,424 B** of 581,564 = 87,312 (part-1 verified baseline) + 3,808 (B4+B2+B3 work, as
+recorded in §20.5) + **2,304 (A9 wake-up: XOV tables consumed + engine code + page +
+formatters + mirrors)**; RAM .data+.bss **27,236 B** of 98,304 (+84 over the B3-era
+27,152: eng_t fields + state arrays + mailboxes/cells); pool **42,240 B unchanged**.
+Package 612,263 B identity FM-1_650 sha256
+d6c4a8a6ca7cbff42ac7b714b3854b8490fdbac87251c9b7ba2fb52af2e60268 (content moved, as any
+code change does); version stays 0.3; app.json description 263 ≤ 280 preserved verbatim;
+features list preserved; no tag/release acts. Frozen hello.wav contract re-verified
+INVARIANT on the FINAL tree (--host-tests): sha256
+0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a. Suites: subtest
+**298 OK** (289 + A9 lockstep/mirror/wiring tests) · repo suite OK · gen_tables `--check`
+OK · probe suites b1/b2/b3(+ctl)/b4/b5/x9 ALL PASS on fresh renders · adopt a3/a4 PASS on
+re-derived renders (delivery ladder).
+
+**Wave-end coherence pass (rides this append, per the mission law).** Gallery census moved
+27 files / 321,014 B -> **31 files / 380,285 B**. Method: numpy max-abs-diff of EVERY
+committed frame against its CANONICAL SEMANTIC source (the sec 11/17.4 register + tour shot
+labels -- never blind min-distance pairing; fresh renders made through run_host.sh with the
+host screen-accumulation trap eliminated by wiping build/host between scripts). Result:
+**13 IDENTICAL kept untouched** (hero-main, speakers-attack, burst-pulse, roll-midflight,
+settled-breath, seq-descent, spectrum-rail, react-1..6 -- the speaker physics and the P1
+proof frames are byte-stable across the whole B-wave), **14 MOVED regenerated** (twelve
+head-band-only chip movers `n/16`->`n/20`-class at bbox y10..45, maxdiff 222-255; plus
+menu-display and palette-grey BODY movers carrying the part-1 KEYMAP row that the earlier
+waves never re-committed -- vision-verified: KEYMAP ANCHORS row present, chip 7/20, zero
+clipping/overlap), **4 ADDED** (menu-volts@35550, menu-soak@35900, menu-rew@36250,
+menu-xov@36600 -- each commit foreshadowed its beat as a gallery candidate). Post-regen
+re-diff convention holds: movers only, identicals never touched. Vision self-assessments
+(new visuals, critical method): menu-xov PASS -- chip reads **20/20** under the LIVE enum
+(on-screen proof of the appended tail), rows ARM OFF (selected) / FAMILY LR12 / CORNER
+"40 Hz" (unit-casing law visible on-page) / LAW "LP LEFT - HP RIGHT", note strip "SHAPE
+THE BASS, NOT MEASURE IT", footer key legend intact, no clipping; one accepted nit -- the
+LAW value renders dimmer than the editable rows (it is MRK_FIX, non-adjustable: the dimness
+is honest state language, not a regression). menu-display PASS as above. pxaudit react
+ladder reproduces the register EXACTLY on the committed frames (3076 -> 4132 +34.3% ->
+6180 +49.6% -> 10188 +64.9% -> 6948 -> 6948 plateau). Tour legs re-derived mod the NEW
+NPAGES from the LIVE enum (the SHOT_INTENT guard parses both files; stale literals deleted,
+not left to coincide). Two PRE-EXISTING anomalies recorded, NOT silently fixed (outside
+this wave's mover set, owner/docs territory): `apps/subtest/screen.png` diverges from
+hero-main by 6360 px identically against HEAD and against the fresh render (predates this
+branch); `_provenance.gui_tour_sha256` lags every feature-wave edit of menu_tour.txt (all
+three prior B-wave commits left it; refresh belongs to the release/doc wave). Voice-split
+grep on public surfaces: ZERO mechanism terms in README (the XOV paragraph written in
+musician language -- "shape the bass instead of measuring it"); app.json description still
+263 <= 280 verbatim; features list preserved.
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

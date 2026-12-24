@@ -293,8 +293,17 @@ class A5CeilingAndBootSilence(unittest.TestCase):
     def test_struct_width_unchanged(self):
         self.assertIn("uint8_t  flags;", APPC)
         self.assertIn("} st_persist_t;", APPC)
-        self.assertNotIn("ST_PERSIST_EPOCH 2", APPC,
-                         "epoch must stay 1: layout-compatible extension doctrine")
+        # B-WAVE INVERSION (owner mission directive, 2026-12-24): this guard read
+        # "epoch must stay 1: layout-compatible extension doctrine" -- it did its job
+        # by forcing the conversation the A8 saturation note had been warning about.
+        # The flags byte IS saturated, so the directed extensions (B4 calibration /
+        # B5-B6 keymap / B2 soak preference) ride NEW appended fields and EPOCH moves
+        # 1 -> 2. Old field offsets never move within schema 2; EPOCH-1 records refuse
+        # loudly at boot (migration refusal proofs: test_bwave_features.py::
+        # SchemaTwoPersistence). The forward guard below keeps the NEXT bump loud too.
+        self.assertIn("#define ST_PERSIST_EPOCH   2u", APPC)
+        self.assertNotIn("ST_PERSIST_EPOCH   3u", APPC,
+                         "a further bump needs its own mission + conversation")
 
 
 # ============================================================ ADOPTION WAVE: A8 tables
@@ -684,7 +693,10 @@ class A8PinkNoise(unittest.TestCase):
         self.assertIn("flg_pink = (rec.flags >> 7) & 1u;", APPC, "recall lands the mailbox")
         self.assertIn("SCHEMA-SATURATED", APPC,
                       "saturation doctrine documented where the byte is defined")
-        # migration: v0.3-era records (flags <= 7) read back white-ish (legacy)
+        # migration: v0.3-era records (flags <= 7) read back white-ish (legacy).
+        # B-WAVE NOTE: under schema 2 an EPOCH-1 record refuses at layer 2 before the
+        # flags ever decode; this arithmetic documents the decode semantics that hold
+        # WITHIN any epoch-valid record (legacy flag values still mean legacy behaviour).
         for f in range(0, 8):
             self.assertEqual((f >> 7) & 1, 0,
                              "a legacy record must read back as WHITE-ISH = its legacy behaviour")
@@ -839,10 +851,14 @@ class A6RoomModes(unittest.TestCase):
 
     # ---- (3) source guards: append-only law, session-only choice, zero audio contact ----
     def test_page_appended_never_inserted(self):
-        # A7 appended PG_SUB, A4 appended PG_CTA, A3 appended PG_ALIGN -- the append-only
-        # law survives every grow (pin refreshed for the A3 tail, contents unchanged)
-        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };", APPC,
-                      "ROOM/SUB/CTA/ALIGN sit at the TAIL (persisted ui_page 0..15 keep meaning)")
+        # A7 appended PG_SUB, A4 appended PG_CTA, A3 appended PG_ALIGN, B4 appended
+        # PG_VOLTS, B2 appended PG_SOAK, B3 appended PG_REW -- the append-only law survives
+        # every grow (pin refreshed for the B3 tail in the SAME commit as the enum grow;
+        # contents of 0..18 unchanged)
+        # AUTHORIZED DRIFT 2026-12-24 (B3): PG_REW appended at the tail in the same commit
+        # as this literal refresh; pages 0..18 keep their ratified meanings.
+        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };", APPC,
+                      "ROOM/SUB/CTA/ALIGN/VOLTS/SOAK/REW sit at the TAIL (persisted ui_page 0..18 keep meaning)")
         i = APPC.index('{"ROOM",')
         j = APPC.index('{"CRAWL",')
         self.assertGreater(i, j, "ROOM entry physically after CRAWL in the PAGES table")
@@ -851,9 +867,13 @@ class A6RoomModes(unittest.TestCase):
         m = APPC.index('{"ALIGN",')
         l = APPC.index('{"CTA",')
         self.assertGreater(m, l, "ALIGN entry physically after CTA (append order kept)")
+        v = APPC.index('{"VOLTS",')
+        self.assertGreater(v, m, "VOLTS entry physically after ALIGN (B4 append order kept)")
 
     def test_dims_session_only_never_persisted(self):
-        # documented choice: dims are session input; flags byte saturated; EPOCH stays 1
+        # documented choice: dims are session input; flags byte saturated; B-wave
+        # schema-2 appends AFTER flags (keymap/cal_dv/actrim/soak_prog) -- room dims
+        # still ride NOTHING (the scan window below proves it structurally)
         self.assertNotIn("st_room_cm", APPC[APPC.index("} st_persist_t;") - 1200:
                                          APPC.index("} st_persist_t;")],
                          "room cells must NOT ride the persisted record (schema untouched)")
@@ -1150,8 +1170,18 @@ class A4CtaBursts(unittest.TestCase):
         d = {(t, k): tuple(a) for t, k, a in ev}
         self.assertEqual(d[(6000, "btn")], ("12",), "reference trigger at 6000")
         self.assertEqual(d[(7000, "btn")], ("8",), "HOME fade isolates the stage")
-        self.assertEqual(d[(8200, "btn")], ("3",), "menu OPEN (tracked)")
-        self.assertEqual(d[(8600, "enc")], ("5", "-1"), "backward wrap hop MAIN(0) -> CTA(14)")
+        self.assertEqual(d[(8000, "btn")], ("3",), "menu OPEN (tracked; A9 re-time 8200->8000)")
+        # B3 AUDIT (AUTHORIZED DRIFT): the backward-wrap chain GREW -- PG_REW(18) appended
+        # means MAIN's backwards neighbour IS REW now, so FIVE spaced single detents carry
+        # the story to CTA (0 -> 18 -> 17 -> 16 -> 15 -> 14). Re-derived in the SAME commit
+        # as the enum grow; navigation is audio-neutral, WAV golden invariant.
+        # A9 AUDIT (AUTHORIZED DRIFT): PG_XOV(19) appended -> SIX hops now, on a 200 ms grid
+        # starting 8100 after the menu-open re-time (0 -> 19 -> 18 -> 17 -> 16 -> 15 -> 14).
+        # Re-derived in the SAME commit as the enum grow; navigation is audio-neutral, WAV
+        # golden invariant (verified by re-render + sha compare at delivery).
+        for t in (8100, 8300, 8500, 8700, 8900, 9100):
+            self.assertEqual(d[(t, "enc")], ("5", "-1"),
+                             f"backward wrap hop @{t} ms (six-detent chain to CTA, A9 edition)")
         # FOLD RULE COMPLIANCE: every multi-step walk is spaced SINGLE-DETENT events.
         preset_walk = [(t, a) for t, k, a in ev if k == "enc" and a == ["3", "1"] and t < 11000]
         self.assertEqual(len(preset_walk), 5, "member 5 reached with five spaced detents")
@@ -1260,8 +1290,16 @@ class A4CtaBursts(unittest.TestCase):
     def test_dispatch_nine_mailboxes_and_snap(self):
         # A3 EXTENDED the chain nine -> eleven (aux 9 = flg_ph_arm); the guard tracks the
         # ratified shape -- it asserts the FULL current chain, never a stale prefix
-        self.assertIn("row->aux == 8 ? flg_rest : flg_ph_arm", APPC,
+        self.assertIn("row->aux == 8 ? flg_rest : row->aux == 9 ? flg_ph_arm", APPC,
                       "dispatch chain extended to eleven mailboxes (A4 nine + A3 arm)")
+        # B3 AUDIT (AUTHORIZED DRIFT): the chain tail GREW -- aux 11 (flg_rew_arm) appended
+        # AFTER aux 10; the guard binds the FULL current chain, never a stale prefix. The
+        # aux 0..10 mappings are textually unchanged (append-only law).
+        self.assertIn("row->aux == 10 ? flg_soak_arm", APPC,
+                      "B2 aux 10 mapping intact (flg_soak_arm)")
+        self.assertIn("row->aux == 11 ? flg_rew_arm\n                   : row->aux == 12 ? flg_xov_arm : flg_ph_arm;", APPC,
+                      "B3 appended aux 11 (flg_rew_arm) as the LAST fallback -- APPEND-ONLY: "
+                      "aux 0..10 mappings textually unchanged, unlisted aux beyond 11 refuses")
         self.assertIn("row->aux == 7 ? 11u", APPC, "PRESET row mx = 11 members")
         self.assertIn("row->aux == 8 ? 4u", APPC, "REST row mx = 4 ladder rungs")
         self.assertIn('{"PRESET",    MRK_FLAG, 7, MFMT_CTA, 0}', APPC)
@@ -1278,8 +1316,16 @@ class A4CtaBursts(unittest.TestCase):
                       "window widened past the glide-disclosure comment mass)")
 
     def test_page_tail_append_order(self):
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };",
-                      APPC, "PG_ALIGN appended after PG_CTA (persisted ui_page 0..15 keep meaning)")
+        # AUTHORIZED DRIFT 2026-12-24 (B4): PG_VOLTS appended at the tail in the same
+        # commit as this literal refresh; pages 0..16 keep their ratified meanings.
+        # AUTHORIZED DRIFT 2026-12-24 (B2): PG_SOAK appended at the tail in the same
+        # commit as this literal refresh; pages 0..17 keep their ratified meanings.
+        # AUTHORIZED DRIFT 2026-12-24 (B3): PG_REW appended at the tail in the same
+        # commit as this literal refresh; pages 0..18 keep their ratified meanings.
+        # AUTHORIZED DRIFT 2026-12-24 (A9): PG_XOV appended at the tail in the same
+        # commit as this literal refresh; pages 0..19 keep their ratified meanings.
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };",
+                      APPC, "PG_XOV appended after PG_REW (persisted ui_page 0..19 keep meaning)")
         self.assertIn('{"CTA",       ROWS_CTA,', APPC)
         self.assertIn('"Study set, not conformance"', APPC,
                       "R10 honesty doctrine rides the page note")
@@ -1467,13 +1513,19 @@ class A3PhaseAlignment(unittest.TestCase):
 
     def test_cell_namespace_extension_and_dispatch(self):
         # MRK_CELL aux>=3 extends past the room trio WITHOUT touching aux 0..2
-        self.assertIn("row->kind == MRK_CELL && row->aux >= 3u", APPC)
+        self.assertIn("row->kind == MRK_CELL && (row->aux == 3u || row->aux == 4u)", APPC)
+        self.assertIn("row->kind == MRK_CELL && (row->aux == 5u || row->aux == 6u)", APPC,
+                      "A9 crossover sandbox: cell namespace extends past phase pair (append-only)")
         self.assertIn('{"TOOL",      MRK_FLAG, 9, MFMT_ARM, 0}', APPC)
         self.assertIn('{"OFFSET",    MRK_CELL, 3, MFMT_PHDEG, 0}', APPC)
         self.assertIn('{"DELAY",     MRK_CELL, 4, MFMT_PHDLY, 0}', APPC)
-        self.assertIn("row->aux == 8 ? flg_rest : flg_ph_arm", APPC,
-                      "dispatch chain now eleven mailboxes")
-        self.assertIn("PG_ALIGN, NPAGES };", APPC, "page appended at the tail")
+        self.assertIn("row->aux == 8 ? flg_rest : row->aux == 9 ? flg_ph_arm", APPC,
+                      "dispatch chain extended (A4 nine + A3 arm); B2 appended aux 10, B3 aux 11")
+        self.assertIn("row->aux == 11 ? flg_rew_arm\n                   : row->aux == 12 ? flg_xov_arm : flg_ph_arm;", APPC,
+                      "B3 mailbox namespace extension -- APPEND-ONLY (aux 0..10 unchanged)")
+        # A9 AUDIT (AUTHORIZED DRIFT): PG_XOV appended at the tail in the same commit as
+        # this literal refresh; pages 0..19 keep their ratified meanings.
+        self.assertIn("PG_VOLTS, PG_SOAK, PG_REW, PG_XOV, NPAGES };", APPC, "page appended at the tail (A9; the tail grew again)")
         self.assertIn('"C = 343 M/S - FLAT BAR CANCELS"', APPC,
                       "convention + hunt target ON the page note (mission text verbatim)")
         self.assertIn("case PG_ALIGN:", APPC, "glyph dispatch wired")

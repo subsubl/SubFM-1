@@ -1,0 +1,63 @@
+# SUBTEST B1 proof — MIDI REMOTE CONTROL over BOTH real transports (USB-MIDI + TRS jack).
+# Grammar: SubCore tests/host.c read_script(). "midi ST D1 D2" queues on the USB surface
+# (src=1); "trs ST D1 D2" queues on the TRS MIDI IN jack (src=2). BOTH feed the ONE
+# dispatcher in app_main (midi_get drained at the main-loop rate, NEVER in ISR context —
+# platform fact F3/API.md: USB-MIDI class-compliant + TRS 31250 baud polled 2 kHz; there is
+# NO BLE MIDI on this platform and none is attempted). OMNI-CHANNEL by design (single-purpose
+# instrument answers whatever the listening position sends; rationale in TECHNICAL.md §B1).
+#
+# WHAT THE RIG CAN SIMULATE (and this script exercises): arbitrary MIDI message injection on
+#   both transports at timed events, including CC + note-on + unknown-CC; the screen at shots;
+#   the WAV. WHAT IT CANNOT (reported honestly, device-level deferred to bench): USB enumeration
+#   latency, TRS baud-level/opto-isolation signalling, controller hardware quirks (velocity
+#   curves, aftertouch, SysEx beyond the 3-byte queue slot), MIDI thru/merge chains, real poll
+#   jitter. The DISPATCH LOGIC is mirrored + proven in tests/test_bwave_features.py.
+#
+# AUDIO PRECEDENCE: every job writes MAIN-LOOP-owned state (canonical KN/P seats, setup
+# mailboxes, UI vars) or posts event-ring codes — byte-identical discipline to the panel
+# handlers. Zero ISR-path pixel/LED writes. Audio precedence untouched.
+# CC MAP under test: 7 level (rides glide), 20/21 freq step ±1 detent (fold law), 22 invert
+#   toggle, 23 instant-mute(>=64)/resume(<64), 24 page jump (modulo the LIVE enum). Unknown
+#   CC 99 is injected and MUST change nothing (ignore law, mirror-proved).
+# Buttons: SEL=3, PLAY=12, HOME=8. Encoders play-layer: KNOB1=2 freq, KNOB2=3 level.
+# Upper anchor: bit 22 (D#5) -> KN[0]=76 (~79.3 Hz), the crossover-region park (R1 workflow).
+5000 keys 0x400000      # park KN[0]=76 (~79.3 Hz) via the D#5 upper-register anchor
+5400 keys 0x0           # release (anchor semantics: position persists until HOME)
+6000 btn 12             # PLAY: SINE at the parked freq, gentle default level
+7000 shot               # B1-a: baseline running (readout ~79.3 Hz)
+7600 midi 0xB0 7 127    # CC7 over USB (data bytes DECIMAL: host.c parses them with %u): level -> GAIN[127] full scale (default is 100, so this
+                       #   is a VISIBLE rise; glide-carried, C5)
+8600 shot               # B1-b: level strip reflects the USB CC7
+9200 trs  0xB0 7 64     # CC7 over the TRS jack: level -> GAIN[64] (TRANSPORT PARITY: the SAME
+                       #   dispatcher answered the second wire with a visible drop)
+10200 shot              # B1-c: full level via TRS
+10800 midi 0xB0 20 0    # CC20: freq step DOWN 76->75 (79.3 -> 77.9 Hz); ladder wins over any override
+11400 midi 0xB0 21 0    # CC21: step UP 75->76
+11800 midi 0xB0 21 0    # CC21: step UP 76->77 (80.8 Hz) — fold law: spaced msgs = discrete steps
+12400 shot              # B1-d: readout shows the stepped frequency
+13000 midi 0xB0 22 0    # CC22: invert TOGGLE (flg_pol 0->1); pol_g crossfade through zero (bounded)
+14000 shot              # B1-e: inverted state (A/B context kept, tone still running)
+14600 midi 0xB0 22 0    # CC22: toggle back (1->0) — two-way, both directions glided
+15400 midi 0xB0 23 100  # CC23 >= 64: MUTE request -> bounded release ramp to EXACT zero (P4 law)
+16400 shot              # B1-f: muted/stopped frame (probe: samples exactly zero in this window)
+17000 trs  0xB0 23 0    # CC23 < 64 over TRS: RESUME -> attack-ramp re-entry from silence
+18000 shot              # B1-g: resumed running (probe: RMS recovers to pre-mute level)
+18600 midi 0xB0 24 5    # CC24: page jump d2=5 -> page 5 (PG_IMD under the CURRENT enum); menu
+                       #   OPENS, sound keeps running. d2 kept < NPAGES so the hop is stable
+                       #   under append-only page growth; the MODULO-FOLD law (d2 >= NPAGES
+                       #   wraps on the LIVE enum) is exhaustively mirror-proved in
+                       #   tests/test_bwave_features.py -- never a frozen literal here.
+19600 shot              # B1-h: target page visible WHILE the tone runs (house law made visible)
+20200 trs  0xB0 24 3    # CC24 over TRS: d2=3 -> page 3 (PG_BURST); second transport, second jump
+21000 shot              # B1-i: BURST page, still running (live-enum modulo, never a stale page)
+21600 midi 0xB0 99 64   # unknown CC 99: IGNORED by law — no state change anywhere (mirror-proved)
+22000 shot              # B1-j: identical state after the stranger message (refusal culture)
+22600 btn 12            # PLAY: stop (release ramp) — cleanup
+23000 btn 8             # HOME: global silence law (silence-with-fade, trim reset) — end clean
+24000 midi 0x90 93 100  # note-on A6 (1760 Hz) FOLD REGRESSION: 1760->880->440->220->110 Hz (4
+                       #   octave halvings into the 20-200 Hz band), triggers the engine;
+                       #   independent segment AFTER the parked proofs so the override cannot
+                       #   contaminate the CC steps above (self-contained)
+25000 shot              # B1-note: running at the folded ~110 Hz (probe window 24500-25700)
+26000 btn 12            # stop
+26500 end

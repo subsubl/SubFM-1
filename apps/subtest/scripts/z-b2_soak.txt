@@ -1,0 +1,70 @@
+# =====================================================================================================
+# z-b2_soak.txt -- B2 SOAK MACHINE host proof script (absolute-ms timeline; deterministic replay).
+# MISSION: prove the unattended endurance machine on a REAL render, with the cooldown pause measured
+#   as EXACT digital silence, the rung walk measured on the committed LADDER rungs, and the
+#   hand-beats-machine takeover witnessed as a DIFFERENTIAL (owner edit persists across machine
+#   cadence where a live machine would have rewritten the seat).
+# Story: trigger the ratified SINE at the default seats (KN[0]=61 -> the 60.0 Hz rung), shot, OPEN
+#   the menu (sound keeps running -- house law), ONE backward-wrap hop lands on SOAK(17): the
+#   newest-neighbour law delivers the B2 tail slot directly. Shot the factory idle state
+#   (PROGRAM LADDER / ARM OFF / LEFT IDLE / CYCLES 0). Cursor to the ARM row, one detent:
+#   OFF -> ARMED. The rising edge latches the persisted program preference, yields any walker
+#   (one automation master), posts EV_CLRF and applies step 0 AT the edge: the freq seat glides
+#   from the 60.0 Hz rung to the 120.0 Hz rung (LAD_RUNG[0]=99) -- C5: never a jump.
+#   The machine then walks the CYCLIC drop ladder (soak_step % 6 -- unlike the walker's one-shot
+#   hold-at-bottom, the soak repeats its circuit until the owner acts; disclosed difference):
+#   120 -> 80 -> 60 -> 40 -> 30 -> 20 -> 120 ... one committed rung every WK_SEQ_MS (800 ms),
+#   every transition glide-mediated. After SOAK_RUN_MS (20 s) the segment ends with EV_MMUTE:
+#   the B1-ratified bounded release ramp lands on EXACT zero (P4 law -- never a cut), and the
+#   PROGRAMMED COOLDOWN PAUSE holds true digital silence for SOAK_COOL_MS (10 s). The rest IS
+#   the feature: it protects the driver and makes the session unattended-safe. Then EV_MRESUME
+#   (attack-ramp re-entry) starts cycle 2 at step 0 (rung 120.0 Hz again) and the CYCLES
+#   readout ticks to 1 -- the countdown rows carry the live phase detail on screen the whole
+#   time (shots C/D/E/F are the on-screen-timer evidence; the armed note strip discloses the
+#   cadence: "RUN 20S - REST 10S"). Close the menu (sound still running -- house law), then the
+#   TAKEOVER: one freq-knob detent during cycle 2. Hand beats machine: the encoder-drain law
+#   disarms the soak INSTANTLY and the owner's edit applies on top (glide-mediated). The probe
+#   proves the disarm as a differential: the freq seat goes QUIET of machine motion across the
+#   same 800 ms cadence grid where checks 6-11 proved the machine WAS moving it. STOP: bounded
+#   release ramp to EXACT zero, then a >= 4.5 s silent tail where the settle+silenGed schema-2
+#   writer commits (host-log witness "settings 0 saved (20 B)" recorded at render time; the
+#   PROGRAM preference was never edited, so the record carries the factory program plus the
+#   session's UI churn, coalesced to ONE commit after the machine's KN[0] activity settled).
+# Timeline is PINNED by tests/test_bwave_features.py::B2SoakLockstep reading BOTH this file and
+#   scripts/bwave_probes.py --suite b2 (edit together, always). Determinism: every timestamp is
+#   absolute ms; renders are byte-reproducible (double-run sha equality is part of the ladder).
+# Buttons: BTN_SEL = 3, BTN_PLAY = 12, BTN_HOME = 8. ENC_KNOB1 = 2 (play-layer freq; in-menu
+#   cursor), ENC_KNOB2 = 3 (play-layer level; in-menu adjust), ENC_KNOB3 = 4 (page forward),
+#   ENC_KNOB4 = 5 (page back). Cursor starts on row 0 (PROGRAM) each page entry.
+# Rows of PG_SOAK: 0 PROGRAM (seat: LADDER/NOISE/MIXED preference) / 1 ARM (session-only flag:
+#   OFF/ARMED -- power loss comes back OFF, never mid-session loud) / 2 LEFT (readout: live phase
+#   countdown, refuses edits) / 3 CYCLES (readout: completed cycles, refuses edits).
+# NOISE/MIXED program disclosure: this script runs the LADDER family (clean sine physics -- the
+#   calibrated-estimator methodology applies rung-for-rung). The other two families are proved
+#   exhaustively by the pure-python schedule mirror (tests/test_bwave_features.py::SoakMachine-
+#   Mirror: band sweep 0..3 cycling, zone snap to NOISE, MIXED parity alternation by cycle) and
+#   by source guards; their audio physics ride the SAME canonical channels (dip-gated band
+#   mailbox + glide-mediated seats), disclosed here rather than simulated.
+# =====================================================================================================
+6000 btn 12                   # PLAY: trigger the ratified SINE at the default seats (reference tone running; KN[0]=61 -> 60.0 Hz rung)
+6600 shot A-play-baseline     # A: play layer, tone running -- baseline reference for the probe's frequency gates
+7000 btn 3                    # menu OPEN (toggle 1: closed->open) -- sound keeps running (house law)
+7150 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #0: page 0 -> 19 (XOV, the A9-appended tail) -- A9 AUDIT: PG_XOV(19) appended, so the newest neighbour IS XOV now and reaching SOAK takes THREE spaced single detents (0 -> 19 -> 18 -> 17); the z-a3/z-a4/z-b4 hop-grows-with-the-tail precedent, two grows later. Navigation is AUDIO-NEUTRAL: the recorded WAV golden is invariant across this re-derivation (verified by re-render + sha compare at delivery).
+7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 19 -> 18 (REW) -- ONE detent, the newest-neighbour law (B3 AUDIT: when B2 wrote this the SAME single hop landed on SOAK because SOAK WAS the tail; appending PG_REW(18) re-derived the wrap so reaching SOAK now takes TWO spaced single detents -- the z-a3/z-a4/z-b4 hop-grows-with-the-tail precedent, one grow later)
+7650 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #2: page 18 -> 17 (SOAK) -- fold rule: 250 ms spacing. Navigation is AUDIO-NEUTRAL: the recorded WAV golden is invariant across this re-derivation (verified by re-render + sha compare at delivery).
+7900 shot B-soak-idle         # B: SOAK factory state -- PROGRAM "LADDER" / ARM "OFF" / LEFT "IDLE" / CYCLES "0"
+8400 enc 2 1                  # cursor row 0 (PROGRAM) -> row 1 (ARM)
+8800 enc 3 1                  # ARM detent OFF -> ARMED: the rising edge latches st_soak_prog (% 3), yields any walker, posts EV_CLRF, applies step 0 AT the edge (KN[0]=LAD_RUNG[0]=99 -> glide toward 120.0 Hz; engine already running, so no EV_PLAY re-trigger)
+9300 shot C-soak-armed        # C: ARMED + countdown running (LEFT "19.x s") + cadence disclosure on the note strip ("RUN 20S - REST 10S")
+14000 shot D-run-mid          # D: mid-RUN1 screen evidence -- countdown falling, CYCLES still 0, ladder walk audible (rung 99 wrap landed at ~13.6 s nominal)
+# (nominal 28800 = arm+SOAK_RUN_MS: EV_MMUTE bounded release ramp -> EXACT zero; the probe
+#  locates the zero-run onset EMPIRICALLY, latency-independent -- no event needed here)
+29500 shot E-cool              # E: COOL phase -- LEFT counts the programmed rest down ("R9.x s" marker); audio is in/beyond the bounded ramp to silence
+# (nominal 38800 = arm+30000: EV_MRESUME attack-ramp re-entry -- step 0 re-applied at the
+#  resume edge (rung 120.0 Hz), soak_cyc ticks to 1, countdown restarts at 20.0 s)
+39500 shot F-resume            # F: cycle 2 evidence -- CYCLES "1", countdown restarted, tone back on the attack ramp at the rung-99 landing
+41500 btn 3                    # menu CLOSE (toggle 2: open->closed) -- sound STILL running (house law); the machine keeps walking cycle 2's ladder behind the closed menu
+42500 enc 2 1                  # OWNER TAKEOVER: freq-knob +1 detent during cycle 2 -- encoder-drain law: hand beats machine, the soak disarms INSTANTIaneously (ARM row would read OFF) and the owner's edit applies on top, glide-mediated. Pre-takeover checks proved machine motion at EVERY 800 ms edge; post-takeover the seat must go quiet of machine motion across the same grid -- the differential IS the disarm proof.
+43500 shot G-takeover          # G: play layer post-takeover -- menu closed, tone running at the owner's detent, machine yielded (screen evidence accompanies the audio differential)
+46000 btn 12                   # STOP: bounded release ramp to EXACT zero (P4 -- never a cut); BTN_PLAY edge also disarms any residue (idempotent here)
+51000 end                      # >= 4.5 s silent tail: the settle+silenGed writer commits the coalesced record (host-log witness at render time)

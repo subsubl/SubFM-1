@@ -37,7 +37,9 @@
 13200 shot            # H: settled — trim reset (frequency back to the untrimmed default),
                       # cones at rest, idle breathe phase (slow triangle)
 13600 btn 3           # SEL: open the menu on its MAIN monitoring page (sound stays stopped)
-14100 shot            # I: menu MAIN page — page chip 1/16, MENU chip, duo still present
+14100 shot            # I: menu MAIN page — page chip 1/N under the LIVE enum (N grows
+                      #    with every append; the chip is parsed live, never a literal),
+                      #    MENU chip, duo still present
 14500 enc 4 1         # KNOB3: page forward -> TONE (cursor lands on LEVEL)
 15000 shot            # J: TONE page — LEVEL + FINE TRIM rows
 15400 enc 4 1         # -> SWEEP
@@ -52,10 +54,12 @@
 19500 shot            # O: DISPLAY defaults — ANIMATION ON / BACKDROP SUBTLE / PALETTE HOUSE
 19900 enc 3 -1        # KNOB2: ANIMATION -> OFF (row 0; reduced-motion equivalence kicks in)
 20300 enc 5 -1        # KNOB4 page back: DISPLAY(6) -> IMD(5). THE NAVIGATION RE-DERIVATION:
-                      #    NPAGES is SIXTEEN now -- A6/A7/A4/A3 appended ROOM/SUB/CTA/ALIGN to
-                      #    the tail -- so the old "five hops forward wrap to MAIN" arithmetic
-                      #    (written when the table was twelve) is retired. Legs below take the
-                      #    shortest correct direction and carry the modulo arithmetic in comments.
+                      #    NPAGES is SEVENTEEN now -- A6/A7/A4/A3 appended ROOM/SUB/CTA/ALIGN
+                      #    and B4 appended VOLTS to the tail -- so the old "five hops forward
+                      #    wrap to MAIN" arithmetic (written when the table was twelve) is
+                      #    retired. Legs below take the shortest correct direction and carry
+                      #    the modulo arithmetic in comments. Landings are computed mod the
+                      #    LIVE enum count at render time, never from a frozen literal.
                       #    Fold law unchanged: one detent = one hop; magnitude never stacks.
 20450 enc 5 -1        # -> NOISE (4)
 20600 enc 5 -1        # -> BURST (3)
@@ -118,11 +122,39 @@
 33600 shot            # X: CALIB page — mains-first procedure steps + the delay-math cheat-sheet
 34000 enc 4 1         # -> CRAWL (11)
 34400 shot            # Y: CRAWL page — sub-placement crawl procedure ("you are the mic tonight")
-34800 enc 4 1         # -> ROOM (12)   [THE WRAP LAW, sixteen-page edition: forward past CRAWL
-34950 enc 4 1         # -> SUB (13)     now runs through the four adoption-wave pages ROOM/SUB/
-35100 enc 4 1         # -> CTA (14)     CTA/ALIGN before wrapping back to MAIN]
-35250 enc 4 1         # -> ALIGN (15)
-35400 enc 4 1         # -> MAIN (0)    [5/5 -- wrap: 15 + 1 = 16 = 0 (mod 16)]
-35550 btn 3           # SEL: close the menu — back to the play layer
-35700 shot            # U: final play page — house MAIN screen, restored defaults
-36200 end
+34800 enc 4 1         # -> ROOM (12)   [THE WRAP LAW, TWENTY-PAGE edition (A9 RE-DERIVED):
+34950 enc 4 1         # -> SUB (13)     forward past CRAWL runs through ROOM/SUB/CTA/ALIGN/
+35100 enc 4 1         # -> CTA (14)     VOLTS/SOAK/REW/XOV before wrapping back to MAIN. A9
+35250 enc 4 1         # -> ALIGN (15)   appended PG_XOV(19): the B3-era "18 + 1 = 19 = 0
+35400 enc 4 1         # -> VOLTS (16)   (mod 19)" wrap beat is RETIRED -- 18+1=19 is now
+35550 shot            #    the XOV slot and the wrap takes one more hop (19+1=20=0 mod 20).
+                      #    One detent per hop; landings computed mod the LIVE enum (20).
+                      # Z: VOLTS page (B4) — ESTIMATE refuses with "UNCAL" until calibrated;
+                      #    LEVEL row carries the exact dBFS beside it; note strip states the
+                      #    procedure. Gallery candidate for the B4 screen-evidence ladder.
+35750 enc 4 1         # -> SOAK (17)    [one detent per hop; landings computed mod the LIVE enum (20)]
+35900 shot            # AA: SOAK page (B2) — PROGRAM LADDER / ARM OFF / LEFT "IDLE" / CYCLES
+                      #    "0": the factory idle state of the endurance machine. No letter:
+                      #    the alphabet is exhausted (A..Z all committed across the waves),
+                      #    and the millisecond IS the shot identity in SHOT_INTENT. Gallery
+                      #    candidate for the B2 screen-evidence ladder.
+36100 enc 4 1         # -> REW (18)     [the B3-appended slot: 17 + 1 = 18 under the LIVE
+                      #    enum. The B2-era wrap beat "18 = 0 (mod 18)" is RETIRED -- with
+                      #    PG_REW(18) appended the wrap took one MORE hop (NINETEEN-page
+                      #    edition, re-derived in the SAME commit as the enum grow).]
+36250 shot            # REW page (B3) — ARM OFF / STATE OFF / PROG IDLE / SPAN "20 TO 200 HZ":
+                      #    the factory idle state of the measurement stimulus. Millisecond
+                      #    identity (alphabet exhausted, AA precedent). Gallery candidate
+                      #    for the B3 screen-evidence ladder.
+36450 enc 4 1         # -> XOV (19)     [the A9-appended tail: 18 + 1 = 19 under the LIVE
+                      #    enum. The B3-era wrap beat "19 = 0 (mod 19)" is RETIRED -- with
+                      #    PG_XOV(19) appended the wrap takes one MORE hop (TWENTY-page
+                      #    edition, re-derived in the SAME commit as the enum grow).]
+36600 shot            # XOV page (A9) — ARM OFF / FAMILY LR12 / CORNER 40 Hz / LAW "LP LEFT -
+                      #    HP RIGHT": the factory idle state of the crossover sandbox.
+                      #    Millisecond identity (alphabet exhausted, AA precedent). Gallery
+                      #    candidate for the A9 screen-evidence ladder.
+36800 enc 4 1         # -> MAIN (0)     [wrap: 19 + 1 = 20 = 0 (mod 20)]
+37000 btn 3           # SEL: close the menu — back to the play layer
+37200 shot            # U: final play page — house MAIN screen, restored defaults
+37650 end

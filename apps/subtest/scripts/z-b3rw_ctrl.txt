@@ -1,0 +1,32 @@
+# z-b3rw_ctrl.txt -- DIFFERENTIAL CONTROL for the B3 bitwise-identity witness.
+# This script is z-b3_rew.txt with EXACTLY THREE events removed: the ARM detents
+# at 8400 / 13100 / 13600 ms (enc 3 1 on the REW ARM row). EVERY other event --
+# trigger, navigation, menu toggles, ALL SEVEN SHOTS (identical payloads), STOP,
+# end -- is timestamp-identical to the armed story. Navigation/shots are AUDIO-
+# NEUTRAL by house design; the ONLY audio-bearing difference between the two
+# renders is the R-leg chirp itself. Rendering this stream UNARMED and comparing
+# the DECODED LEFT channels against the armed render is the mission's witness:
+# np.array_equal(L_armed, L_ctrl) over the full span proves the left channel is
+# BYTE-IDENTICAL armed-vs-unarmed. The RIGHT channels must differ inside the
+# sweep windows (the stimulus really fired) and agree everywhere else (prefix
+# twin + post-release tail). Structural diff pinned by tests::B3RewLockstep
+# reading BOTH files.
+6000 btn 12                   # PLAY: identical trigger tier to the armed story
+6600 shot A-play-baseline     # A: play layer baseline (screen parity with the armed render)
+7000 btn 3                    # menu OPEN (identical navigation; audio-neutral)
+7150 enc 5 -1                 # backward wrap hop onto XOV(19) -- IDENTICAL navigation to the
+                              #   armed story (A9 AUDIT: the B3-era single hop grew to two spaced
+                              #   detents when PG_XOV(19) appended; audio-neutral, WAV-invariant)
+7400 enc 5 -1                 # backward wrap hop onto REW(18) -- page reached, NEVER armed
+7900 shot B-rew-idle          # B: REW at rest -- ARM "OFF" forever in this control
+                             # (no detent at 8400: THIS is the differential)
+8900 shot C-rew-running       # C: control counterpart of the armed RUNNING shot --
+                             #    STATE stays "OFF" here (the armed render shows the sweep)
+12600 shot D-rew-done         # D: control counterpart of the armed DONE shot -- STATE "OFF"
+14200 shot E-rearm-running    # E: control counterpart of the armed re-arm shot -- still "OFF"
+                             #    (no detents at 13100/13600: the armed story disarms/re-arms here)
+17900 shot F-rew-done2        # F: control counterpart of the second DONE shot -- still "OFF"
+18300 btn 3                   # menu CLOSE (identical; sound STILL running)
+18500 shot G-play-postclose   # G: play layer post-close (identical)
+18800 btn 12                  # STOP: identical bounded release to EXACT zero (P4)
+23300 end                     # identical silent tail (settle+silenGed writer)

@@ -611,6 +611,344 @@ def voss_trim_table():
     return v
 
 
+def chirp_schedule(n_seg: int = 200, dwell: int = 882):
+    """B3 REW-style exponential-sine-sweep schedule, COMMITTED offline.
+
+    One decade (20.0 -> 200.0 Hz) split into n_seg equal-DWELL segments; each
+    segment's phase increment is the Q32 value of its GEOMETRIC-CENTRE frequency
+    in x10 Hz units: inc = (fx_c * INC_X10_Q7) >> 7. Geometric centre is the
+    log-space midpoint: it equalises the relative stair error at both segment
+    edges (<= sqrt(rho)-1, rho = 10^(1/n_seg) ~= 0.58% at 200 segments) -- the
+    integer-honest approximation of the continuous log law (no runtime pow/log,
+    house law), disclosed on-page and gated against the float oracle here.
+
+    Exactness: n_seg*dwell = 200*882 = 176400 = 4.0000 s * FS EXACTLY (no
+    remainder to disclose); scalars carry the committed totals so the probe,
+    the page and the firmware quote ONE truth."""
+    exact = 2.0 ** 32 / (10.0 * FS)
+    iq7 = r_int(exact * 128.0)
+    fx, incs = [], []
+    for i in range(n_seg):
+        c = r_int(FMIN_X10 * 10.0 ** ((i + 0.5) / n_seg))   # geometric centre, x10 Hz
+        fx.append(c)
+        incs.append(int((max(0, min(FMAX_X10, c)) * iq7) // 128))
+    return fx, incs
+
+
+# ---- A9 XOV: integer-coefficient biquad crossover bank (COMMITTED OFFLINE) ----
+# House law: NO runtime float coefficient guessing. Every coefficient is computed
+# HERE (host float reference math, same discipline as SIN/GAIN/CHIRP), QUANTISED
+# to int32 Q30, then SIMULATED sample-exactly in INTEGER arithmetic (the same
+# DIRECT-FORM-I recursion the engine will walk) against a float oracle before it
+# earns a table slot. Q30 -- not Q14/Q15 -- is forced by physics: at the 40 Hz
+# corner w0 = 2*pi*40/44100 is tiny and the LP numerator b0 ~ 1.6e-5 would
+# quantise to ZERO in any 16-bit format (dead filter); Q30 keeps ~29 bits of
+# headroom below unity coefficients (relative error < 1e-4 worst case).
+XOV_FAM = ("LR12", "LR24", "BW12")     # family index order == row detent order
+XOV_CORNERS_X10 = (400, 600, 900, 1200, 1600, 2000)   # 40..200 Hz sweepable corner
+XOV_NSEG_PER_FAM = {"LR12": 1, "LR24": 2, "BW12": 1}  # biquad sections per family
+XOV_Q_PER_FAM = {"LR12": 0.5,                      # critically damped: two real
+                 "LR24": 0.7071067811865476,       # poles == two cascaded
+                 "BW12": 0.7071067811865476}       # first-order stages; LR24 =
+XOV_QSHIFT = 30                                   # two cascaded Butterworth secs
+_XOV_IDENTITY = (1 << XOV_QSHIFT, 0, 0, 0, 0)    # exact passthrough section:
+# Unused slots in the flattened emission carry THIS (b0=2^30, rest 0 => y=x
+# exactly), so a mis-index degrades to passthrough, NEVER to silence. Disclosed.
+
+
+def _biquad_lp(f_c: float, q: float):
+    """RBJ-cookbook 2nd-order lowpass (float design only). Returns
+    (b0,b1,b2,a1,a2) normalised a0=1. Gain at w0 is exactly q."""
+    w0 = 2.0 * math.pi * f_c / FS
+    cw, sw = math.cos(w0), math.sin(w0)
+    al = sw / (2.0 * q)
+    b0, b1, b2 = (1.0 - cw) / 2.0, 1.0 - cw, (1.0 - cw) / 2.0
+    a0, a1, a2 = 1.0 + al, -2.0 * cw, 1.0 - al
+    return b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+
+
+def _biquad_hp(f_c: float, q: float):
+    """RBJ-cookbook 2nd-order highpass companion (same denominator). The signed
+    LP+HP voltage sum is flat for the LR families under ONE polarity convention
+    (gates measure WHICH sigma wins and disclose it -- standard LR driver-wiring
+    law); the Butterworth family is power-complementary (|LP|^2+|HP|^2 = 1)."""
+    w0 = 2.0 * math.pi * f_c / FS
+    cw, sw = math.cos(w0), math.sin(w0)
+    al = sw / (2.0 * q)
+    b0, b1, b2 = (1.0 + cw) / 2.0, -(1.0 + cw), (1.0 + cw) / 2.0
+    a0, a1, a2 = 1.0 + al, -2.0 * cw, 1.0 - al
+    return b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+
+
+def _q30(x: float) -> int:
+    """Quantise to signed int32 Q30 (round-half-away via house r_int); gated."""
+    v = r_int(x * float(1 << XOV_QSHIFT))
+    if not -(1 << 31) <= v < (1 << 31):
+        raise SystemExit(f"XOV coefficient out of int32 Q30 range: {x}")
+    return v
+
+
+XOV_SHIFTS = 12          # guard/fraction bits: recursion runs in the y<<12 domain
+_XOV_QS = 1 << (XOV_QSHIFT - 1)     # round-half-up bias for the >>Q step
+_XOV_OS = 1 << (XOV_SHIFTS - 1)     # round-half-up bias for the output >>S step
+
+
+def xov_sim(coefs, xs):
+    """INTEGER DIRECT-FORM-I simulation -- sample-exact mirror of the engine
+    recursion (stage-2 C walks THIS arithmetic, tests mirror it test-side):
+        Yi = B0*(x<<S) + B1*x1 + B2*x2 - A1*y1 - A2*y2 + 2^(Q-1)
+        yi = Yi >> Q                                  (states live in <<S domain)
+        y  = (yi + 2^(S-1)) >> S                      (true-amplitude output)
+    WHY THE EXTENDED DOMAIN (measured, not guessed): at the 40 Hz corner the
+    per-sample feedforward mass (b-sum x amplitude + rounding bias ~ 9.5e8)
+    NEVER crosses 2^30, so a plain-domain recursion is pinned at the zero
+    fixed point -- feedback can never bootstrap (DEAD FILTER, caught by the
+    gates on the first live run). Scaling states by 2^S cancels EXACTLY in the
+    rational transfer function while giving the bootstrap its headroom; the
+    C engine mirrors this domain-for-domain. Overflow audit: x<<S <= 2^27,
+    |coef| <= 2^31, products <= 2^58 << 2^63 (gated over burst+impulse).
+    Disclosed biases: round-half-up inside (+<=0.5 yi-LSB/sample; the 40 Hz
+    corner's DC compliance ~2^30/34734 turns that into a <= ~4-count output
+    drift under CONSTANT input -- gated by xov_dc_fidelity below) and one
+    round-half-up at the output step (<= 0.5 LSB). Deterministic throughout."""
+    b0, b1, b2, a1, a2 = coefs
+    x1 = x2 = y1 = y2 = 0
+    S = XOV_SHIFTS
+    ys = []
+    for x in xs:
+        xs_ = x << S
+        yi = (b0 * xs_ + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2 + _XOV_QS) >> XOV_QSHIFT
+        ys.append((yi + _XOV_OS) >> S)
+        x2 = x1
+        x1 = xs_
+        y2 = y1
+        y1 = yi
+    return ys
+
+
+def xov_chain(coefs_flat, xs, nseg):
+    """Cascade nseg sections (5 ints each, Q30) in order; LR24 walks two."""
+    cur = xs
+    for k in range(nseg):
+        cur = xov_sim(tuple(coefs_flat[k * 5:(k + 1) * 5]), cur)
+    return cur
+
+
+def xov_cresp(coefs_f, freqs):
+    """Complex H(e^jw) per frequency for ONE float-designed section (oracle)."""
+    b0, b1, b2, a1, a2 = coefs_f
+    out = []
+    for f in freqs:
+        w = 2.0 * math.pi * f / FS
+        z1 = complex(math.cos(-w), math.sin(-w))
+        z2 = complex(math.cos(-2 * w), math.sin(-2 * w))
+        num = b0 + b1 * z1 + b2 * z2
+        den = 1.0 + a1 * z1 + a2 * z2
+        out.append(num / den)
+    return out
+
+
+def xov_design():
+    """Build the committed bank: per family {name, nseg, q, lp/hp lists of
+    per-corner flat tuples of 5*nseg Q30 ints}. Family semantics (ratified,
+    stated on-page):
+      LR12 : ONE critically-damped Q=0.5 section == two cascaded real-pole
+             first-order stages; 12 dB/oct Linkwitz-Riley slope; leg gain at
+             the corner is exactly Q (-6.02 dB);
+      LR24 : TWO cascaded Q=0.7071 Butterworth sections per leg; 24 dB/oct;
+             leg gain at the corner Q^2 (-6.02 dB) -- the LR law;
+      BW12 : ONE Q=0.7071 section (Butterworth, 12 dB/oct); leg gain at the
+             corner Q (-3.01 dB); POWER-complementary comparator whose
+             voltage sum is deliberately NOT flat (disclosed, never hidden).
+    Quantisation: every coefficient -> int32 Q30 via _q30 (range-gated)."""
+    fams = []
+    for fam in XOV_FAM:
+        nseg = XOV_NSEG_PER_FAM[fam]
+        q = XOV_Q_PER_FAM[fam]
+        rows_lp, rows_hp = [], []
+        for fc_x10 in XOV_CORNERS_X10:
+            fc = fc_x10 / 10.0
+            rows_lp.append(tuple(_q30(c)
+                                 for s in (_biquad_lp(fc, q) for _ in range(nseg))
+                                 for c in s))
+            rows_hp.append(tuple(_q30(c)
+                                 for s in (_biquad_hp(fc, q) for _ in range(nseg))
+                                 for c in s))
+        fams.append({"name": fam, "nseg": nseg, "q": q,
+                     "lp": rows_lp, "hp": rows_hp})
+    return fams
+
+
+_XOV_BANK_CACHE = {}
+
+
+def xov_bank():
+    """Memoised design+gates (deterministic => --write/--check/--report agree
+    byte-for-byte while paying the simulation cost once per process)."""
+    if "bank" not in _XOV_BANK_CACHE:
+        fams = xov_design()
+        _XOV_BANK_CACHE["bank"] = (fams, xov_gates(fams))
+    return _XOV_BANK_CACHE["bank"]
+
+
+def xov_gates(fams):
+    """Simulation gates executed ONCE per process on the COMMITTED INTEGER
+    tables (never on the float design alone). Evidence dict; the hard booleans
+    and the named numeric bands are mapped onto invariants()/check_invariants()
+    so a violation fails --check LOUDLY. What is proven per family x corner:
+
+      (1) BOUNDEDNESS + IMPULSE DECAY: a +/-16384 alternating burst (4096
+          samples) and a single 16384 impulse (4096-sample response) over BOTH
+          paths keep every output inside 2^30 and settle below 64 (=-48 dB of
+          the impulse) in the final 256 samples -- no overflow wrap, no
+          instability, on the committed grid;
+      (2) CORNER SEMANTICS: the integer sim's -target-dB point (target =
+          20*log10(Q^nseg): -6.02 dB for BOTH LR families / -3.01 dB for BW12)
+          tracks the designed corner within 2% -- Q30 quantisation shift
+          measured, never assumed;
+      (3) QUANTISATION FIDELITY: integer-sim steady-state gain AT the corner
+          agrees with the float-design target within 0.10 dB;
+      (4) COMPLEMENTARITY (the ratified laws, per family):
+            LR12/LR24: SIGNED voltage-sum flatness -- for EACH corner the best
+              sigma in {+1,-1} keeps |Hlp + sigma*Hhp| within 0.5 dB of UNITY
+              across 30..400 Hz (an all-pass sum => unit magnitude); the winning
+              sigma must be IDENTICAL across all six corners of the family (the
+              LR polarity law is frequency-independent -- consistency gated,
+              winners disclosed as evidence: LR12 expects -1, LR24 +1, because
+              squaring the section flips the phase convention twice);
+            BW12: POWER sum |Hlp|^2 + |Hhp|^2 = 1 within 0.05 dB on the float
+              designs AND within 0.25 dB on the QUANTISED coefficients (the
+              Butterworth identity, measured on what actually ships);
+      (5) STOPBAND (integer sim, steady-state RMS): LR24 <= -40 dB and
+          LR12 <= -20 dB and BW12 <= -18 dB at 4x corner (ideal toes -48/-24/
+          -24 dB; gates stay conservative)."""
+    ev = {"bounded": True, "impulse_settled": True, "lr_sign_consistent": True,
+          "corner_shift_pct_max": 0.0, "quant_fid_db_max": 0.0,
+          "lr_vsum_dev_db_max": 0.0, "lr_sign_lr12": 0, "lr_sign_lr24": 0,
+          "bw_psum_dev_db": 0.0, "bw_psum_dev_db_quant": 0.0,
+          "lr24_stop4x_db": 0.0, "lr12_stop4x_db": 0.0, "bw12_stop4x_db": 0.0,
+          "max_abs_y": 0, "dc_err_max_counts": 0}
+    probe_freqs = [30.0, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0,
+                   250.0, 315.0, 400.0]
+    burst = [16384 if i % 2 == 0 else -16384 for i in range(4096)]
+    impulse = [16384] + [0] * 4095
+    qs_float = float(1 << XOV_QSHIFT)
+
+    def _gain_db(secs_q, f_hz, periods=6):
+        """Steady-state gain with EXACT-INTEGER-PERIOD windows (the honest way,
+        caught empirically): the discrete sine's fundamental period is P = m*FS/f
+        samples (m = least integer making m*FS/f integral -- e.g. 2205 at the
+        40 Hz corner), and ANY window of n*P samples carries an UNBIASED,
+        phase-invariant RMS. Naive partial-cycle windows bias the ratio by
+        O(phase/window-fraction): measured first-hand -- LR12/BW12 read -8.9 dB
+        off at 40 Hz while LR24 (two sections => exact -180 deg at fc => the
+        output is the sign-flipped input, RMS-invariant) read TRUE. Same filter
+        bank, two windows, one truth: the windows were the defect, never the
+        coefficients."""
+        per = FS / f_hz
+        m = 1
+        while m <= 64 and abs(m * per - round(m * per)) > 1e-9:
+            m += 1
+        P = int(round(m * per))              # discrete fundamental period
+        j = max(1, -(-384 // P))             # tail = j*P >= 384 samples
+        ns = (periods + j) * P
+        amp = 12000
+        xs = [int(amp * math.sin(2 * math.pi * f_hz * i / FS)) for i in range(ns)]
+        ys = xov_chain(secs_q, xs, len(secs_q) // 5)
+        tl = j * P
+        rin = math.sqrt(sum(v * v for v in xs[-tl:]) / tl)
+        rout = math.sqrt(sum(v * v for v in ys[-tl:]) / tl)
+        return 20.0 * math.log10(rout / rin) if rin > 0 and rout > 0 else -999.0
+
+    sign_sets = {"LR12": set(), "LR24": set()}
+    # DC fidelity (ALL families, lowest corner = worst DC compliance): a constant
+    # 5000 must land within +/-8 counts of truth after settling -- this pins BOTH
+    # the bootstrap fix AND the disclosed round-half-up drift budget in one gate.
+    ev["dc_err_max_counts"] = 0
+    for fam in fams:
+        nseg, q = fam["nseg"], fam["q"]
+        target_db = 20.0 * math.log10(q ** nseg)
+        for ci, fc_x10 in enumerate(XOV_CORNERS_X10):
+            fc = fc_x10 / 10.0
+            lp_q, hp_q = fam["lp"][ci], fam["hp"][ci]
+            # (1) boundedness + impulse decay, both paths
+            for secs in (lp_q, hp_q):
+                ys = xov_chain(secs, burst, nseg)
+                ev["max_abs_y"] = max(ev["max_abs_y"], max(abs(v) for v in ys))
+                if any(abs(v) >= (1 << 30) for v in ys):
+                    ev["bounded"] = False
+                yi = xov_chain(secs, impulse, nseg)
+                if max(abs(v) for v in yi[-256:]) >= 64:
+                    ev["impulse_settled"] = False
+            # (1b) DC fidelity on the committed integer tables
+            ysd = xov_chain(lp_q, [5000] * 3000, nseg)
+            ev["dc_err_max_counts"] = max(ev["dc_err_max_counts"],
+                                          abs(sum(ysd[-256:]) // 256 - 5000))
+            # (2) corner semantics: bisect the -target-dB point on the INTEGER sim
+            lo, hi = fc * 0.7, fc * 1.5
+            for _ in range(10):
+                mid = 0.5 * (lo + hi)
+                if _gain_db(lp_q, mid) > target_db:
+                    lo = mid
+                else:
+                    hi = mid
+            err_pct = abs(0.5 * (lo + hi) - fc) / fc * 100.0
+            ev["corner_shift_pct_max"] = max(ev["corner_shift_pct_max"], err_pct)
+            # (3) quantisation fidelity: integer gain AT fc vs the float target
+            g_int = _gain_db(lp_q, fc, periods=8)
+            ev["quant_fid_db_max"] = max(ev["quant_fid_db_max"], abs(g_int - target_db))
+            # (5) stopband toes
+            g4 = _gain_db(lp_q, fc * 4.0, periods=6)
+            if fam["name"] == "LR24":
+                ev["lr24_stop4x_db"] = min(ev["lr24_stop4x_db"], g4)
+            elif fam["name"] == "LR12":
+                ev["lr12_stop4x_db"] = min(ev["lr12_stop4x_db"], g4)
+            else:
+                ev["bw12_stop4x_db"] = min(ev["bw12_stop4x_db"], g4)
+            # (4) complementarity, float-oracle witness (cascade = section product)
+            ql, qh = _biquad_lp(fc, q), _biquad_hp(fc, q)
+            hl = [1.0 + 0.0j]
+            hh = [1.0 + 0.0j]
+            hq_l = [1.0 + 0.0j]
+            hq_h = [1.0 + 0.0j]
+            for k in range(nseg):
+                hl = [a * b for a, b in zip(hl, xov_cresp(ql, probe_freqs))]
+                hh = [a * b for a, b in zip(hh, xov_cresp(qh, probe_freqs))]
+                cq_l = tuple(c / qs_float for c in lp_q[k * 5:(k + 1) * 5])
+                cq_h = tuple(c / qs_float for c in hp_q[k * 5:(k + 1) * 5])
+                hq_l = [a * b for a, b in zip(hq_l, xov_cresp(cq_l, probe_freqs))]
+                hq_h = [a * b for a, b in zip(hq_h, xov_cresp(cq_h, probe_freqs))]
+            if fam["name"] == "BW12":
+                def _pdev(pairs):
+                    out = []
+                    for a, b in pairs:
+                        p = abs(a) ** 2 + abs(b) ** 2
+                        out.append(abs(10.0 * math.log10(p)) if p > 1e-12 else 999.0)
+                    return max(out)
+                dev = _pdev(zip(hl, hh))
+                devq = _pdev(zip(hq_l, hq_h))
+                ev["bw_psum_dev_db"] = max(ev["bw_psum_dev_db"], dev)
+                ev["bw_psum_dev_db_quant"] = max(ev["bw_psum_dev_db_quant"], devq)
+            else:
+                best = None
+                for sigma in (1, -1):
+                    mags = [abs(a + sigma * b) for a, b in zip(hl, hh)]
+                    # a null (m ~ 0) is MAXIMALLY non-flat: score it 999 dB,
+                    # never skip it -- skipping would flatter a wrong sigma.
+                    dev = max((abs(20.0 * math.log10(m)) if m > 1e-9 else 999.0)
+                              for m in mags)
+                    if best is None or dev < best[0]:
+                        best = (dev, sigma)
+                ev["lr_vsum_dev_db_max"] = max(ev["lr_vsum_dev_db_max"], best[0])
+                sign_sets[fam["name"]].add(best[1])
+    for name, sigmas in sign_sets.items():
+        if len(sigmas) != 1:
+            ev["lr_sign_consistent"] = False
+        else:
+            ev["lr_sign_" + name.lower()] = sigmas.pop()
+    return ev
+
+
 def scalars(inc_x10_q7: int):
     s = {}
     # band endpoints (0.1 Hz units) — the engine clamps the frequency pipeline to these
@@ -636,10 +974,116 @@ def scalars(inc_x10_q7: int):
 
 
 # ---------------------------------------------------------------- build + invariants
+# ---- B-WAVE (feat/subtest-bwave): B5/B6 KEYMAP preference dimension ---------------
+# The ISO 1/3-octave acoustic centres named by the owner mission (x10 Hz units,
+# standard series 16 Hz .. 250 Hz). Two of the thirteen sit OUTSIDE the ratified
+# 20.0..200.0 Hz instrument band and land on the band EDGE by nearest-detent --
+# disclosed as invariant counts, never hidden (house honesty culture).
+ISO_CENTERS_X10 = [160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500]
+N_KEYS = 27                                   # full panel matrix F3..G5
+
+
+def _nearest_detent(lad, f_x10):
+    """Nearest committed ladder detent to a target in x10 Hz units; ties resolve
+    to the LOWER detent deterministically (ARP_PAT precedent)."""
+    return min(range(128), key=lambda i: (abs(lad[i] - f_x10), i))
+
+
+def keymap_tables():
+    """B5/B6: the two relayout dimensions as committed detent tables.
+
+    ISO mode: the 27 keys map MONOTONICALLY onto the 13 standard centres,
+    idx(k) = k*13//27 -- every centre gets at least one key, adjacent keys may
+    share one (redundancy is harmless; MONOTONICITY is the contract: low keys
+    pull low centres, high keys pull high centres). CHROMATIC mode: the 27 keys
+    are the 27 semitones C0..D2 (MIDI notes 12..38, A440 reference) -- the
+    mission's stated room-mode hunting region, exactly 27 notes for exactly 27
+    keys. Both snap through the SAME glide-mediated KN[0]/P[0] channel the
+    upper-register anchors use (C5: nothing is ever stepped into the audio
+    path); out-of-band targets clamp to the band edge with the count DISCLOSED
+    by the invariant gates below."""
+    lad = ladder_table(128)
+    iso_det, iso_band = [], []
+    for k in range(N_KEYS):
+        ci = k * len(ISO_CENTERS_X10) // N_KEYS
+        iso_band.append(ci)
+        iso_det.append(_nearest_detent(lad, ISO_CENTERS_X10[ci]))
+    chr_det, chr_fx = [], []
+    for k in range(N_KEYS):
+        f_hz = 440.0 * 2.0 ** ((12 + k - 69) / 12.0)     # MIDI note 12+k, A440 ref
+        fx = r_int(f_hz * 10.0)
+        chr_fx.append(fx)
+        chr_det.append(_nearest_detent(lad, fx))
+    # octave-group thresholds for the LED active-band glow predicate (runtime scans
+    # these three integers; UI rate only, zero floats): groups C0-B0 / C1-B1 / C2-D2
+    grp_lo = [chr_fx[0], chr_fx[12], chr_fx[24]]
+    return iso_det, iso_band, chr_det, chr_fx, grp_lo
+
+
+def actrim_shelf_table(n_buckets=20):
+    """B4: the <20 Hz AC-coupling compensation shelf, Q8 factors per 10-x10Hz bucket.
+
+    MODEL, disclosed as such (approximation honesty on-page + in TECHNICAL): a
+    first-order high-pass with fc = 13.0 Hz -- a typical small-signal coupling
+    corner -- in the AMPLITUDE domain (the estimate is voltage-like: sqrt of the
+    power ratio), normalised against raw(FMAX) so the curve approaches unity as
+    f approaches the band ceiling. shelf(b) = round(256 * sqrt(raw(mid_b)/raw(2000))),
+    mid_b = b*10+5 x10Hz. Monotone non-decreasing, bounded by 256.
+
+    REACHABILITY (why the boundary step is a non-issue, stated not hidden): the
+    shelf is only consulted when fx < FX_LO (20.0 Hz), and the ONLY source that
+    produces fx below the floor is the A7 SUBLOG ladder, whose top rung is
+    15.0 Hz -> buckets 0..14 are the reachable range (top reachable entry ~191/256
+    = -2.4 dB at 15 Hz, self-consistent with the 13 Hz corner model). Buckets
+    15..19 are unreachable reserves that stay monotone toward unity; within SUB
+    mode the walk is sample-continuous, and leaving SUB is a mode change whose
+    estimate semantics change anyway (A7 disclosure). The owner's real chain may
+    differ -- that is why the row is a toggle and the page says ESTIMATE, not
+    measurement."""
+    fc = 130                                          # 13.0 Hz modelled corner (x10 Hz)
+
+    def raw(f_x10):
+        f2 = f_x10 * f_x10
+        return f2 / (f2 + fc * fc)
+
+    ref = raw(FMAX_X10)                               # normaliser at the band ceiling
+    out = []
+    for b in range(n_buckets):
+        mid = b * 10 + 5
+        ratio = raw(mid) / ref
+        out.append(int(clamp(r_int(256.0 * math.sqrt(ratio)), 0, 256)))
+    return out
+
+
 def build():
     g, db = gain_tables()
     nbw, compn, fchz = noise_tables()
     inc_q7 = r_int((2.0 ** 32 / (10.0 * FS)) * 128.0)
+    km = keymap_tables()
+    _CHIRP = chirp_schedule()          # B3: ONE schedule, two committed views below
+    _XOV_FAMS, _XOV_EV = xov_bank()    # A9: memoised bank + simulation gates
+    _sc = scalars(inc_q7)
+    _sc["chirp_nseg"] = len(_CHIRP[0])            # B3: committed segment count
+    _sc["chirp_dwell"] = 882                      # B3: samples per segment
+    _sc["chirp_total"] = len(_CHIRP[0]) * 882     # B3: 176400 = 4.0000 s * FS EXACTLY
+    # A9 XOV geometry scalars (single source of truth for engine + probes + tests)
+    _sc["xov_nfam"] = len(XOV_FAM)
+    _sc["xov_ncorner"] = len(XOV_CORNERS_X10)
+    _sc["xov_nsec_max"] = max(XOV_NSEG_PER_FAM.values())
+    _sc["xov_qshift"] = XOV_QSHIFT
+    _sc["xov_shifts"] = XOV_SHIFTS            # A9: guard/fraction bits (bootstrap fix)
+    # Flatten the bank to fixed-stride int32 emission: per (family, corner) a
+    # MAX-seCTIONS slot of 5 ints; unused section slots carry _XOV_IDENTITY
+    # (b0=2^Q, rest 0 => y=x exactly) so a mis-index degrades to PASSTHROUGH,
+    # never silence (disclosed in the C comment). Index: ((fi*NC+c)*NSECMAX+k)*5+j
+    def _xov_flat(path):
+        out = []
+        for fi, fam in enumerate(_XOV_FAMS):
+            for row in fam[path]:
+                padded = tuple(row) + _XOV_IDENTITY * (
+                    (_sc["xov_nsec_max"] - fam["nseg"]))
+                out.extend(padded)
+        return out
     return {
         "SIN": sine_table(512),
         "LADDER": ladder_table(128),
@@ -670,7 +1114,25 @@ def build():
         "TRIA": tri_table(512),                  # A7: triangle wave Q15 (SIN's drift-checked twin)
         "PHASE_Q32": phase_q32_table(361),       # A3: degree -> Q32 phase offset table
         "VOSS_TRIM": voss_trim_table()[0],         # A8: per-anchor pink trim ladder Q4
-        "SCALARS": scalars(inc_q7),
+        # ---- B-WAVE (feat/subtest-bwave): generated per the same doctrine ----------
+        "KM_ISO_CENT": ISO_CENTERS_X10,               # B5/B6: runtime band-lookup centres
+        "KM_ISO_DET": km[0],                       # B5/B6: ISO 1/3-oct relayout detents
+        "KM_ISO_BAND": km[1],                      # B5/B6: per-key centre index (glow lane)
+        "KM_CHR_DET": km[2],                       # B5/B6: chromatic C0..D2 detents
+        "KM_CHR_FX": km[3],                        # B5/B6: chromatic target x10 Hz values
+        "KM_GRP_LO": km[4],                        # B5/B6: octave-group thresholds (LED glow)
+        "ACTRIM_Q8": actrim_shelf_table(),         # B4: <20 Hz AC shelf compensation Q8
+        # ---- B3 REW timing chirp (feat/subtest-bwave part 2) --------------------
+        # ONE computation, two views: the engine walks CHIRP_INC; the probe oracle
+        # reads CHIRP_FX (same centres, x10 Hz) -- never two schedules to drift apart.
+        "CHIRP_INC": _CHIRP[1],                   # B3: Q32 phase inc per segment centre
+        "CHIRP_FX": _CHIRP[0],                    # B3: centre freqs x10 Hz (probe oracle)
+        # ---- A9 XOV crossover bank (feat/subtest-bwave part 2) -------------------
+        "XOV_LP": _xov_flat("lp"),               # L-leg lowpass chains, Q30 int32
+        "XOV_HP": _xov_flat("hp"),               # R-leg highpass chains, Q30 int32
+        "XOV_CNR_X10": list(XOV_CORNERS_X10),    # corner frequencies, 0.1 Hz units
+        "XOV_EV": _XOV_EV,                       # simulation-gate evidence dict
+        "SCALARS": _sc,
     }
 
 
@@ -848,6 +1310,71 @@ def invariants(t):
     inv["voss_landing_min"] = round(min(_land), 1)                # evidence, gated below
     inv["voss_landing_max"] = round(max(_land), 1)
     inv["voss_max_deviation"] = round(_dev, 1)                    # |landing - target| max
+    # ---- B-WAVE invariants (feat/subtest-bwave) -----------------------------------
+    iso_d, iso_b = t["KM_ISO_DET"], t["KM_ISO_BAND"]
+    chr_d, chr_f, grp = t["KM_CHR_DET"], t["KM_CHR_FX"], t["KM_GRP_LO"]
+    lad = t["LADDER"]
+    inv["km_iso_monotone_nondecreasing"] = all(iso_d[i] <= iso_d[i + 1] for i in range(26))
+    inv["km_iso_covers_all_13_centers"] = sorted(set(iso_b)) == list(range(13))
+    inv["km_chr_nondecreasing"] = all(chr_d[i] <= chr_d[i + 1] for i in range(26))
+    inv["km_detents_in_band"] = all(0 <= d <= 127 for d in iso_d + chr_d)
+    # chromatic span: C0 (MIDI 12, A440 ref -> 163.5 x10Hz rounds to 164 .. D2 (38) -> 734)
+    inv["km_chr_span_C0_to_D2"] = (chr_f[0], chr_f[-1]) == (r_int(16.3516 * 10.0), r_int(73.4162 * 10.0))
+    # clamp disclosures (honesty gates: a changed count means the docs must change too)
+    oob_iso = [k for k in range(27)
+               if ISO_CENTERS_X10[iso_b[k]] < FMIN_X10 or ISO_CENTERS_X10[iso_b[k]] > FMAX_X10]
+    inv["km_iso_out_of_band_keys"] = len(oob_iso)                 # evidence; gated below
+    inv["km_iso_clamped_land_on_edges"] = all(
+        iso_d[k] == (0 if ISO_CENTERS_X10[iso_b[k]] < FMIN_X10 else 127) for k in oob_iso)
+    chr_oob = [k for k in range(27) if chr_f[k] < FMIN_X10]
+    inv["km_chr_below_floor_keys"] = len(chr_oob)                 # evidence; gated below
+    inv["km_chr_floor_landings_exact"] = all(chr_d[k] == 0 for k in chr_oob)
+    inv["km_grp_lo_ascending"] = grp[0] < grp[1] < grp[2]
+    inv["km_iso_cent_table_exact"] = (len(ISO_CENTERS_X10) == 13 and
+                                     ISO_CENTERS_X10 == sorted(ISO_CENTERS_X10) and
+                                     t["KM_ISO_CENT"] == ISO_CENTERS_X10)
+    ac = t["ACTRIM_Q8"]
+    inv["actrim_len_20"] = len(ac) == 20
+    inv["actrim_monotone_nondecreasing"] = all(ac[i] <= ac[i + 1] for i in range(len(ac) - 1))
+    inv["actrim_bounded_q8"] = all(0 <= v <= 256 for v in ac)
+    # reachable range = buckets 0..14 (A7 SUBLOG tops out at 15.0 Hz); the top
+    # reachable entry must sit near the 13 Hz-corner prediction (~191/256 = -2.4 dB)
+    inv["actrim_top_reachable_sane"] = 170 <= ac[14] <= 210
+    inv["actrim_deep_bucket_sane"] = ac[0] <= 16                  # strongest modeled sag near DC
+    inv["actrim_reserve_approaches_unity"] = ac[19] >= ac[14]     # monotone reserves toward 256
+    # ---- B3 CHIRP schedule gates (committed offline; the engine walks THIS table) ----
+    ch_fx, ch_inc = t["CHIRP_FX"], t["CHIRP_INC"]
+    inv["chirp_nseg_200"] = len(ch_fx) == 200 == len(ch_inc)
+    inv["chirp_total_exact_4s"] = 200 * 882 == 4 * FS             # 176400 samples EXACTLY
+    inv["chirp_fx_monotone_strict"] = all(ch_fx[i] < ch_fx[i + 1] for i in range(199))
+    inv["chirp_inc_monotone_strict"] = all(ch_inc[i] < ch_inc[i + 1] for i in range(199))
+    inv["chirp_band_bracketed"] = FMIN_X10 <= ch_fx[0] and ch_fx[-1] <= FMAX_X10
+    inv["chirp_inc_u32_safe"] = all(0 < v < 2 ** 32 for v in ch_inc)
+    # float oracle: centre frequency must track the exact log law within 0.51 (rounding)
+    inv["chirp_tracks_log_oracle"] = all(
+        abs(c - FMIN_X10 * 10.0 ** ((i + 0.5) / 200.0)) <= 0.51 for i, c in enumerate(ch_fx))
+    # stair-error bound: half-segment ratio at the geometric centre <= sqrt(rho)-1
+    rho = 10.0 ** (1.0 / 200.0)
+    inv["chirp_stair_err_pct_x100"] = round((rho ** 0.5 - 1.0) * 100.0, 3)   # evidence ~0.577%
+    inv["chirp_stair_err_bounded"] = (rho ** 0.5 - 1.0) < 0.006
+    # ---- A9 XOV gates: simulation evidence on the COMMITTED INTEGER tables ----
+    ev = t["XOV_EV"]
+    inv["xov_bounded"] = bool(ev["bounded"])                    # hard gate
+    inv["xov_impulse_settled"] = bool(ev["impulse_settled"])    # hard gate
+    inv["xov_lr_sign_consistent"] = bool(ev["lr_sign_consistent"])  # hard gate
+    inv["xov_corner_shift_pct_max"] = round(ev["corner_shift_pct_max"], 3)   # evidence
+    inv["xov_quant_fid_db_max"] = round(ev["quant_fid_db_max"], 3)           # evidence
+    inv["xov_lr_vsum_dev_db_max"] = round(ev["lr_vsum_dev_db_max"], 3)       # evidence
+    inv["xov_bw_psum_dev_db"] = round(ev["bw_psum_dev_db"], 3)               # evidence
+    inv["xov_bw_psum_dev_db_quant"] = round(ev["bw_psum_dev_db_quant"], 3)   # evidence
+    inv["xov_lr_sign_lr12"] = ev["lr_sign_lr12"]                   # evidence (+/-1)
+    inv["xov_lr_sign_lr24"] = ev["lr_sign_lr24"]                   # evidence (+/-1)
+    inv["xov_stop_lr24_4x_db"] = round(ev["lr24_stop4x_db"], 1)    # evidence
+    inv["xov_stop_lr12_4x_db"] = round(ev["lr12_stop4x_db"], 1)    # evidence
+    inv["xov_stop_bw12_4x_db"] = round(ev["bw12_stop4x_db"], 1)    # evidence
+    inv["xov_dc_fidelity_counts"] = ev["dc_err_max_counts"]     # evidence (hard band below)
+    inv["xov_flat_len_ok"] = (len(t["XOV_LP"]) == len(t["XOV_HP"]) ==
+                              sc["xov_nfam"] * sc["xov_ncorner"] * sc["xov_nsec_max"] * 5)
     return inv
 
 
@@ -868,6 +1395,28 @@ def check_invariants(inv):
             ok = 7700 <= v <= 8600       # A8 pink ladder holds the SAME level target
         elif k == "voss_max_deviation":
             ok = v <= 450                # worst anchor within ~5.5% of target (RMS-linearity residual)
+        elif k == "km_iso_out_of_band_keys":
+            ok = v == 5                  # keys 0-2 (16 Hz centre) + keys 25-26 (250 Hz centre): disclosed
+        elif k == "km_chr_below_floor_keys":
+            ok = v == 4                  # C0/C#0/D0/D#0 sit below the 20.0 Hz floor: disclosed
+        elif k == "xov_corner_shift_pct_max":
+            ok = v < 2.0                 # Q30 quantisation corner shift: ratified band
+        elif k == "xov_quant_fid_db_max":
+            ok = v <= 0.10               # integer-vs-float fidelity at the corner
+        elif k == "xov_lr_vsum_dev_db_max":
+            ok = v <= 0.50               # LR signed voltage-sum flatness (unity)
+        elif k == "xov_bw_psum_dev_db":
+            ok = v <= 0.05               # Butterworth power-sum identity (float designs)
+        elif k == "xov_bw_psum_dev_db_quant":
+            ok = v <= 0.25               # ...and on the QUANTISED coefficients
+        elif k == "xov_stop_lr24_4x_db":
+            ok = v <= -40.0              # LR24 stopband toe at 4x corner
+        elif k == "xov_stop_lr12_4x_db":
+            ok = v <= -20.0              # LR12 toe (ideal -24 dB; conservative gate)
+        elif k == "xov_stop_bw12_4x_db":
+            ok = v <= -18.0              # BW12 toe (ideal -24 dB; conservative gate)
+        elif k == "xov_dc_fidelity_counts":
+            ok = v <= 8                  # constant-input landing: pins bootstrap + bias budget
         elif isinstance(v, bool):
             ok = v
         else:
@@ -878,8 +1427,8 @@ def check_invariants(inv):
 
 
 # ---------------------------------------------------------------- emit
-def fmt_array(name, ctype, values, per_line=8, indent="    "):
-    out = [f"static const {ctype} {name}[{len(values)}] = {{"]
+def fmt_array(name, ctype, values, per_line=8, indent="    ", suffix=""):
+    out = [f"static const {ctype} {name}[{len(values)}]{suffix} = {{"]
     for i in range(0, len(values), per_line):
         out.append(indent + ", ".join(str(v) for v in values[i:i + per_line]) +
                    ("," if i + per_line < len(values) else ""))
@@ -1003,6 +1552,91 @@ def emit_c(t):
         " * hold. Source stays in the ratified +/-32768 domain, so every existing overflow",
         " * proof carries over unchanged. */",
         "",
+        fmt_array("KM_ISO_CENT", "uint16_t", t["KM_ISO_CENT"], per_line=7),
+        "/* Runtime band-lookup: the 13 standard ISO centres (x10 Hz), identical to",
+        " * ISO_CENTERS_X10 in gen_tables.py. The LED active-band predicate scans THIS",
+        " * table at UI rate (bounded integer compares, zero floats). */",
+        "",
+        fmt_array("KM_ISO_DET", "uint8_t", t["KM_ISO_DET"], per_line=14),
+        fmt_array("KM_ISO_BAND", "uint8_t", t["KM_ISO_BAND"], per_line=14),
+        fmt_array("KM_CHR_DET", "uint8_t", t["KM_CHR_DET"], per_line=14),
+        "/* KM_CHR_FX carries the chromatic target frequencies for the PROBE/Test mirror",
+        " * (single source of truth lives here); the device builds its group predicate from",
+        " * KM_GRP_LO only, so the array is marked unused-on-device rather than carried dead",
+        " * quietly. Append-only emission: removing the marker would be a silent schema change. */",
+        fmt_array("KM_CHR_FX", "uint16_t", t["KM_CHR_FX"], per_line=9, suffix="__attribute__((unused))"),
+        fmt_array("KM_GRP_LO", "uint16_t", t["KM_GRP_LO"], per_line=3),
+        "/* B5/B6 KEYMAP relayout tables (preference dimension, ANCHORS default keeps the",
+        " * shipped grammar byte-identical). KM_ISO_*: the 27 keys map monotonically onto the",
+        " * 13 standard 1/3-octave centres (idx = k*13//27; every centre covered; redundancy",
+        " * across adjacent keys disclosed, monotonicity IS the contract). Out-of-band centres",
+        " * (16 Hz below the floor, 250 Hz above the ceiling) land on the BAND EDGE by",
+        " * nearest-detent -- 5 keys, invariant-counted and stated on-page. KM_CHR_*: the 27",
+        " * keys are the 27 semitones C0..D2 (A440 reference) for room-mode hunting; the 4",
+        " * notes below the 20.0 Hz floor clamp to it (invariant-counted, disclosed). All",
+        " * snap through the glide-mediated KN[0]/P[0] channel the anchors use (C5).",
+        " * KM_GRP_LO: octave-group thresholds for the LED active-band glow predicate.",
+        " * Every landing within one ladder rung of nominal; gates in invariants(). */",
+        "",
+        fmt_array("ACTRIM_Q8", "uint8_t", t["ACTRIM_Q8"], per_line=10),
+        "/* B4 <20 Hz AC-coupling compensation shelf, Q8 factors per 10-x10Hz bucket:",
+        " * first-order high-pass MODEL (fc = 13.0 Hz, typical small-signal coupling corner),",
+        " * AMPLITUDE domain (the estimate is voltage-like: sqrt of the power ratio), normalised",
+        " * toward unity at the band ceiling. Monotone, bounded <=256. REACHABILITY disclosed:",
+        " * consulted only when fx < 20.0 Hz, and the only sub-floor source is the A7 SUBLOG",
+        " * ladder (top rung 15.0 Hz) -> buckets 0..14 are the live range (top ~191/256 = -2.4 dB",
+        " * at 15 Hz, self-consistent with the corner model); 15..19 are monotone reserves.",
+        " * The owner's real chain may differ: the row is a TOGGLE and the page says ESTIMATE,",
+        " * never measurement. Approximation honesty per mission; mirror-proved in-suite. */",
+        "",
+        fmt_array("CHIRP_INC", "uint32_t", t["CHIRP_INC"], per_line=4),
+        "/* B3 REW-style exponential-sine-sweep schedule (feat/subtest-bwave part 2):",
+        " * ONE decade 20.0 -> 200.0 Hz in CHIRP_NSEG equal-dwell segments; each entry is the",
+        " * Q32 phase increment of the segment's GEOMETRIC-CENTRE frequency (x10 Hz units via",
+        " * INC_X10_Q7). Piecewise-constant-per-segment is the integer-honest approximation of",
+        " * the continuous log law -- no runtime pow/log (house law). Stair error bounded by",
+        " * sqrt(rho)-1 = 0.577% at the centre choice (gated in invariants(); disclosed on-",
+        " * page and to the probe). Total length CHIRP_TOTAL samples = exactly 4.0000 s at FS.",
+        " * The engine walks this table on the R leg ONLY while the tool is armed; the L leg",
+        " * is untouched BY CONSTRUCTION (probe proves bitwise identity, never assumes it).",
+        " * CHIRP_FX carries the same centres in x10 Hz as the PROBE's float-oracle witness",
+        " * (single source of truth lives here); unused-on-device is DISCLOSED, not silent. */",
+        "",
+        fmt_array("CHIRP_FX", "uint16_t", t["CHIRP_FX"], per_line=8,
+                  suffix="__attribute__((unused))"),
+        "",
+        fmt_array("XOV_LP_Q30", "int32_t", t["XOV_LP"], per_line=5),
+        "/* A9 XOV crossover bank (feat/subtest-bwave part 2): COMMITTED OFFLINE --"
+        " designed here (RBJ cookbook, float host math ONLY at design time), quantised"
+        " to int32 Q30, then simulated SAMPLE-EXACTLY in integer arithmetic (xov_sim ="
+        " the very DIRECT-FORM-I recursion this engine walks) against a float oracle."
+        " NO runtime float coefficient guessing (house law). Layout: family-major,"
+        " corner-minor, fixed MAX-segment stride -- index ((fi*XOV_NCORN+ci)*"
+        " XOV_NSECMAX+k)*5+j gives b0,b1,b2,a1,a2 of section k for family fi at"
+        " corner ci; unused section slots carry the EXACT IDENTITY (b0=2^Q30, rest 0"
+        " => y=x), so a mis-index degrades to passthrough, never silence. Families:"
+        " LR12 (one critically-damped Q=0.5 section == two cascaded first-order"
+        " stages, 12 dB/oct), LR24 (two cascaded Butterworth sections, 24 dB/oct),"
+        " BW12 (one Butterworth section, power-complementary comparator; its voltage"
+        " sum is deliberately NOT flat -- disclosed, never hidden). Corner semantics:"
+        " leg gain at the corner = Q^nseg (-6.02 dB both LR families / -3.01 dB"
+        " BW12); quantisation fidelity and corner shift gated in xov_gates()."
+        " Complementarity laws ratified per family: LR = signed voltage-sum flatness"
+        " (best sigma measured per corner, consistency across all six corners gated;"
+        " winners disclosed as evidence), BW12 = power sum |LP|^2+|HP|^2 = 1."
+        " Signal domain: true-amplitude int samples; products fit int64 with margin"
+        " (gated bounded over burst+impulse drives on the whole committed grid). */",
+        "",
+        fmt_array("XOV_HP_Q30", "int32_t", t["XOV_HP"], per_line=5),
+        "/* R-leg highpass chains -- same layout/semantics as XOV_LP_Q30 above. */",
+        "",
+        fmt_array("XOV_CNR_X10", "uint16_t", t["XOV_CNR_X10"], per_line=6),
+        "/* Committed corner grid, 0.1 Hz units: 40.0 / 60.0 / 90.0 / 120.0 / 160.0"
+        " / 200.0 Hz -- the sweepable span mandated by the mission. */",
+        "",
+        f"#define CHIRP_NSEG {sc['chirp_nseg']}u       /* B3: committed segment count */",
+        f"#define CHIRP_DWELL {sc['chirp_dwell']}u     /* B3: samples per segment */",
+        f"#define CHIRP_TOTAL {sc['chirp_total']}u     /* B3: = 4.0000 s * FS EXACTLY (no remainder) */",
         f"#define FX_LO {sc['fx_lo']}u            /* band floor: 20.0 Hz in 0.1 Hz units */",
         f"#define FX_HI {sc['fx_hi']}u            /* band ceiling: 200.0 Hz */",
         f"#define INC_X10_Q7 {sc['inc_x10_q7']}u    /* f_x10 * 2^32/(10*FS); rel. err {sc['inc_rel_err']:.2e} */",
@@ -1015,6 +1649,11 @@ def emit_c(t):
         f"#define IMD_A2_Q15 {sc['imd_a2_q15']}u",
         f"#define NOISE_SEED {sc['noise_seed']}u    /* fixed: reproducible host renders */",
         "#define NOISE_RMS_Q15 8192              /* RMS target pre-gain (crest headroom) */",
+        f"#define XOV_NFAM {sc['xov_nfam']}u            /* A9: families in the committed bank */",
+        f"#define XOV_NCORN {sc['xov_ncorner']}u           /* A9: corners per family */",
+        f"#define XOV_NSECMAX {sc['xov_nsec_max']}u          /* A9: max biquad sections per family (stride) */",
+        f"#define XOV_QSHIFT {sc['xov_qshift']}              /* A9: coefficient quantisation shift (Q30) */",
+        f"#define XOV_SHIFTS {sc['xov_shifts']}               /* A9: state-domain guard bits (bootstrap headroom) */",
         END,
     ]
     return "\n".join(parts) + "\n"
