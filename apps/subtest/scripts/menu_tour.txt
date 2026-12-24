@@ -37,7 +37,9 @@
 13200 shot            # H: settled — trim reset (frequency back to the untrimmed default),
                       # cones at rest, idle breathe phase (slow triangle)
 13600 btn 3           # SEL: open the menu on its MAIN monitoring page (sound stays stopped)
-14100 shot            # I: menu MAIN page — page chip 1/16, MENU chip, duo still present
+14100 shot            # I: menu MAIN page — page chip 1/N under the LIVE enum (N grows
+                      #    with every append; the chip is parsed live, never a literal),
+                      #    MENU chip, duo still present
 14500 enc 4 1         # KNOB3: page forward -> TONE (cursor lands on LEVEL)
 15000 shot            # J: TONE page — LEVEL + FINE TRIM rows
 15400 enc 4 1         # -> SWEEP
@@ -130,7 +132,7 @@
                       # Z: VOLTS page (B4) — ESTIMATE refuses with "UNCAL" until calibrated;
                       #    LEVEL row carries the exact dBFS beside it; note strip states the
                       #    procedure. Gallery candidate for the B4 screen-evidence ladder.
-35750 enc 4 1         # -> SOAK (17)    [one detent per hop; landings computed mod the LIVE enum (19)]
+35750 enc 4 1         # -> SOAK (17)    [one detent per hop; landings computed mod the LIVE enum (20)]
 35900 shot            # AA: SOAK page (B2) — PROGRAM LADDER / ARM OFF / LEFT "IDLE" / CYCLES
                       #    "0": the factory idle state of the endurance machine. No letter:
                       #    the alphabet is exhausted (A..Z all committed across the waves),

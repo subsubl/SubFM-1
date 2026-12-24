@@ -1551,7 +1551,11 @@ class B2SoakLockstep(unittest.TestCase):
 
     def test_probe_suite_wired(self):
         # B3 AUDIT (AUTHORIZED DRIFT): the choices tuple GREW -- "b3" joined the suites.
-        self.assertIn('choices=("b1", "b2", "b3", "b4", "b5")', self.probe_src)
+        # A9 AUDIT (AUTHORIZED DRIFT): the tuple GREW AGAIN -- "x9" (crossover-sandbox
+        # physics suite) appended AFTER b5; earlier entries keep names/meanings.
+        self.assertIn('choices=("b1", "b2", "b3", "b4", "b5", "x9")', self.probe_src)
+        self.assertIn("rc = probes_x9(p, x, spread, args.wav)", self.probe_src)
+        self.assertIn("def probes_x9(", self.probe_src)
         self.assertIn("rc = probes_b2(p, x, spread)", self.probe_src)
         self.assertIn("def probes_b2(", self.probe_src)
 
@@ -1663,6 +1667,125 @@ class B3RewLockstep(unittest.TestCase):
 def cents_oob(band_idx, cents):
     """Helper: True when the ISO centre sits outside the ratified instrument band."""
     return cents[band_idx] < gt.FMIN_X10 or cents[band_idx] > gt.FMAX_X10
+
+
+class A9XovLockstep(unittest.TestCase):
+    """BOTH files read (b2/b3/b4 lockstep precedent): every TX9_*/X9_END_MS
+    constant in bwave_probes.py must match the actual event in z-xov.txt, the
+    CORNER walk must obey the FOLD RULE (spaced SINGLE detents), the ARM edge
+    pair must be (+1 rising, -1 falling -- the FLAG clamp-increment law), menu
+    toggles even, and the stop-to-end gap must leave the silent tail the writer
+    needs. Edit together, always."""
+
+    def _script_events(self):
+        events = {}
+        order = []
+        for line in (SCRIPTS / "z-xov.txt").read_text(encoding="utf-8").splitlines():
+            code = line.strip()
+            if not code or code.startswith("#"):
+                continue
+            code = code.split("#", 1)[0].strip()
+            if not code:
+                continue
+            toks = code.split()
+            t = int(toks[0])
+            kind = toks[1]
+            payload = tuple(toks[2:])
+            events[t] = (kind, payload)
+            order.append((t, kind, payload))
+        return events, order
+
+    def setUp(self):
+        self.probe_src = (SCRIPTS / "bwave_probes.py").read_text(encoding="utf-8")
+        self.consts = dict(re.findall(r"^(TX9_\w+|X9_END_MS) = (\d+)", self.probe_src, re.M))
+        self.events, self.order = self._script_events()
+
+    def want(self, name):
+        self.assertIn(name, self.consts, f"{name} missing from probe constants")
+        return int(self.consts[name])
+
+    def test_every_tx9_constant_pins_a_real_event(self):
+        checks = {
+            "TX9_TRIGGER": ("btn", ("12",)),
+            "TX9_MENU_OPEN": ("btn", ("3",)),
+            "TX9_HOP": ("enc", ("5", "-1")),          # ONE backward hop onto XOV(19)
+            "TX9_FAM_TOG": ("enc", ("3", "1")),       # FAMILY cell +1 (LR12 -> LR24)
+            "TX9_CNR_W1": ("enc", ("3", "1")),        # CORNER walk 40 -> 60
+            "TX9_CNR_W2": ("enc", ("3", "1")),        # CORNER walk 60 -> 90
+            "TX9_CNR_W3": ("enc", ("3", "1")),        # CORNER walk 90 -> 120
+            "TX9_ARM_ON": ("enc", ("3", "1")),        # FLAG aux 12 rising edge (mx=1)
+            "TX9_ARM_OFF": ("enc", ("3", "-1")),      # NEGATIVE detent (clamp-increment law)
+            "TX9_MENU_CLOSE": ("btn", ("3",)),
+            "TX9_STOP": ("btn", ("12",)),
+            "X9_END_MS": ("end", ()),
+        }
+        for name, (kind, payload) in checks.items():
+            t = self.want(name)
+            self.assertIn(t, self.events, f"{name}={t} ms absent from z-xov.txt")
+            self.assertEqual(self.events[t], (kind, payload),
+                             f"{name}@{t}: probe pins {kind} {payload}, script carries "
+                             f"{self.events[t]}")
+
+    def test_timeline_monotone_and_complete(self):
+        ts = [t for t, _, _ in self.order]
+        self.assertEqual(ts, sorted(set(ts)), "event stamps strictly increasing, no dups")
+        self.assertLess(self.want("TX9_TRIGGER"), self.want("TX9_MENU_OPEN"))
+        self.assertLess(self.want("TX9_MENU_OPEN"), self.want("TX9_HOP"))
+        self.assertLess(self.want("TX9_HOP"), self.want("TX9_FAM_TOG"))
+        self.assertLess(self.want("TX9_ARM_OFF"), self.want("TX9_MENU_CLOSE"))
+        self.assertLess(self.want("TX9_MENU_CLOSE"), self.want("TX9_STOP"))
+        self.assertLess(self.want("TX9_STOP"), self.want("X9_END_MS"))
+
+    def test_corner_walk_obes_fold_rule(self):
+        w = (self.want("TX9_CNR_W1"), self.want("TX9_CNR_W2"), self.want("TX9_CNR_W3"))
+        for a, b in zip(w, w[1:]):
+            self.assertGreaterEqual(b - a, 250,
+                                    f"corner walk spacing {b - a} ms below the 250 ms fold-rule floor")
+
+    def test_menu_toggles_even_and_arm_edge_polarity(self):
+        toggles = sum(1 for _, k, pl in self.order if k == "btn" and pl == ("3",))
+        self.assertEqual(toggles % 2, 0, "menu toggles tracked: open + close (even bookkeeping)")
+        arm_on, arm_off = self.want("TX9_ARM_ON"), self.want("TX9_ARM_OFF")
+        self.assertEqual(self.events[arm_on][1], ("3", "1"), "ARM rising edge is +1")
+        self.assertEqual(self.events[arm_off][1], ("3", "-1"),
+                         "ARM falling edge is -1 (FLAG rows CLAMP-INCREMENT: mx=1 comes back DOWN)")
+
+    def test_silent_tail_budget(self):
+        gap = self.want("X9_END_MS") - self.want("TX9_STOP")
+        self.assertGreaterEqual(gap, 1500,
+                                f"stop->end gap {gap} ms must feed the settle+silenGed writer")
+
+    def test_probe_source_carries_the_x9_gates(self):
+        for needle in ("armed-split-vs-committed-tables", "hp-deep-rejection-subcorner",
+                       "disarmed-twin-exact", "unarmed-twin-exact", "boot-silence-exact",
+                       "estimator-selftest-60Hz", "stop-exact-zero-tail"):
+            self.assertIn('P.check("' + needle + '"', self.probe_src,
+                          f"x9 gate {needle} present in the probe source")
+
+
+class XovMirrorGuards(unittest.TestCase):
+    """The hand-written mirrors in app.c must agree with gen_tables (single truth):
+    section counts per family. Drift here silently desynchronises engine from
+    tables -- caught HERE first. (Corner grid + Q30 coefficients are EMITTED from
+    gen_tables into app.c between the GENERATED TABLES markers, so they cannot
+    drift by construction; --check enforces byte-equality.)"""
+
+    def test_nseg_mirror_matches_gen_tables(self):
+        m = re.search(r"XOV_NSEG_MIRROR\[3\] = \{([^}]*)\}", APPC)
+        self.assertIsNotNone(m, "XOV_NSEG_MIRROR literal found in app.c")
+        c_vals = [int(v.strip()) for v in m.group(1).split(",")]
+        gt_vals = [gt.XOV_NSEG_PER_FAM[name] for name in gt.XOV_FAM]
+        self.assertEqual(c_vals, gt_vals,
+                         "engine section-count mirror == gen_tables per-family sections")
+
+    def test_family_order_frozen(self):
+        self.assertEqual(list(gt.XOV_FAM), ["LR12", "LR24", "BW12"],
+                         "family order frozen (append-only: never reorder)")
+
+    def test_emitted_corner_table_covers_the_grid(self):
+        blk = APPC[APPC.index("XOV_CNR_X10"):APPC.index("XOV_CNR_X10") + 400]
+        for cnr in gt.XOV_CORNERS_X10:
+            self.assertIn(str(cnr), blk, f"corner {cnr} (x10) in the emitted CNR table region")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,55 @@
+# SUBTEST z-xov.txt -- A9 crossover-sandbox proof script (feat/subtest-bwave part 2)
+# Renders the XOV page story on the REAL engine path so scripts/bwave_probes.py
+# --suite x9 can measure per-leg filter physics with the calibrated estimators
+# (freq_est / rms_db), gated against predictions computed FROM THE COMMITTED
+# INTEGER TABLES (gen_tables xov_bank -- single source of truth, never a
+# separate model). Timeline constants are PINNED by tests::A9XovLockstep
+# reading BOTH files (the b2/b3/b4 lockstep precedent).
+#
+# Story: cold-boot tone at the default seat (~60.5 Hz rung, KN[0]=61) ->
+# menu -> ONE backward-wrap hop onto XOV(19) (the A9-appended tail; newest
+# neighbour, single detent) -> FAMILY LR12->LR24 -> CORNER walked 40->120 Hz
+# (three spaced single detents, fold rule) -> ARM (dip-gated engage: BOTH legs
+# shaped, L=lowpass / R=highpass per the ratified topology) -> steady-state
+# measurement window -> DISARM via NEGATIVE detent (the FLAG clamp-increment
+# law from the B3 audit: mx=1 rows come back DOWN with -1) -> twin restored
+# EXACTLY -> close, stop (bounded release ramp to EXACT zero), silent tail.
+#
+# Navigation is AUDIO-NEUTRAL (house law): the WAV carries no menu artefacts.
+# The arm/disarm edges ride the dip-gated envelope-zero latch (C5/P4): no
+# clicks, no steps -- and because the XOV chains FLUSH their states at every
+# latch, the armed segment is deterministic from its engage sample.
+6000 btn 12                   # PLAY: trigger the ratified SINE at the default seats (reference tier)
+6600 shot                     # A: play-layer baseline -- unarmed twin (L == R EXACTLY, mono-dual fill)
+7000 btn 3                    # menu OPEN (toggle 1: closed->open) -- sound keeps running (house law)
+7150 enc 5 -1                 # KNOB4 BACKWARD WRAP hop: page 0 -> 19 (XOV, the A9-appended tail)
+                              #   -- ONE detent, the newest-neighbour law (XOV IS the tail now)
+7600 shot                     # B: XOV factory state -- ARM "OFF" / FAMILY "LR12" / CORNER "40 Hz" /
+                              #   LAW "LP LEFT - HP RIGHT"; session-only by the ARM-exclusion law:
+                              #   power loss comes back OFF, structurally
+8000 enc 2 1                  # cursor row 0 (ARM) -> row 1 (FAMILY)
+8400 enc 3 1                  # FAMILY LR12 -> LR24 (cell aux 5, index 1; two cascaded Butterworth
+                              #   sections -- the house classic; dip-gated consume lands at envelope zero)
+8800 enc 2 1                  # cursor row 1 (FAMILY) -> row 2 (CORNER)
+9200 enc 3 1                  # CORNER walk 1/3: 40 -> 60 Hz (cell aux 6; spaced single detents, fold rule)
+9600 enc 3 1                  # CORNER walk 2/3: 60 -> 90 Hz
+10000 enc 3 1                 # CORNER walk 3/3: 90 -> 120 Hz (the measurement corner)
+10600 enc 2 -1                # cursor row 2 (CORNER) -> row 1 (FAMILY)
+11000 enc 2 -1                # cursor row 1 (FAMILY) -> row 0 (ARM)
+11400 enc 3 1                 # ARM OFF -> FILTERING (FLAG aux 12, mx=1: rising edge latches
+                              #   flg_xov_arm; the ENGINE dips through and engages the committed
+                              #   integer chains at the envelope zero -- L=LOWPASS, R=HIGHPASS;
+                              #   states flush at the latch => deterministic from the engage sample)
+12200 shot                     # C: armed steady state -- note strip "FILTERING BOTH LEGS"; the tone
+                              #   is now spectrally SPLIT: the ~60.5 Hz fundamental sits BELOW the
+                              #   120 Hz corner, so L (lowpass) keeps it and R (highpass, 4th-order
+                              #   LR24) rejects it hard -- the per-path physics the x9 suite measures
+14600 enc 3 -1                # ARM FILTERING -> OFF -- FLAG rows CLAMP-INCREMENT (v = cur + delta
+                              #   clamped to [0, mx]), so the way BACK down from mx=1 is a NEGATIVE
+                              #   detent -- the B3 audit lesson applied verbatim; dip-gated release
+                              #   at envelope zero; chains bypassed again -- twin restored EXACTLY
+15000 shot                     # D: disarmed -- twin restored (L == R EXACTLY again); shaping removed
+                              #   cleanly, no residue (state flush proven by the x9 twin gates)
+15800 btn 3                    # menu CLOSE (toggle 2) -- sound STILL running (house law)
+16600 btn 12                   # STOP: bounded release ramp to EXACT zero (P4 law -- never a cut)
+18600 end                      # end: >= 2 s silent tail feeds the settle+silenGed settings writer

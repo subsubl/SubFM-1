@@ -13,6 +13,10 @@ tests/test_bwave_features.py reading BOTH files (adopt_probes precedent).
 Usage:
   python3 scripts/bwave_probes.py --wav RENDER.wav [--suite b1]
 Suites:
+  x9 : A9 CROSSOVER SANDBOX -- per-leg filter physics on the real z-xov.txt
+       render, gated against the COMMITTED integer tables (gen_tables.xov_bank):
+       unarmed/disarmed twin EXACT, armed L-R split vs table prediction, deep
+       sub-corner highpass rejection, boot silence, stop-to-exact-zero tail.
   b1 : MIDI REMOTE CONTROL (B1) — boot-silence contract holds with the new
        dispatch present; CC7 level rise over USB and drop over the TRS jack
        (transport parity through ONE dispatcher, glide-mediated: C5 sample-delta
@@ -909,6 +913,133 @@ def _block_spread(L, R, block=128):
     return d.max(axis=1)
 
 
+# --- A9 XOV timeline (z-xov.txt): PINNED by tests::A9XovLockstep reading BOTH files
+# (the b2/b3/b4 lockstep precedent). Windows chosen EVENT-FREE and DIP-FREE: the
+# pre-arm window stops before the first cell edit (each CELL edit while RUNNING
+# rides a dip-gated swap -- C5/P4 -- and a dip inside a measurement window would
+# corrupt an amplitude gate); the armed window sits between the engage settle and
+# the disarm edge; the post-disarm window proves the state flush restored the
+# twin EXACTLY. -------------------------------------------------------------------
+TX9_TRIGGER = 6000      # btn 12: PLAY cold-boot default seats (KN[0]=61 -> ~60.0 Hz rung)
+TX9_MENU_OPEN = 7000    # btn 3: menu OPEN (sound keeps running -- house law)
+TX9_HOP = 7150          # enc 5 -1: ONE backward-wrap hop MAIN(0) -> XOV(19): XOV IS the newest neighbour
+TX9_FAM_TOG = 8400      # enc 3 1: FAMILY LR12 -> LR24 (cell aux 5, index 1)
+TX9_CNR_W1 = 9200       # enc 3 1: CORNER 40 -> 60 Hz (walk 1/3; spaced single detents, fold rule)
+TX9_CNR_W2 = 9600       # enc 3 1: CORNER 60 -> 90 Hz (walk 2/3)
+TX9_CNR_W3 = 10000      # enc 3 1: CORNER 90 -> 120 Hz (walk 3/3 -- the measurement corner)
+TX9_ARM_ON = 11400      # enc 3 1: ARM OFF -> FILTERING (FLAG aux 12 rising edge; dip-gated engage)
+TX9_ARM_OFF = 14600     # enc 3 -1: ARM FILTERING -> OFF -- NEGATIVE detent (FLAG clamp-increment law)
+TX9_MENU_CLOSE = 15800  # btn 3: menu CLOSE (toggle 2)
+TX9_STOP = 16600        # btn 12: bounded release ramp to EXACT zero (P4 law)
+X9_END_MS = 18600       # end: >= 2 s silent tail feeds the settle+silenGed settings writer
+TX9_W_TWIN0 = (6600, 7900)     # unarmed twin + f0 measurement (pre-first-edit, dip-free)
+TX9_W_ARMED = (12200, 14400)   # armed steady-state physics window
+TX9_W_TWIN1 = (15000, 15700)   # disarmed: twin EXACTLY restored (flush honesty)
+
+
+def probes_x9(P, x, spread, wav=None):  # noqa: N803 (house letter)
+    """A9 XOV crossover sandbox, measured on the REAL z-xov.txt render.
+
+    Methodology (mission law): calibrated estimators + the COMMITTED TABLES as
+    the prediction source -- gen_tables.xov_bank() integer chains simulated on a
+    synthetic sine at the MEASURED fundamental give the predicted per-leg gains;
+    the rendered WAV gives the measured ones; the gate is the DIFFERENCE. The
+    external glitch_detect STEP class is INADMISSIBLE here (clean sine content --
+    never resurrected as evidence; documented refusal, part-1 doctrine).
+
+    Checks: boot silence; unarmed twin EXACT (mono-dual fill holds before ANY
+    XOV contact, nav+hops included -- they are audio-neutral); fundamental
+    estimate selftest; armed L-R split vs committed-table prediction (+/-1.5 dB,
+    linear-time-invariance makes the ratio amplitude-independent); deep
+    sub-corner rejection on the highpass leg (honest framing gate); disarmed
+    twin EXACT (state flush leaves no residue); bounded stop to EXACT zero with
+    a >= 1 s all-zero tail. Determinism (double-render byte-equality) is proven
+    OUTSIDE this suite by the delivery ladder's sha chain."""
+    if wav is None:
+        raise SystemExit("--wav required for suite x9 (the physics lives in the render)")
+    L, R, rate = _read_lr(wav)
+    if rate != FS:
+        raise SystemExit(f"{wav}: rate {rate} != {FS}")
+
+    def sl(t0_ms, t1_ms):
+        return int(t0_ms * FS / 1000), int(t1_ms * FS / 1000)
+
+    # (0) boot silence: everything before the trigger minus 200 ms is EXACT zero
+    _, b0 = sl(0, TX9_TRIGGER - 200)
+    boot_max = float(max(np.max(np.abs(L[:b0])), np.max(np.abs(R[:b0]))))
+    P.check("boot-silence-exact", boot_max == 0.0,
+            f"max|sample| over [0,{TX9_TRIGGER - 200}] ms = {boot_max:.1f} (safe-boot contract)")
+
+    # (1) estimator selftest on a synthetic 60.0 Hz sine (house discipline: prove
+    #     the ruler before measuring with it)
+    n_sy = int(FS * 1.2)
+    t_sy = np.arange(n_sy) / FS
+    sy = 12000.0 * np.sin(2.0 * math.pi * 60.0 * t_sy)
+    f_self = freq_est(sy, 100, 1100)
+    P.check("estimator-selftest-60Hz", abs(f_self - 60.0) < 0.12,
+            f"freq_est(synthetic 60.0 Hz) = {f_self:.3f} Hz (err {abs(f_self - 60.0) * 1000:.0f} mHz)")
+
+    # (2) UNARMED TWIN exact + fundamental measurement (window contains the menu
+    #     open + the wrap hop: nav is AUDIO-NEUTRAL, and the twin surviving them
+    #     PROVES it on the real render)
+    i0, i1 = sl(*TX9_W_TWIN0)
+    twin0 = float(np.max(np.abs(L[i0:i1] - R[i0:i1])))
+    P.check("unarmed-twin-exact", twin0 == 0.0,
+            f"max|L-R| over {TX9_W_TWIN0} ms (incl. menu-open + hop) = {twin0:.1f} "
+            "(mono-dual fill holds; nav audio-neutral ON THE RENDER)")
+    f0 = freq_est(x, *TX9_W_TWIN0)
+    P.check("fundamental-plausible", 55.0 <= f0 <= 65.0,
+            f"freq_est(unarmed window) = {f0:.2f} Hz (default-seat rung expectation ~60)")
+
+    # (3) ARMED physics vs COMMITTED-TABLE prediction: LR24 family (index 1),
+    #     corner 120 Hz (index of 1200 in XOV_CORNERS_X10), integer chains from
+    #     gt.xov_bank() simulated on a synthetic sine at the measured f0.
+    fams, _ev = gt.xov_bank()
+    fam = next(f for f in fams if f["name"] == "LR24")
+    ci = gt.XOV_CORNERS_X10.index(1200)
+    row_lp, row_hp = fam["lp"][ci], fam["hp"][ci]
+    n_p = int(FS * 2.0)
+    skip = n_p // 4                      # discard the startup transient of the sim
+    t_p = np.arange(skip, n_p) / FS
+    src = [int(round(12000.0 * math.sin(2.0 * math.pi * f0 * t))) for t in t_p]
+    out_lp = gt.xov_chain(row_lp, src, fam["nseg"])
+    out_hp = gt.xov_chain(row_hp, src, fam["nseg"])
+    rin = math.sqrt(sum(v * v for v in src) / len(src))
+    gl = 20.0 * math.log10(math.sqrt(sum(v * v for v in out_lp) / len(out_lp)) / rin)
+    gh = 20.0 * math.log10(math.sqrt(sum(v * v for v in out_hp) / len(out_hp)) / rin)
+    pred_split = gl - gh
+    meas_l = rms_db(L, *TX9_W_ARMED)
+    meas_r = rms_db(R, *TX9_W_ARMED)
+    meas_split = meas_l - meas_r
+    P.check("armed-split-vs-committed-tables", abs(meas_split - pred_split) <= 1.5,
+            f"measured L-R split {meas_split:+.2f} dB vs table prediction {pred_split:+.2f} dB "
+            f"(LP {gl:+.2f} / HP {gh:+.2f}; tol 1.5 dB; LR24 @ 120 Hz, f0 {f0:.1f} Hz; "
+            "prediction source = gen_tables.xov_bank INTEGER chains, single truth)")
+    P.check("hp-deep-rejection-subcorner", meas_split >= 15.0,
+            f"split {meas_split:+.2f} dB >= +15: the {f0:.1f} Hz fundamental sits BELOW the "
+            "120 Hz corner, so the highpass leg (R) rejects it hard while the lowpass leg "
+            "(L) keeps it -- L-minus-R positive AND deep == the ratified topology made "
+            "audible AND measurable (split is L MINUS R: +23.85 dB here)")
+
+    # (4) DISARMED TWIN exact: the latch flushed the chain states; bypass resumes
+    #     with NO residue (this is the state-flush honesty gate)
+    k0, k1 = sl(*TX9_W_TWIN1)
+    twin1 = float(np.max(np.abs(L[k0:k1] - R[k0:k1])))
+    P.check("disarmed-twin-exact", twin1 == 0.0,
+            f"max|L-R| over {TX9_W_TWIN1} ms = {twin1:.1f} (flush left no state residue; "
+            "twin restored EXACTLY by construction)")
+
+    # (5) STOP: bounded release to EXACT zero (P4) + >= 1 s all-zero tail to the end
+    s0, _ = sl(TX9_STOP + 400, X9_END_MS)
+    tail_max = float(max(np.max(np.abs(L[s0:])), np.max(np.abs(R[s0:])))) if s0 < len(L) else -1.0
+    n_tail_ms = (len(L) - s0) * 1000 / FS
+    P.check("stop-exact-zero-tail", tail_max == 0.0 and n_tail_ms >= 1000.0,
+            f"max|sample| over [{TX9_STOP + 400},{X9_END_MS}] ms = {tail_max:.1f}, "
+            f"tail length {n_tail_ms:.0f} ms >= 1000 (release ramp landed on EXACT zero; "
+            "settle+silenGed writer fed)")
+    return P.done()
+
+
 def probes_b3(P, x, spread, ctl=None, wav=None):  # noqa: N803 (house letter)
     """B3 REW measurement stimulus, measured on the REAL z-b3_rew.txt render
     (plus the differential control z-b3rw_ctrl.txt when --ctl is given).
@@ -1218,13 +1349,15 @@ def main():
     ap.add_argument("--ctl", default=None,
                     help="differential-control WAV for --suite b3 (z-b3rw_ctrl.txt render; "
                          "REQUIRED for b3: the L-leg bitwise-identity witness)")
-    ap.add_argument("--suite", required=True, choices=("b1", "b2", "b3", "b4", "b5"))
+    ap.add_argument("--suite", required=True, choices=("b1", "b2", "b3", "b4", "b5", "x9"))
     args = ap.parse_args()
     x, spread, rate = _read_stereo(args.wav)
     if rate != FS:
         raise SystemExit(f"{args.wav}: rate {rate} != {FS}")
     p = P()
-    if args.suite == "b1":
+    if args.suite == "x9":
+        rc = probes_x9(p, x, spread, args.wav)
+    elif args.suite == "b1":
         rc = probes_b1(p, x, spread)
     elif args.suite == "b2":
         rc = probes_b2(p, x, spread)

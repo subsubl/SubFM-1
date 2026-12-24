@@ -2275,6 +2275,135 @@ INVARIANT on the FINAL tree (--host-tests): sha256
 Suites: subtest **289 OK** (285 + 4 B3 lockstep/wiring tests) · repo **113 OK** ·
 gen_tables `--check` OK · regression probe suites b1/b2/b4/b5 ALL PASS on fresh renders.
 
+### 20.6 A9 — XOV crossover sandbox: engine wiring, page, cascade re-derivation, physics proofs
+
+Stage 1 (commit `89cc1a3`) delivered the offline pipeline and its gates: RBJ designs for
+three families (LR12 one critically-damped section Q=0.5; LR24 two cascaded Butterworth
+sections; BW12 one Butterworth section, power-complementary comparator whose voltage sum
+is deliberately NOT flat — disclosed, never hidden), six corners 40–200 Hz, Q30 int32
+quantisation (16-bit is physically impossible here: the LP numerator b0 ≈ 1.6e-5 at the
+40 Hz corner would quantise to ZERO — a dead filter), integer DF-I simulation in an
+extended <<12 state domain (round-half-up at both steps; the plain-domain recursion has
+an exact-zero fixed point at low corners — the bootstrap-deadlock gate caught it), and
+exact-integer-period gain windows (P = m·FS/f samples; partial-cycle windows are formally
+phase-biased — a MEASUREMENT defect, caught empirically at −8.9 dB off target on LR12/BW12
+at 40 Hz while LR24 accidentally read near-correct). Complementarity witnesses at design
+time: LR signed-sum deviation 3.8e-11 dB (sign ±1 per theory), BW12 power-sum 1.9e-11.
+Stage 1 shipped the tables DORMANT (`__attribute__((unused))`): image unchanged at
+91,120 B, package sha unchanged — cost deferred, attributed at consumption.
+
+Stage 2 (this commit) wakes the bank and wires it:
+
+- **Sample path**: when armed, each leg walks its committed chain per sample
+  (`xov_walk(XOV_LP_Q30 + xb, …)` left, `XOV_HP_Q30 + xb, …` right — the ratified
+  complementary topology, printed on-page as LP LEFT - HP RIGHT). Unarmed: one
+  predictable branch, `v`/`xr` pass through untouched ⇒ the frozen hello.wav contract is
+  INVARIANT BY CONSTRUCTION and was re-verified on the final tree. The `(int32_t *)` casts
+  at the call sites are layout-proven (the `[2][2][4]` state arrays are contiguous;
+  `xov_walk` reads flat section rows) — clang treats the mismatch as an ERROR on the host
+  path, so the cast is compile-checked, not hoped.
+- **Consume discipline**: arm/family/corner ride ONE dip-gated envelope-zero latch
+  (`xov_latch` in `zone_reset` + control-rate request): RUNNING dips through, STOPPED
+  lands silently, releases/dips/HOME defer; chain states FLUSH at every latch (the x9
+  twin-exact gates prove no residue). Mailboxes `flg_xov_arm/fam/cnr` are SESSION-only
+  (aux 12 extends the FLAG namespace; unlisted aux beyond 12 refuses — stranger-controller
+  law); cells `st_xov_fam/st_xov_cnr` are session (aux 5/6 extend MRK_CELL; EPOCH stays 2 —
+  the schema-2 record is FULL and 3u would need its own conversation: forward guard
+  honoured). Power loss comes back OFF, structurally — the ARM-exclusion doctrine extended
+  to shapers. Arbitration contrast with REW, documented on-page: XOV shapes whatever is
+  playing, owns NO source, yields nothing and is yielded to by nobody.
+- **Hardening found en route**: the ROOM cell branch now binds `aux <= 2` explicitly (a
+  stray future aux falls through every branch and refuses instead of indexing
+  `st_room_cm` out of bounds); the corner formatter obeys the review-r1 unit-casing law
+  (`" Hz"` lower-case — DriftGuard caught the violation on first write, fixed in the same
+  commit; the guard demonstrably binds).
+
+**Nav cascade re-derived IN THE SAME COMMIT as the enum grow** (hop-grows-with-the-tail
+precedent, now four grows deep: ALIGN←VOLTS←SOAK←REW←XOV). NPAGES 19→20; every backward
+wrap grid grew: z-b2/z-b3/z-b3ctrl/z-b4 gained hop #0 @7150 (existing audio timestamps
+UNTOUCHED); z-a3 gained hop #5 @8100 with shot B retimed 8000→8300 (screen-only); z-a4
+re-opened @8000 with a SIX-hop 200 ms grid 8100..9100 (shot @9300 and the preset walk
+@9400+ untouched); menu_tour gained the XOV beat @36600 and the TWENTY-page wrap edition
+(19+1=20=0 mod 20), U/close/end re-timed. Evidence that navigation stayed AUDIO-NEUTRAL
+and the re-derivations were MANDATORY (not cosmetic):
+
+- All six z-b* golden WAVs re-rendered BYTE-IDENTICAL *despite the inserted hops*
+  (f0694933… / 446a9d19… / 96c43ec2… / b68f6718… / f27eae9e… / a5074121…) — the hops move
+  pixels, never samples.
+- menu_tour old-vs-new: overlap prefix IDENTICAL sample-for-sample; the +174 ms length
+  delta is exactly the re-timed tail.
+- z-a3/z-a4 old-script-under-new-engine diffs localise EXACTLY at the trigger stamps
+  (13699.8 ms ARMED / 11395.2 ms REST) and nowhere before: the stale hop counts walk the
+  WRONG page under the grown enum (documented failure mode — "a stale hop count walks the
+  WRONG page's rows"), which is why the same-commit re-derivation law exists.
+
+**Physics proof (suite x9, `scripts/z-xov.txt`)** — methodology per mission law:
+calibrated estimators + the COMMITTED TABLES as prediction source (never a separate
+model); the external glitch_detect STEP class is INADMISSIBLE on clean sine content and
+was not resurrected. Story: default-seat tone (~60.4 Hz measured) → menu → ONE backward
+hop onto XOV(19) → FAMILY LR12→LR24 → CORNER walked 40→60→90→120 Hz (spaced single
+detents, fold rule) → ARM (dip-gated engage) → steady window → DISARM via NEGATIVE detent
+(the FLAG clamp-increment law) → close → stop. Eight gates, ALL PASS on the real render:
+boot silence exact; estimator selftest 60.000 Hz (0 mHz err); UNARMED twin exact
+(including across the menu-open + hop — nav neutrality PROVEN on the render); armed
+L−R split **+23.85 dB measured vs +23.25 dB predicted from the integer chains** (tol
+1.5 dB; LP −0.56 / HP −23.81 — textbook 24 dB/oct × log₂(120/60.4)); deep sub-corner
+rejection ≥ +15 dB; DISARMED twin exact (flush honesty); stop-to-exact-zero tail ≥ 1 s
+(1599 ms measured). Determinism: double-render byte-equality `7558cd27…` ×2.
+Lockstep: `A9XovLockstep` pins every TX9_*/X9_END_MS constant against z-xov.txt reading
+BOTH files (fold rule, ARM edge polarity ±1, even toggle bookkeeping, tail budget);
+`XovMirrorGuards` binds the hand-written `XOV_NSEG_MIRROR{1,2,1}` to gen_tables and
+freezes family order. Wiring guard refreshed (choices tuple grew to six suites —
+append-only applied to the test surface too).
+
+**Budget attribution** (corrected decomposition; the stage-2 commit message mislabelled
+the delta as "+2,312 vs part-1" — forward-corrected here, no history rewritten): image
+**93,424 B** of 581,564 = 87,312 (part-1 verified baseline) + 3,808 (B4+B2+B3 work, as
+recorded in §20.5) + **2,304 (A9 wake-up: XOV tables consumed + engine code + page +
+formatters + mirrors)**; RAM .data+.bss **27,236 B** of 98,304 (+84 over the B3-era
+27,152: eng_t fields + state arrays + mailboxes/cells); pool **42,240 B unchanged**.
+Package 612,263 B identity FM-1_650 sha256
+d6c4a8a6ca7cbff42ac7b714b3854b8490fdbac87251c9b7ba2fb52af2e60268 (content moved, as any
+code change does); version stays 0.3; app.json description 263 ≤ 280 preserved verbatim;
+features list preserved; no tag/release acts. Frozen hello.wav contract re-verified
+INVARIANT on the FINAL tree (--host-tests): sha256
+0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a. Suites: subtest
+**298 OK** (289 + A9 lockstep/mirror/wiring tests) · repo suite OK · gen_tables `--check`
+OK · probe suites b1/b2/b3(+ctl)/b4/b5/x9 ALL PASS on fresh renders · adopt a3/a4 PASS on
+re-derived renders (delivery ladder).
+
+**Wave-end coherence pass (rides this append, per the mission law).** Gallery census moved
+27 files / 321,014 B -> **31 files / 380,285 B**. Method: numpy max-abs-diff of EVERY
+committed frame against its CANONICAL SEMANTIC source (the sec 11/17.4 register + tour shot
+labels -- never blind min-distance pairing; fresh renders made through run_host.sh with the
+host screen-accumulation trap eliminated by wiping build/host between scripts). Result:
+**13 IDENTICAL kept untouched** (hero-main, speakers-attack, burst-pulse, roll-midflight,
+settled-breath, seq-descent, spectrum-rail, react-1..6 -- the speaker physics and the P1
+proof frames are byte-stable across the whole B-wave), **14 MOVED regenerated** (twelve
+head-band-only chip movers `n/16`->`n/20`-class at bbox y10..45, maxdiff 222-255; plus
+menu-display and palette-grey BODY movers carrying the part-1 KEYMAP row that the earlier
+waves never re-committed -- vision-verified: KEYMAP ANCHORS row present, chip 7/20, zero
+clipping/overlap), **4 ADDED** (menu-volts@35550, menu-soak@35900, menu-rew@36250,
+menu-xov@36600 -- each commit foreshadowed its beat as a gallery candidate). Post-regen
+re-diff convention holds: movers only, identicals never touched. Vision self-assessments
+(new visuals, critical method): menu-xov PASS -- chip reads **20/20** under the LIVE enum
+(on-screen proof of the appended tail), rows ARM OFF (selected) / FAMILY LR12 / CORNER
+"40 Hz" (unit-casing law visible on-page) / LAW "LP LEFT - HP RIGHT", note strip "SHAPE
+THE BASS, NOT MEASURE IT", footer key legend intact, no clipping; one accepted nit -- the
+LAW value renders dimmer than the editable rows (it is MRK_FIX, non-adjustable: the dimness
+is honest state language, not a regression). menu-display PASS as above. pxaudit react
+ladder reproduces the register EXACTLY on the committed frames (3076 -> 4132 +34.3% ->
+6180 +49.6% -> 10188 +64.9% -> 6948 -> 6948 plateau). Tour legs re-derived mod the NEW
+NPAGES from the LIVE enum (the SHOT_INTENT guard parses both files; stale literals deleted,
+not left to coincide). Two PRE-EXISTING anomalies recorded, NOT silently fixed (outside
+this wave's mover set, owner/docs territory): `apps/subtest/screen.png` diverges from
+hero-main by 6360 px identically against HEAD and against the fresh render (predates this
+branch); `_provenance.gui_tour_sha256` lags every feature-wave edit of menu_tour.txt (all
+three prior B-wave commits left it; refresh belongs to the release/doc wave). Voice-split
+grep on public surfaces: ZERO mechanism terms in README (the XOV paragraph written in
+musician language -- "shape the bass instead of measuring it"); app.json description still
+263 <= 280 verbatim; features list preserved.
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

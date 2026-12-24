@@ -101,8 +101,8 @@ The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, 
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
 the identity string to quote when you ask for help) — plus the working guides **POLARITY**,
 **PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, the **CTA** packet bench, the
-**ALIGN** phase tool, the **VOLTS** estimate readout, the **SOAK** endurance runner, and
-the **REW** measurement-sweep bench (all below).
+**ALIGN** phase tool, the **VOLTS** estimate readout, the **SOAK** endurance runner, the
+**REW** measurement-sweep bench, and the **XOV** crossover sandbox (all below).
 
 **ROOM — what does my room want?** Dial your listening room's length, width and height
 (one detent = five centimetres, two to ten metres) and the page answers with the three
@@ -206,6 +206,24 @@ strip says plainly *SWEEPING RIGHT CHANNEL* — you always know which side is wo
 Power loss comes back OFF: a one-shot measurement burst is something you ask for, every
 time. And the panel lamps stay their honest monochrome selves — brightness and motion
 only, never a colour they can't make.
+
+**XOV — shape the bass instead of measuring it.** Every other page here listens; this one
+*plays*. Arm the XOV page and the two outputs split into a classic crossover pair: the
+left speaker keeps the lows and rolls off the highs, the right does the opposite, and the
+two curves complement each other across the corner you choose — 40 to 200 Hz, six spots,
+one detent per step. Three filter families to pick from (LR12 for a gentle single-stage
+slope, LR24 for the steep house classic, BW12 for a mid slope), and the page prints its
+own rule so you never have to remember it: LP LEFT - HP RIGHT. Changes land smoothly,
+never mid-cycle — flip the family or walk the corner while a tone plays and the swap
+rides the zero crossing, the same no-click discipline as everything else here. While it's
+arming, the note strip says FILTERING BOTH LEGS, so you always know the sound you hear is
+the shaped one. Same honesty law as the rest of the working pages: power loss comes back
+OFF — a shaper is something you ask for, every time — and the numbers you hear are the
+numbers the offline design tables promise, because the instrument runs the published
+integer coefficients, nothing guessed at run time. An honest word on the niche: this page
+is for *shaping by ear* — pairing it with an external analyzer turns it into a genuine
+crossover workbench, and on its own it's still a very good way to hear what a corner
+frequency does to a room.
 
 Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
 with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the
@@ -327,10 +345,12 @@ an airport flip-board and land together. Mid-flight and landed:
 
 ![Rolling digits caught mid-roll — places staggered, old digits exiting upward](docs/screens/roll-midflight.png)
 
-*(The full gallery lives in [`docs/screens/`](docs/screens/) — nineteen renders covering
-every menu page, both opt-in backdrops, the accessibility palette, the animation-off
-equivalence and the six-frame speaker proof sequence above. Every number quoted anywhere in
-this project is re-measurable from the committed files with `scripts/pxaudit.py`.)*
+*(The full gallery lives in [`docs/screens/`](docs/screens/) — thirty-one renders covering
+every menu page (including the VOLTS estimate readout, the SOAK endurance runner, the REW
+measurement bench and the XOV crossover sandbox), both opt-in backdrops, the accessibility
+palette, the animation-off equivalence and the six-frame speaker proof sequence above.
+Every number quoted anywhere in this project is re-measurable from the committed files
+with `scripts/pxaudit.py`.)*
 
 ## The guided check-ups
 
