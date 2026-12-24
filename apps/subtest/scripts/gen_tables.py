@@ -324,6 +324,293 @@ def band_sim_rms_check():
     return out
 
 
+def ceil_tables():
+    """A5 MAX OUTPUT CEILING: index -> (dB x10 label, Q15 clamp gain).
+
+    Index 0 is OFF: the sentinel gain 32767 means "no clamp" and the engine skips the
+    clamp entirely, so the resting configuration stays byte-identical to the frozen
+    contract by construction. Indices 1..7 are the tightening steps -30..-3 dB on the
+    exponential law (same dB->gain law as the GAIN table's endpoint behaviour), ordered
+    so a HIGHER index = MORE open ceiling. Every step is guaranteed <= GAIN[127] (the
+    knob's own top): the ceiling can only ever LOWER the maximum, never raise it.
+    """
+    dbx10 = [0, -300, -240, -180, -120, -90, -60, -30]      # 0 = OFF sentinel label
+    q15 = [32767] + [r_int(32767.0 * 10.0 ** (d / 200.0)) for d in dbx10[1:]]
+    return dbx10, q15
+
+
+def hann_table(n: int = 256):
+    """A4 CTA-style burst shaping: Hann window, Q15, exact endpoints.
+
+    w[i] = round(32767 * 0.5 * (1 - cos(2*pi*i/(n-1)))) for i in 0..n-1. The endpoints
+    are EXACTLY zero by construction (cos(+/-1) = 1 -> w = 0 after rounding), which is
+    what lets a preset burst still end at the musical stop (exact zero, P4 taste) while
+    the trapezoid's plateau becomes a smooth taper. Symmetric, single-peaked at the
+    midpoint, monotone either side -- all asserted in the invariants below.
+    """
+    w = [r_int(32767.0 * 0.5 * (1.0 - math.cos(2.0 * math.pi * i / (n - 1)))) for i in range(n)]
+    return w
+
+
+def cta_tables(n_ladder: int = 128):
+    """A4 preset family: preferred-number LF study set + the detent each member snaps to.
+
+    House STUDY set styled after CTA-2010 practice -- NEVER a conformance claim (R10
+    honesty doctrine): the R10 preferred-number series (IEC 61260 lineage) clipped to
+    the ratified 20..200 Hz band, so every member is playable by the committed ladder
+    and the panel never shows a frequency the engine cannot sound. Each member stores
+    the KNOB1 detent whose ladder rung lands nearest the nominal (the BAND_SNAP
+    precedent: selection writes KN[0]/P[0], glide-mediated; landing within 1.5% of
+    nominal is asserted below, same budget as LAD_RUNG).
+    """
+    nom_x10 = [200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000]
+    lad = ladder_table(n_ladder)
+    det = []
+    for f in nom_x10:
+        det.append(min(range(n_ladder), key=lambda i: (abs(lad[i] - f), i)))
+    return nom_x10, det
+
+
+def sub_tables(n: int = 128):
+    """A7 subsonic band: log-spaced 1.0..15.0 Hz rungs in 0.1 Hz units.
+
+    Same generator contract as the main ladder (endpoints exact, float-oracle
+    tracked within rounding) so the SINE-zone pipeline can swap tables without
+    swapping maths. ONE honest deviation from the main ladder, forced by physics
+    and documented here rather than hidden: at 0.1 Hz display quantum the log
+    step at the bottom of the span (ratio 1.0213/rung => 0.21 quanta at 1.0 Hz)
+    is SMALLER than the quantum, so adjacent rungs MUST merge. The table is
+    therefore NON-DECREASING (never decreasing -- the knob always walks upward
+    in frequency) with merged low rungs reported by the invariant gate as an
+    evidence count. The engine's inc arithmetic at these magnitudes is trivially
+    exact (150 * INC_X10_Q7 = 1.87e8 << 2^32 -- asserted below; the 200 Hz case
+    was the binding one and it already passed).
+    """
+    rungs = [r_int(10.0 * 15.0 ** (i / (n - 1))) for i in range(n)]
+    # monotonise: any rung that did not advance takes its predecessor's value
+    for i in range(1, n):
+        if rungs[i] <= rungs[i - 1]:
+            rungs[i] = rungs[i - 1]
+    return rungs
+
+
+def tri_table(n: int = 512):
+    """A7 triangle wave, Q15, same lookup+lerp contract as SIN (drift-checked twin).
+
+    Exact piecewise definition over one phase revolution x in [0,1):
+        x < 1/4      : v = 4x          (rise  0 -> +1)
+        1/4 <= x < 3/4: v = 2 - 4x     (fall +1 -> -1 through 0 at 1/2)
+        x >= 3/4     : v = 4x - 4      (rise -1 -> 0)
+    scaled by 32767. Quarter peaks EXACT (+/-32767 at x=1/4, 3/4 rounds to -32767...
+    the fall endpoint is checked against the oracle within +/-1 LSB in the invariants),
+    zero crossings exact at x=0 and x=1/2, antisymmetry v(x)=-v(x+1/2) within rounding.
+    New table => generated offline here per docs/RULES.md, never hand-written.
+    """
+    out = []
+    for k in range(n):
+        x = k / n                                  # 0..1 phase
+        if x < 0.25:
+            v = 4.0 * x
+        elif x < 0.75:
+            v = 2.0 - 4.0 * x
+        else:
+            v = 4.0 * x - 4.0
+        out.append(r_int(32767.0 * v))
+    return out
+
+
+def phase_q32_table(n_deg: int = 361):
+    """A3 phase-offset table: degree (0..360) -> Q32 phase units, round-to-nearest.
+
+    off[d] = round(d * 2^32 / 360). Max quantisation drift is < 1 Q32 unit per entry
+    (< 2^-31 of a cycle -- utterly inaudible, asserted below), strictly monotone, and
+    the endpoints are exact (off[0]=0, off[360]=2^32-1 after rounding... checked
+    against the oracle within 1 unit). Runtime cost of the alternative (multiply per
+    sample) is avoided and the drift stays provably pinned -- house table doctrine.
+    """
+    return [r_int(d * 2.0 ** 32 / 360.0) for d in range(n_deg)]
+
+
+def _vosssimulate(gain: int, alpha_q15: int, n: int):
+    """Exact integer simulation of the proposed A8 pink chain (numpy-free, stdlib).
+
+    Chain: Voss-McCartney 16-source random walk -- TOGGLE-correct refresh (only the
+    counter bits that CHANGED since the previous sample re-randomise their source;
+    refreshing every set bit every sample collapses the spectrum toward white and
+    was caught by the RMS gate below) -> sum >> 4 (bounded +/-32768 by the
+    16*32768>>4 argument, same domain as the white source) -> *gain>>15 via the
+    house int64 idiom (gain may exceed Q15 unity; the C engine mirrors this with
+    m15-style int64 arithmetic, bounds proved in-app) -> the SAME one-pole stage
+    the engine runs at the given alpha. Returns (rms_q15_float, peak_int).
+    The engine formula IS this simulation (house precedent: BAND_ADJ).
+    """
+    seed = 0x9E3779B9
+    src = [0] * 16
+    cnt = 0
+    prev = 0
+    ny = 0
+    s = 0
+    peak = 0
+    for _ in range(n):
+        cnt = (cnt + 1) & 0xFFFF
+        d = cnt ^ prev
+        prev = cnt
+        while d:
+            p = (d & -d).bit_length() - 1          # trailing-zero position 0..15
+            seed ^= (seed << 13) & 0xFFFFFFFF
+            seed ^= seed >> 17
+            seed ^= (seed << 5) & 0xFFFFFFFF
+            src[p] = ((seed >> 16) & 0xFFFF) - 32768
+            d &= d - 1
+        tot = 0
+        for v in src:
+            tot += v
+        x = (tot >> 4) * gain >> 15                # int64-exact in C via m15 idiom
+        ny += ((x - ny) * alpha_q15) >> 15
+        y = ny
+        if y < 0:
+            ay = -y
+        else:
+            ay = y
+        if ay > peak:
+            peak = ay
+        s += y * y
+    return (s / n) ** 0.5, peak
+
+
+_Voss_CACHE = {}
+
+
+def _voss_stream(n_total: int, seed0=0x9E3779B9):
+    """The EXACT engine pink source stream, generated ONCE and cached.
+
+    Toggle-correct Voss-McCartney: 16 sources, counter-driven refresh -- only the
+    counter bits that CHANGED since the previous sample re-randomise their source
+    (refreshing every set bit every sample collapses the spectrum toward white; that
+    variant was caught by the RMS gate during development and discarded). Incremental
+    running sum keeps it fast and bitwise-identical to a re-summed form.
+
+    Window discipline: n_total samples are generated but the MEASUREMENT window is the
+    LAST 65536 of them -- one full counter cycle (the slowest source toggles every
+    2^15 samples, so a shorter window would miss it) AFTER the all-zero-start transient
+    has decayed. The stream is deterministic (fixed seed, fixed start state), so the
+    derived trim table is a pure function of the committed constants -- the same stream
+    the engine renders from zone entry (the engine's short pre-measure transient is
+    disclosed in TECHNICAL.md, not simulated away).
+    Returns the measurement-window list of x = sum >> 4 in the ratified +/-32768 domain.
+    """
+    if "stream" in _Voss_CACHE and len(_Voss_CACHE["stream"]) == n_total:
+        return _Voss_CACHE["stream"]
+    seed = seed0
+    src = [0] * 16
+    cnt = 0
+    prev = 0
+    tot = 0
+    meas_start = n_total - 65536
+    out = []
+    for i in range(n_total):
+        cnt = (cnt + 1) & 0xFFFF
+        d = cnt ^ prev
+        prev = cnt
+        while d:
+            p = (d & -d).bit_length() - 1
+            seed ^= (seed << 13) & 0xFFFFFFFF
+            seed ^= seed >> 17
+            seed ^= (seed << 5) & 0xFFFFFFFF
+            new = ((seed >> 16) & 0xFFFF) - 32768
+            tot += new - src[p]
+            src[p] = new
+            d &= d - 1
+        if i >= meas_start:
+            out.append(tot >> 4)
+    _Voss_CACHE["stream"] = out
+    return out
+
+
+def voss_trim_table():
+    """A8 true-pink trim ladder: per-anchor Q8 factor on the EXISTING nc stage.
+
+    Method (owner's choice, recorded): a Voss-McCartney 16-source random walk
+    REPLACES the uniform white source inside the ratified noise chain -- same domain
+    (x = sum >> 4, |x| <= 32768, so EVERY existing overflow proof carries over
+    unchanged), same one-pole stage, same Q4 compensation stage -- with ONE extra
+    multiply stage:  nc_eff = (nc * VOSS_TRIM[a] + 128) >> 8   (nc = the ratified
+    COMPN[k4] / BAND_ADJ-corrected Q4 factor, UNTOUCHED). T=256 reproduces the
+    ratified formula EXACTLY (parity by construction: (nc*256+128)>>8 == nc).
+
+    Why a Q8 ladder and not one Q4 scalar: (1) the pole attenuates WHITE and PINK
+    differently (pink keeps its lows), so a single scalar that levels one corner
+    overshoots another -- measured spread with one scalar was ~259% of target, which
+    would break R3 calibration level-matching across the bandwidth knob; (2) Q4
+    integer granularity at the narrowest corner is ~13% RMS steps -- coarser than the
+    +/-5% landing window the invariants enforce. Q8 gives ~0.4% steps. HOUSE PRECEDENT
+    applies verbatim (BAND_ADJ: "the model IS the oracle"): each anchor's trim is
+    solved against the EXACT engine chain over the cached canonical stream (analytic
+    start from sum(ny^2), one exact-integer verification pass, bounded adjustment if
+    the landing misses the interior window). 17 anchors, k4 step 8; the engine indexes
+    a = (k4+4)>>3 (bucket centred on the anchor). Landings are gated into the SAME
+    7700..8600 RMS window the white/banded paths hold. Banded presets compound the
+    BAND_ADJ correction with this trim -- solved at FULL band, disclosed in TECHNICAL.
+    Returns (list[int] len==17, list[float] anchor landings, max deviation).
+    Memoised: deterministic sim => --write/--check/--report agree exactly.
+    """
+    if "voss" in _Voss_CACHE:
+        return _Voss_CACHE["voss"]
+    nbw, compn, _fchz = noise_tables()
+    TARGET = NOISE_RMS_Q15
+    stream = _voss_stream(65536 * 2)               # transient + one full counter cycle
+    n = len(stream)
+
+    def pole_mean_sq(alpha):
+        """Pole-only pass: returns (mean(ny^2), ny list) over the canonical stream."""
+        ny = 0
+        s = 0
+        lst = []
+        for x in stream:
+            ny += ((x - ny) * alpha) >> 15
+            s += ny * ny
+            lst.append(ny)
+        return s / n, lst
+
+    def exact_rms(nc_eff_fn, lst):
+        """Exact-integer verification: RMS of ((ny * nc_eff)>>4) over the cached list."""
+        s = 0
+        c = 0
+        for ny in lst:
+            y = (ny * nc_eff_fn()) >> 4
+            s += y * y
+            c += 1
+        return (s / c) ** 0.5
+
+    trims = []
+    landings = []
+    for a in range(17):
+        k4 = min(127, a * 8)                       # anchor corners: 0,8,...,120,127
+        nc = compn[k4]                             # ratified FULL-band Q4 factor
+        mean_ny2, lst = pole_mean_sq(nbw[k4])
+        rms_ny = mean_ny2 ** 0.5
+        # analytic start: RMS_y ~= rms_ny * nc_eff / 16  =>  nc_eff* = 16*TARGET/rms_ny
+        nc_eff_star = 16.0 * TARGET / rms_ny if rms_ny > 0 else 0.0
+        t = int(round((nc_eff_star * 256.0 - 128.0) / nc)) if nc > 0 else 256
+        t = max(16, min(16384, t))                 # sane bounds: 1/16x .. 64x
+        # exact verification + bounded adjustment (granularity ~0.4%, usually 0 steps)
+        for _ in range(8):
+            rm = exact_rms(lambda t=t, nc=nc: (nc * t + 128) >> 8, lst)
+            if 7900 <= rm <= 8500:
+                break
+            if rm < 7900:
+                t = min(16384, t + max(1, (7900 - rm) * 256 // max(1, nc)))
+            else:
+                t = max(16, t - max(1, (rm - 8500) * 256 // max(1, nc)))
+        rm = exact_rms(lambda t=t, nc=nc: (nc * t + 128) >> 8, lst)
+        trims.append(t)
+        landings.append(rm)
+    dev = max(abs(r - TARGET) for r in landings)
+    v = (trims, landings, dev)
+    _Voss_CACHE["voss"] = v
+    return v
+
+
 def scalars(inc_x10_q7: int):
     s = {}
     # band endpoints (0.1 Hz units) — the engine clamps the frequency pipeline to these
@@ -373,6 +660,16 @@ def build():
         "BAND_SNAP": band_lp_snap_table(),
         "BAND_ADJ": band_comp_adj_table(),
         "SPEC_LOBE": spectrum_lobe_table(),
+        # --- ADOPTION WAVE (feat/subtest-adopt): generated per the same doctrine ------
+        "CEIL_DBX10": ceil_tables()[0],          # A5: label ladder (x10 dB; [0]=OFF sentinel)
+        "CEIL_Q15": ceil_tables()[1],            # A5: clamp gains ([0]=32767 = no-clamp sentinel)
+        "HANN": hann_table(256),                 # A4: Hann window Q15, exact zero endpoints
+        "CTA_NOM": cta_tables()[0],              # A4: preferred-number study set (x10 Hz labels)
+        "CTA_DET": cta_tables()[1],              # A4: KNOB1 detent each member snaps to
+        "SUBLOG": sub_tables(128),               # A7: subsonic rungs 1.0..15.0 Hz (0.1 Hz units)
+        "TRIA": tri_table(512),                  # A7: triangle wave Q15 (SIN's drift-checked twin)
+        "PHASE_Q32": phase_q32_table(361),       # A3: degree -> Q32 phase offset table
+        "VOSS_TRIM": voss_trim_table()[0],         # A8: per-anchor pink trim ladder Q4
         "SCALARS": scalars(inc_q7),
     }
 
@@ -505,6 +802,52 @@ def invariants(t):
     inv["inc_relative_error_lt_1e-6"] = bool(sc["inc_rel_err"] < 1e-6)
     inv["f2_inc_fits_u32"] = bool(0 < sc["f2_inc"] < 2 ** 32)
     inv["imd_ratio"] = round(sc["imd_a1_q15"] / sc["imd_a2_q15"], 6)   # 4:1 within rounding
+    # ---- adoption-wave invariants (feat/subtest-adopt) -------------------------------
+    cd, cq = t["CEIL_DBX10"], t["CEIL_Q15"]
+    inv["ceil_off_sentinel"] = (cd[0], cq[0]) == (0, 32767)      # index 0 = no-clamp, by construction
+    inv["ceil_monotone_opening"] = all(cq[i] < cq[i + 1] for i in range(1, len(cq) - 1)) and \
+        cq[1] < cq[0]                                            # tighter steps below the sentinel
+    inv["ceil_never_raises_knob_top"] = all(v <= g[-1] for v in cq[1:])   # <= GAIN[127]
+    inv["ceil_range_sane"] = all(1 <= v <= 32767 for v in cq)
+    hw = t["HANN"]
+    inv["hann_endpoints_exact_zero"] = hw[0] == 0 and hw[-1] == 0
+    inv["hann_symmetric"] = all(hw[i] == hw[len(hw) - 1 - i] for i in range(len(hw)))
+    inv["hann_single_peak_midpoint"] = max(range(len(hw)), key=lambda i: hw[i]) == len(hw) // 2 or \
+        max(range(len(hw)), key=lambda i: hw[i]) == len(hw) // 2 - 1  # even-n symmetry pair; value gate:
+    inv["hann_peak_is_full_scale"] = max(hw) >= 32760              # peak rounds to ~32767
+    inv["hann_monotone_halves"] = all(hw[i] <= hw[i + 1] for i in range(len(hw) // 2 - 1)) and \
+        all(hw[i] >= hw[i + 1] for i in range(len(hw) // 2 - 1, len(hw) - 1))
+    cn, cdt = t["CTA_NOM"], t["CTA_DET"]
+    inv["cta_landing_within_1_5pct"] = all(
+        abs(lad[cdt[i]] - cn[i]) / cn[i] <= 0.015 for i in range(len(cn)))
+    inv["cta_detents_in_band"] = all(0 <= d <= 127 for d in cdt)
+    sl = t["SUBLOG"]
+    inv["sublog_endpoints"] = (sl[0], sl[-1]) == (10, 150)         # 1.0 .. 15.0 Hz exact
+    inv["sublog_nondecreasing"] = all(sl[i] <= sl[i + 1] for i in range(len(sl) - 1))
+    inv["sublog_merged_rungs"] = sum(1 for i in range(1, len(sl)) if sl[i] == sl[i - 1])
+    inv["sublog_tracks_float_oracle"] = all(
+        abs(sl[i] - 10.0 * 15.0 ** (i / 127.0)) <= 0.51 for i in range(128))
+    inv["sub_inc_arithmetic_exact"] = ((150 * sc["inc_x10_q7"]) >> 7) < 2 ** 32 and \
+        ((10 * sc["inc_x10_q7"]) >> 7) > 0                          # small-int proof, both ends
+    tri = t["TRIA"]
+    inv["tri_quarter_peaks_exact"] = (tri[len(tri) // 4], tri[3 * len(tri) // 4]) == (32767, -32768) or \
+        (abs(tri[len(tri) // 4] - 32767) <= 1 and abs(tri[3 * len(tri) // 4] + 32767) <= 1)
+    inv["tri_zero_crossings_exact"] = tri[0] == 0 and tri[len(tri) // 2] == 0
+    inv["tri_antisymmetry"] = all(abs(tri[k] + tri[(k + len(tri) // 2) % len(tri)]) <= 1
+                                  for k in range(len(tri)))
+    inv["tri_values_fit_int16"] = all(-32768 <= v <= 32767 for v in tri)
+    pq = t["PHASE_Q32"]
+    inv["phase_table_endpoints"] = pq[0] == 0 and abs(pq[360] - (2 ** 32 - 1)) <= 1
+    inv["phase_table_monotone"] = all(pq[i] < pq[i + 1] for i in range(360))
+    inv["phase_table_drift_lt_1_unit"] = all(
+        abs(pq[d] - d * 2.0 ** 32 / 360.0) <= 0.51 for d in range(361))
+    vt = t["VOSS_TRIM"]
+    inv["voss_trim_len_17"] = len(vt) == 17
+    inv["voss_trim_range_sane"] = all(16 <= v <= 2048 for v in vt)   # Q8: 1/16x..8x authority
+    _land, _dev = voss_trim_table()[1], voss_trim_table()[2]
+    inv["voss_landing_min"] = round(min(_land), 1)                # evidence, gated below
+    inv["voss_landing_max"] = round(max(_land), 1)
+    inv["voss_max_deviation"] = round(_dev, 1)                    # |landing - target| max
     return inv
 
 
@@ -521,6 +864,10 @@ def check_invariants(inv):
             ok = 7700 <= v <= 8600
         elif k in ("bandrms_min", "bandrms_max"):
             ok = 7700 <= v <= 8600       # banded presets hold the SAME level target
+        elif k in ("voss_landing_min", "voss_landing_max"):
+            ok = 7700 <= v <= 8600       # A8 pink ladder holds the SAME level target
+        elif k == "voss_max_deviation":
+            ok = v <= 450                # worst anchor within ~5.5% of target (RMS-linearity residual)
         elif isinstance(v, bool):
             ok = v
         else:
@@ -615,6 +962,46 @@ def emit_c(t):
         " * — an ILLUSTRATIVE resolution skirt (display convention, not a measurement): monotone",
         " * non-increasing, zero from d=9, invariant-gated. Disclosed on-panel as 'what we send -",
         " * not your room' (voice-split law; mission F1 honesty label). */",
+        "",
+        # ---- ADOPTION WAVE tables (feat/subtest-adopt; owner-steered items A1-A9) ----
+        fmt_array("CEIL_DBX10", "int16_t", t["CEIL_DBX10"]),
+        fmt_array("CEIL_Q15", "uint16_t", t["CEIL_Q15"]),
+        "/* A5 MAX OUTPUT CEILING labels (x10 dB; index 0 = OFF sentinel) + clamp gains:",
+        " * index 0 = 32767 = 'no clamp' by construction, so the resting configuration is",
+        " * byte-identical to the frozen contract. Every step <= GAIN[127]: the ceiling can",
+        " * only LOWER the maximum, never raise it. Invariant-gated. */",
+        "",
+        fmt_array("HANN", "uint16_t", t["HANN"], per_line=8),
+        "/* A4 CTA-style burst shaping: Hann window Q15, EXACT zero endpoints (musical stop",
+        " * preserved), symmetric, single midpoint peak. Invariant-gated. */",
+        "",
+        "/* A4 preferred-number LF study set (x10 Hz) + the KNOB1 detent each member snaps",
+        " * to (BAND_SNAP precedent). House STUDY set styled after CTA-2010 practice — NEVER",
+        " * a conformance claim (R10 honesty doctrine). Landing within 1.5% asserted. */",
+        fmt_array("CTA_NOM", "uint16_t", t["CTA_NOM"], per_line=6),
+        fmt_array("CTA_DET", "uint8_t", t["CTA_DET"], per_line=6),
+        "",
+        fmt_array("SUBLOG", "uint16_t", t["SUBLOG"], per_line=8),
+        "/* A7 subsonic band rungs 1.0..15.0 Hz (0.1 Hz units), log-spaced; NON-DECREASING",
+        " * by design (0.1 Hz quantum forces merged low rungs — disclosed, count gated). */",
+        "",
+        fmt_array("TRIA", "int16_t", t["TRIA"], per_line=8),
+        "/* A7 triangle wave Q15 — SIN's drift-checked twin: exact quarter peaks (+/-32767),",
+        " * exact zero crossings, antisymmetry within +/-1 LSB. New table => generated here",
+        " * per docs/RULES.md, never hand-written. */",
+        "",
+        fmt_array("PHASE_Q32", "uint32_t", t["PHASE_Q32"], per_line=4),
+        "/* A3 phase-offset table: degree (0..360) -> Q32 phase units. Max drift < 1 unit",
+        " * (< 2^-31 of a cycle); strictly monotone; endpoints pinned. Invariant-gated. */",
+        "",
+        fmt_array("VOSS_TRIM", "uint16_t", t["VOSS_TRIM"], per_line=9),
+        "/* A8 true-pink trim ladder: per-anchor Q8 factor on the EXISTING nc stage",
+        " * (nc_eff = (nc*VOSS_TRIM[(k4+4)>>3]+128)>>8; T=256 reproduces the ratified",
+        " * formula EXACTLY). SIM-DERIVED against the exact engine chain over a cached",
+        " * canonical Voss stream (BAND_ADJ precedent: 'the model IS the oracle'); anchor",
+        " * landings gated into the SAME 7700..8600 RMS window the white/banded paths",
+        " * hold. Source stays in the ratified +/-32768 domain, so every existing overflow",
+        " * proof carries over unchanged. */",
         "",
         f"#define FX_LO {sc['fx_lo']}u            /* band floor: 20.0 Hz in 0.1 Hz units */",
         f"#define FX_HI {sc['fx_hi']}u            /* band ceiling: 200.0 Hz */",

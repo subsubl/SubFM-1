@@ -37,7 +37,7 @@
 13200 shot            # H: settled — trim reset (frequency back to the untrimmed default),
                       # cones at rest, idle breathe phase (slow triangle)
 13600 btn 3           # SEL: open the menu on its MAIN monitoring page (sound stays stopped)
-14100 shot            # I: menu MAIN page — page chip 1/12, MENU chip, duo still present
+14100 shot            # I: menu MAIN page — page chip 1/16, MENU chip, duo still present
 14500 enc 4 1         # KNOB3: page forward -> TONE (cursor lands on LEVEL)
 15000 shot            # J: TONE page — LEVEL + FINE TRIM rows
 15400 enc 4 1         # -> SWEEP
@@ -51,19 +51,20 @@
 19000 enc 4 1         # -> DISPLAY
 19500 shot            # O: DISPLAY defaults — ANIMATION ON / BACKDROP SUBTLE / PALETTE HOUSE
 19900 enc 3 -1        # KNOB2: ANIMATION -> OFF (row 0; reduced-motion equivalence kicks in)
-20300 enc 4 1         # -> INFO (7). THE WRAP LAW: page math is modulo NPAGES -- twelve pages
-                      #    since P1 -- so "one more hop from INFO" lands on POLARITY (8), NOT on
-                      #    MAIN. Every multi-page move below is an explicit sequence of
-                      #    single-detent hops (fold law: one detent = one intention; magnitude
-                      #    never stacks). Comments carry the arithmetic so the next child audits it.
-20500 enc 4 1         # -> POLARITY (8)  [hop 1/5 toward MAIN]
-20650 enc 4 1         # -> PHASE (9)     [2/5]
-20800 enc 4 1         # -> CALIB (10)    [3/5]
-20950 enc 4 1         # -> CRAWL (11)    [4/5]
-21080 enc 4 1         # -> MAIN (0)      [5/5 -- wrap]
+20300 enc 5 -1        # KNOB4 page back: DISPLAY(6) -> IMD(5). THE NAVIGATION RE-DERIVATION:
+                      #    NPAGES is SIXTEEN now -- A6/A7/A4/A3 appended ROOM/SUB/CTA/ALIGN to
+                      #    the tail -- so the old "five hops forward wrap to MAIN" arithmetic
+                      #    (written when the table was twelve) is retired. Legs below take the
+                      #    shortest correct direction and carry the modulo arithmetic in comments.
+                      #    Fold law unchanged: one detent = one hop; magnitude never stacks.
+20450 enc 5 -1        # -> NOISE (4)
+20600 enc 5 -1        # -> BURST (3)
+20750 enc 5 -1        # -> SWEEP (2)
+20900 enc 5 -1        # -> TONE (1)
+21050 enc 5 -1        # -> MAIN (0)   [6/6 home, backward: 6 - 6 = 0 (mod 16)]
 21200 shot            # P: ANIM OFF on MAIN — snap readout, settled cones, no breathe
                       #    (animation was switched OFF at 19900; the setting persists across pages)
-21400 enc 4 1         # leg to DISPLAY: (1/6) TONE
+21400 enc 4 1         # leg to DISPLAY: (1/6) TONE   [forward, for the backdrop work]
 21560 enc 4 1         # (2/6) SWEEP
 21720 enc 4 1         # (3/6) BURST
 21880 enc 4 1         # (4/6) NOISE
@@ -73,12 +74,12 @@
 22800 enc 2 1         # KNOB1: cursor -> BACKDROP row (row 1)
 23200 enc 3 1         # BACKDROP -> GRID
 23600 enc 3 1         # BACKDROP -> DUSK + SUN (the opt-in hero motif, q3)
-23800 enc 4 1         # leg to MAIN: (1/6) INFO ... six hops, arriving wrapped at MAIN
-23960 enc 4 1         # (2/6) POLARITY
-24120 enc 4 1         # (3/6) PHASE
-24280 enc 4 1         # (4/6) CALIB
-24440 enc 4 1         # (5/6) CRAWL
-24600 enc 4 1         # (6/6) MAIN (0) — the duo strip now carries the dusk sky + striped sun
+23800 enc 5 -1        # leg to MAIN: (1/6) IMD ... six hops home, backward (DISPLAY 6 -> MAIN 0)
+23960 enc 5 -1        # (2/6) NOISE
+24120 enc 5 -1        # (3/6) BURST
+24280 enc 5 -1        # (4/6) SWEEP
+24440 enc 5 -1        # (5/6) TONE
+24600 enc 5 -1        # (6/6) MAIN (0) — the duo strip now carries the dusk sky + striped sun
 24900 shot            # Q: backdrop DUSK + SUN behind the cabinets (scanlines per q2)
 25100 enc 4 1         # leg to DISPLAY: (1/6) TONE ... back for the GRID toggle
 25260 enc 4 1         # (2/6) SWEEP
@@ -88,12 +89,12 @@
 25900 enc 4 1         # (6/6) DISPLAY
 26100 enc 2 1         # cursor -> BACKDROP row (row 1)
 26300 enc 3 -1        # BACKDROP -> GRID (one step back down the cycle: DUSK -> GRID)
-26500 enc 4 1         # leg to MAIN: (1/6) INFO ... six hops home
-26660 enc 4 1         # (2/6) POLARITY
-26820 enc 4 1         # (3/6) PHASE
-26980 enc 4 1         # (4/6) CALIB
-27140 enc 4 1         # (5/6) CRAWL
-27300 enc 4 1         # (6/6) MAIN (0)
+26500 enc 5 -1        # leg to MAIN: (1/6) IMD ... six hops home, backward
+26660 enc 5 -1        # (2/6) NOISE
+26820 enc 5 -1        # (3/6) BURST
+26980 enc 5 -1        # (4/6) SWEEP
+27140 enc 5 -1        # (5/6) TONE
+27300 enc 5 -1        # (6/6) MAIN (0)
 27800 shot            # R: backdrop GRID — horizon rays + perspective rungs + scanlines
 27900 enc 4 1         # leg to DISPLAY: (1/6) TONE ... the palette work lives on DISPLAY
 28060 enc 4 1         # (2/6) SWEEP
@@ -105,19 +106,23 @@
 29100 enc 3 1         # PALETTE -> GREY (the WCAG-gated accessibility palette, q4)
 29900 shot            # S: PALETTE GREY live on the DISPLAY page itself
 30300 enc 3 -1        # PALETTE -> HOUSE (back to the site's own colours)
-30700 enc 4 1         # -> INFO
+30700 enc 4 1         # -> INFO (7)
 31200 shot            # T: INFO card — name/version, merged attribution + duty advisory lines,
                       #    support ID, recall status (P1 R9 respace)
-31600 enc 4 1         # -> POLARITY (the P1 wave guides begin; engine stays stopped — these
+31600 enc 4 1         # -> POLARITY (8) (the P1 wave guides begin; engine stays stopped — these
                       #    shots are the static compositions, like J..O before them)
 32000 shot            # V: POLARITY page — TONE AT linked row, METHOD, the ONE invert control, TEST
-32400 enc 4 1         # -> PHASE
+32400 enc 4 1         # -> PHASE (9)
 32800 shot            # W: PHASE page — shared INVERT state (one mailbox, two views), A/B rule
-33200 enc 4 1         # -> CALIB
+33200 enc 4 1         # -> CALIB (10)
 33600 shot            # X: CALIB page — mains-first procedure steps + the delay-math cheat-sheet
-34000 enc 4 1         # -> CRAWL
+34000 enc 4 1         # -> CRAWL (11)
 34400 shot            # Y: CRAWL page — sub-placement crawl procedure ("you are the mic tonight")
-34800 enc 4 1         # -> MAIN (wrap — the table is twelve pages now)
-35200 btn 3           # SEL: close the menu — back to the play layer
+34800 enc 4 1         # -> ROOM (12)   [THE WRAP LAW, sixteen-page edition: forward past CRAWL
+34950 enc 4 1         # -> SUB (13)     now runs through the four adoption-wave pages ROOM/SUB/
+35100 enc 4 1         # -> CTA (14)     CTA/ALIGN before wrapping back to MAIN]
+35250 enc 4 1         # -> ALIGN (15)
+35400 enc 4 1         # -> MAIN (0)    [5/5 -- wrap: 15 + 1 = 16 = 0 (mod 16)]
+35550 btn 3           # SEL: close the menu — back to the play layer
 35700 shot            # U: final play page — house MAIN screen, restored defaults
 36200 end

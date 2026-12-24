@@ -1,0 +1,40 @@
+# SUBTEST A2 adoption-wave proof — asymmetric polarity pulse train (~1.5 Hz).
+# Grammar: SubCore tests/host.c read_script(). Panels only (the experimental MIDI path is
+# never exercised here, same guard as hello.txt). The train is click-free BY CONSTRUCTION:
+# each thump's phase re-fires at 0-rising WHILE g_pat == 0 (inside the silence between
+# pulses), so the snap sits at the envelope zero (P2 taste) and every pulse begins with
+# its first half-cycle POSITIVE -- the absolute polarity reference, repeated (R1 companion).
+# Arming while the engine RUNS dips through the swap (band doctrine): the mode latch lands
+# at an envelope zero, never mid-thump. MENU PAGES DO NOT MOVE THE ENGINE ZONE -- only
+# KNOB3 does -- so the dip witness below flips PULSE while a SINE tone runs (zone stays
+# SINE; the latch lands audibly neutral), then KNOB3 dips into BURST and the train begins.
+# Buttons: BTN_SEL = 3, BTN_PLAY = 12, BTN_HOME = 8. ENC_KNOB1 = 2 (in-menu cursor),
+# ENC_KNOB2 = 3 (in-menu adjust / play-layer level), ENC_KNOB3 = 4 (zone; in-menu page).
+6000 enc 4 42        # KNOB3 detent 10 -> 52: SINE -> BURST band (engine stopped: SILENT
+                     # swap, pattern armed; CYCLES default 8, flg_pulse still OFF)
+6600 btn 12          # CONTROL: fire the traditional counted burst (ratified path, byte-
+                     # identical machine -- flg_pulse OFF; auto-stops after its count, P4)
+6750 shot            # C1: mid-burst punch (rising edge, isolated cycles)
+8000 enc 4 -42       # KNOB3 back to detent 10: SINE zone (stopped: silent swap)
+8600 btn 12          # trigger the SINE witness tone -- runs until told otherwise
+9200 btn 3           # open menu WHILE RUNNING (house law: SEL never stops audio)
+9600 enc 4 1         # KNOB3: page MAIN -> TONE (engine zone UNCHANGED: still SINE)
+10000 enc 4 1        # KNOB3: page TONE -> SWEEP
+10400 enc 4 1        # KNOB3: page SWEEP -> BURST (cursor resets to row 0 = CYCLES)
+11000 enc 2 1        # KNOB1: cursor row 0 -> row 1 (PULSE)
+11600 shot           # C2: BURST page, PULSE = OFF, tone audible behind (head word RUN)
+12200 enc 3 1        # KNOB2: PULSE OFF -> ON *while running* -> start_dip same-zone:
+                     # the mailbox latch lands at the ENVELOPE ZERO (band doctrine). Zone
+                     # is SINE, whose source ignores e->pulse: the flip is audibly neutral.
+12800 shot           # C3: post-dip frame (probe bounds the deltas across this edge)
+13400 btn 3          # close menu -- witness tone still running
+14000 enc 4 42       # KNOB3 detent -> 52: dip-ramp swap into BURST *while running*; the
+                     # dip completion's zone_reset re-syncs e->pulse (already latched) and
+                     # the BURST source with pulse mode ON => THE TRAIN BEGINS at once
+14600 shot           # C4: early train (first thumps; head word RUN, lamp pulsing)
+16000 shot           # C5: mid-train (~2-3 s in: several thumps gone by, more coming)
+17500 shot           # C6: later train (repetition pair with C5 -- gallery coherence)
+19000 btn 8          # HOME: fade out from the train (global law outranks everything;
+                     # bounded ~800 ms ramp to EXACT zero -- no cut, P4)
+19800 shot           # C7: settled idle after the fade-from-train
+20400 end

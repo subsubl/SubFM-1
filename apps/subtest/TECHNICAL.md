@@ -530,6 +530,19 @@ that invalidated the mid-tour annotations is told in §18.5; `TourNavigation` no
 class permanently. Critical vision self-assessment of every addition: 8/8 ready, zero
 rejects (§18.4).
 
+**Adoption wave (Item-0, folded-in backlog polish)**: twelve frames legitimately REGENERATED on the Item-0 binary — the
+SINE-zone status rail moved from a LINEAR handle seat to the log scale the printed
+20/50/100/200 row invites (`st_fx_to_pos_milli`, the integer inverse of the committed
+LADDER), the 50/100 Hz landmark ticks re-seated to their true log positions (x102/x153),
+and the SEQ walker descent now draws its six LAD_RUNG rungs + a filled direction triangle +
+the "SEQ DESCENDING" caption. Every mover's numpy diff was verified RAIL-CONFINED (bbox
+y344..397 only — speaker/readout pixels untouched; pxaudit ladder reproduces exactly
++34.3/+49.6/+64.9%). Provenance note found the hard way: the P1-era documentation renders
+were made through `tests/run_host.sh` directly, whose APP_VER default is **"dev"** — the
+committed INFO card visibly carries that token, so the adoption-wave gallery renders match
+that convention (rendering with the release version string would fake a one-word mover on
+menu-info alone). Set: **27 files / 321,014 B**.
+
 ## 12. Identity governance (read before any tag — carries forward from v0.1 §3)
 
 - Dev builds carry `board_prefix + "0"` = **FM-1_650** (shared, never-published dev slot;
@@ -1133,6 +1146,671 @@ nothing — it documented what was already true).
 * F1 cost census is [E] (estimated), never [H]: the host rig cannot measure device frame
   time; worst case bounded by unchanged SPI geometry + existing throttles.
 
+
+
+## 19. ADOPTION-WAVE REGISTER (`feat/subtest-adopt`; owner-steered items A1–A9 + folded-in Item-0)
+
+Status obligation (§18.6): CORE shipped ratified at `a6fab18`; this branch lands the queued
+adopt list on top, item by item, each with real run output — never simulated. House laws
+hold throughout: frozen hello.wav sha INVARIANT (exact statement per act below), audio paths
+mailbox-gated default-off, every parameter change rides slstep glide (C5), zero ISR-path
+pixel/LED writes, footprint strictly `apps/subtest/**`.
+
+### Item-0 — seq-descent legibility (folded-in backlog polish; DONE)
+
+Vision review had scored the printed `seq-descent` frame 6/10: the SINE rail handle rode a
+LINEAR frequency mapping that contradicted the log-looking 20/50/100/200 row it sat under.
+Fixes, all UI-rate integer drawing (engine untouched):
+
+* `st_fx_to_pos_milli(fx_x10)` — exact integer inverse of the committed LADDER (bracketing
+  scan + rounded Q8 lerp); overflow-audited in-source; mirror-proved monotone/endpoints/
+  landmarks in `tests/test_adopt_features.py`. The handle AND the 50/100 Hz landmark ticks
+  now sit at true log positions (x102/x153; were x64/x110).
+* SEQ walker descent draws its ladder: six rung ticks at the committed LAD_RUNG log seats
+  (UPCOMING side burns SUN, visited recedes to a dim amber echo — vision round 2 corrected
+  the first cut's bright-visited scheme, which read as stray target markers), plus a filled
+  integer-column triangle pointing AT 20 Hz (SEQ only; ARP walks the rungs as a figure ->
+  no triangle), plus a "SEQ DESCENDING"/"ARP FIGURE" caption on the context line with the
+  walker-arm term `(pub_wk >> 8) << 21` added to the ctx repaint gate.
+* Rail redraw tuple gained bit 19 = walker-state so arm/disarm edges repaint without an fx
+  change; anim-off equivalence holds by construction (pure function of published state).
+
+Proofs (verbatim-condensed): build guards `ok image 77832 B of 581564; RAM .data+.bss
+18704 B of 98304; pool 42240 B of 344064` (vs a6fab18 baseline 77452/18704/42240:
+**image +380 B, RAM ±0, pool ±0**); suites subtest **121 OK** / repo **113 OK**; frozen
+hello.wav sha256 `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a`
+**INVARIANT**; pxaudit react ladder reproduces EXACTLY (3076 → 4132 **+34.3%** → 6180
+**+49.6%** → 10188 **+64.9%** → 6948 → 6948); determinism double-runs byte-equal for
+z-p1_walkers/spectrum/polarity shas (unchanged from the P1 register: d691d8ff…/142c9ce9…/
+6095e15e…); p1_probes walkers 19/19, spectrum 4/4 (+frame pairs), polarity 13/13;
+spectral_check 21 pass / 0 fail; gen_tables --check OK. Gallery coherence: numpy best-match
+of all 27 committed frames vs fresh APP_VER=dev renders — 15 pixel-identical kept, 12
+rail-confined movers regenerated from their semantic sources (seq-descent ← z-p1_walkers
+dinghy-8000), post-regen re-diff **27/27 IDENTICAL, 0 movers**; set now 27 files /
+321,014 B. Vision self-assessment round 2 of the regenerated frame: all four queried
+features present and correct, ladder legibility improved, remaining nits are palette-level
+(handle magenta vs rungs amber is the house taxonomy: active-thing=magenta, destination
+side=SUN) — accepted, documented here rather than churned.
+
+
+### A1 — sweep freeze-on-rattle (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: PLAY-key hold semantics that freeze a climbing sweep at the
+frequency where the box complained, with the big readout holding that exact frequency.
+
+* Engine: appended state `ST_FRZ 6u` (states compare by ==, publish via pub_state bits —
+  append-safe). `EV_PLAY` during `ST_RUN` in `Z_SWEEP` enters the freeze; every other zone
+  keeps the ratified release-ramp toggle (P4 untouched). Second press resumes. The freeze is
+  click-free BY CONSTRUCTION, not by mediation: under `ST_FRZ` the Bresenham position clock
+  (`sw_err`/`sw_pos`) and the pattern clock (`sw_n`/`g_pat`) park, while the phase clock keeps
+  advancing at the increment re-derived EVERY SAMPLE from the static position — bit-identical
+  inc, uniform phase advance, tone rings ON at the held frequency. Resume unparks the clocks;
+  integer state continues from precisely where the freeze caught it (no drift, no re-entry
+  transient). Exits: PLAY (resume), HOME (fade — global law outranks the held state), zone
+  change (dips through like a run, lands ST_RUN), MIDI retrigger (dip-to-self).
+* Publish/UI: a freeze sets pub_state bit0 TOO (sound IS out — chase lane, quiet-check and
+  walker-arm guard all key on bit0 and must see a held tone as alive) plus bit4 (16) naming
+  the hold. Head word `HOLD` with a solid magenta lamp block (taxonomy: active-thing colour,
+  solid-fill cue language; the WORD carries the meaning — colour never sole cue). Ctx caption
+  `SWEEP HELD`. Repaint masks widened (head 15→31, ctx tuple +hold term) so freeze/resume
+  edges repaint. No LED-path changes: NON-RGB doctrine untouched, zero ISR writes added.
+* Frozen-contract audit (BEHAVIOURAL, this act): re-rendered hello / z-p1_walkers /
+  z-p1_spectrum / z-p1_polarity through the current engine — ALL FOUR WAV SHAS IDENTICAL to
+  their recorded baselines (grep audit first confirmed zero mid-sweep PLAY presses in any
+  committed script; the sha comparison is the rigorous proof). Frozen hello.wav sha256
+  `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**.
+
+Proofs (verbatim-condensed): `scripts/z-a1_freeze.txt` renders 934,912 frames; probes
+`adopt_probes.py --suite a1` **5/5 PASS** — tone rings through the freeze (hold RMS 7155 vs
+pre-freeze 7154, ratio 1.00 ≥ 0.60); frequency held exact (ZCR 70.0/69.5/70.0 Hz, spread
+0.33 Hz ≤ 1.5 Hz quantisation budget — estimator CALIBRATED against the engine's own inc
+arithmetic first, mirror test `test_zcr_estimator_tracks_inc`, budget disclosed as absolute
+1.0 Hz because no zero-crossing instrument hits 1% below ~100 Hz); no step at the freeze edge
+(max |delta| 101 LSB « 512 JUMP floor); resume continues position (freeze#1 70.0 Hz →
+freeze#2 110.6 Hz, ratio 1.58 > 1.15 — a restart bug would land near the decade floor);
+HOME fades from the freeze to EXACT zero (max|sample| 0 post-fade). Determinism double-run
+byte-equal: sha256 `2e01d13eff44cfb425b781b5ce501a07e5d7348210c3e114bfe2f397de8a44b9` (both
+runs). Suites: subtest **142 OK** (+9 A1 tests: source guards, timeline lockstep, estimator
+calibration) / repo **113 OK**. Budgets vs a6fab18 baseline: image **78240 B** of 581564
+(A5 +248, A1 +160 — engine/UI code only), RAM .data+.bss **18704 ±0**, pool **42240 ±0**.
+Matrix diff: PLAY gains a job ONLY in the SWEEP zone while running (freeze/resume); its
+STOP-trigger and non-sweep release roles are unchanged — documented in the README controls
+table (musician language) and here.
+
+
+### A2 — asymmetric polarity pulse train (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: an asymmetric 1–2 Hz fast-rise/slow-decay thump train
+complementing R1's sine method, on burst-style envelope machinery, proved through
+detectors/probes rather than claimed.
+
+* Engine: new main-loop-owned mailbox `flg_pulse` (0 = OFF — the ratified counted burst,
+  byte-identical path by construction; 1 = ON — repeating ~1.5 Hz train). Consumption is
+  dip-gated EXACTLY like `flg_band`: RUNNING arms/disarms through same-zone `start_dip`
+  (the mode latch lands at the ENVELOPE ZERO via `zone_reset`, never mid-thump), STOPPED
+  lands silently, releases/dips/HOME fades DEFER (the ST_REL-resurrection rule verbatim).
+* The machine (`PP_*` constants, all integers, ISR-safe, no runtime division): period
+  29400 samples = FS/1.5 EXACTLY (rate 1.500 Hz, the middle of the owner's 1–2 Hz spec);
+  rise step 149/sample (~220 samples ≈ 5 ms, FAST); decay step 2/sample (16384 samples ≈
+  372 ms, SLOW; 32768 even => descent lands on EXACT zero, P4 doctrine); rest ≈ 290 ms of
+  TRUE digital silence (g_pat parks at 0 => m15() outputs exact zeros). At each period
+  boundary the phase snaps to 0-RISING *inside the rest* — i.e. at the envelope zero,
+  inaudible by construction (P2) — so EVERY thump begins with its first half-cycle
+  POSITIVE: the absolute polarity reference, repeated (R1 companion; README musician
+  language). Runs until the owner stops it (the counted-burst auto-stop belongs to the
+  traditional mode only); HOME fades out from a running train (global law). Overflow
+  audit: g_pat bounded [0,32768] by clamps; bu_n bounded by the period compare; no new
+  products in the path.
+* UI: BURST page gains the PULSE row (`{"PULSE", MRK_FLAG, 3, MFMT_PULSE, 0}`, value
+  "OFF"/"ON 1.5 HZ" — the honest rate label ships on the row); page note becomes "PULSE
+  trains till stopped"; the burst glyph was recomposed into the freed band (canvas 88→76,
+  blit 96→124 — A5 TONE-glyph respace precedent; bottom 200, clear of the footer ramp at
+  206). MRK_FLAG dispatch generalised to four mailboxes (aux 0 pol / 1 band / 2 ceiling /
+  3 pulse). Persistence: flags byte bit 6 carries the train; validation widened exactly one
+  bit (refuse > 0x7F); v0.3 records read back pulse OFF = legacy behaviour; EPOCH stays 1.
+  NON-RGB doctrine untouched; zero ISR writes added.
+
+Proofs (verbatim-condensed): `scripts/z-a2_pulse.txt` renders 899,584 frames; probes
+`adopt_probes.py --suite a2` **6/6 PASS** — 7 complete thumps found via exact-silence rest
+boundaries (the estimator is calibrated against the engine's integer machine, and the
+measurement honestly excludes the region-cut trailing partial thump); median interval
+666.7 ms => **1.500 Hz**, spread **0.0 ms**; worst rise **2.8 ms** vs shortest FULL-thump
+decay **364.1 ms** (>4× asymmetry, measured on raw |x| — the 5 ms RMS envelope beats
+against the 60.5 Hz carrier, disclosed instrument choice); positive-first fraction
+**1.00/1.00/1.00** on three onsets (absolute polarity per thump); arming-edge delta
+**88 LSB** « 512 JUMP floor (dip-to-self lands the latch at the envelope zero); HOME-from-
+train lands EXACT zero. Estimator subtlety discovered while measuring and documented in
+source: during the slow decay the product rounds to exact zero for scattered tail samples,
+so thump bodies extend to the next ≥20 ms REST boundary, not the first zero sample.
+Determinism double-run byte-equal: sha256
+`264d4a90e664436708d4eadd1da10e5e75bdf56fa2491088d00f5fc534171062` (both runs; probes
+re-passed 6/6 on the second run's WAV). Frozen-contract
+audit BEHAVIOURAL: hello / z-p1_walkers / z-p1_spectrum / z-p1_polarity / z-a1_freeze
+re-rendered through the current engine — ALL FIVE WAV SHAs IDENTICAL to their recorded
+baselines; frozen hello.wav sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**.
+Suites: subtest **152 OK** (+10 A2 tests: constant arithmetic, source guards incl. the
+traditional-path-untouched sibling check, page geometry, persistence bit, timeline
+lockstep) / repo **113 OK**. Budgets vs a6fab18 baseline (guard line this act): image
+**78484 B** of 581564 (A5 +248, A1 +160, A2 +244 — engine/UI code only), RAM .data+.bss
+**18720 B** of 98304 (baseline 18704: **+16 B** = the `eng_t.pulse` field plus struct
+alignment padding — attributed, disclosed), pool **42240 B** ±0. Matrix diff: BURST KNOB4
+keeps CYCLES (traditional mode); the new PULSE row is in-menu KNOB2 territory; PLAY/HOME
+roles unchanged (HOME now also fades a running train — same global law, exercised by the
+probe). README gains two musician-language passages (voices table BURST row; guided
+check-up Polarity bullet — "feel it" thump train, OUT-first cone push, runs till stopped,
+HOME fades gently).
+
+
+### A8 — true pink noise, Voss-McCartney source (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: a −3 dB/oct-class noise option for the R3/R5 calibration
+procedures, implementation choice ours, labelled honestly whichever method wins. Choice
+recorded per owner law: **Voss-McCartney 16-source random walk REPLACING the uniform white
+source inside the ratified chain** (not a biquad re-shaping of white) — same ±32768 domain
+(x = vtot>>4, |vtot| ≤ 524288), same one-pole stage, same Q4 crest stage with ONE extra
+per-anchor multiply, so EVERY existing overflow proof carries over unchanged.
+
+* Engine: new mailbox `flg_pink` (0 = OFF — the ratified white-ish literal source,
+  byte-identical path asserted by test; 1 = ON). Consumption dip-gated exactly like
+  `flg_band`/`flg_pulse` (RUN dips through, STOPPED silent, everything else DEFERS);
+  `zone_reset` latches it AND reseeds the Voss machine to its canonical all-zero start
+  state (`vrng = NOISE_SEED ^ 0x5A8C6A37` — deterministic, distinct from the white rng so
+  neither mode can cross-contaminate the other's state). Toggle-correct refresh: only the
+  counter bits that CHANGED since the previous sample re-randomise their source (the
+  every-set-bit variant collapses toward white — caught by the RMS gate during derivation
+  and discarded). Trailing-zero scan = bounded ascending 16-iteration walk: integer-only,
+  no builtin, no division, same refresh ORDER as the gen_tables simulation — the engine
+  stream is bitwise-identical to the oracle that solved the trims (house precedent:
+  BAND_ADJ "the model IS the oracle"). Trim ladder: `nc_eff = (nc*VOSS_TRIM[(k4+4)>>3]
+  + 128) >> 8`, T=256 reproduces the ratified formula EXACTLY (parity by construction,
+  unit-tested); bounds proven in-source (nc ≤ 251 × T ≤ 527 → int32 with orders to spare;
+  |ny| ≤ 65535 × nc_eff ≤ 517 → 33.9M < INT32_MAX). Landings gated into the ratified
+  7700..8600 RMS window per anchor (worst deviation 235.9 disclosed at generation time).
+* UI: NOISE page gains the COLOUR row (`MRK_FLAG aux 4`; values "WHITE-ISH (ONE-POLE)" /
+  "TRUE PINK (VOSS)" — the honest method label ships ON the row); note strip moves down,
+  wedge glyph recomposed into the freed band (canvas 64→48 @ y156, A5/A2 respace
+  precedent). MRK_FLAG dispatch now five mailboxes. Persistence: flags bit 7 — the byte is
+  now **SCHEMA-SATURATED** (every bit meaningful; further flag extensions need an EPOCH
+  bump or new fields within the 16-byte alignment; refusal-on-corruption doctrine
+  unchanged). v0.3 records read back WHITE-ISH = legacy behaviour. NON-RGB untouched;
+  zero ISR writes added.
+
+Proof ladder (verbatim-condensed): `scripts/z-a8_pink.txt` renders 793,600 frames; probes
+`adopt_probes.py --suite a8` **6/6 PASS** — RMS parity at the SAME corner/level: pink 2533
+vs white-ish 2554 LSB (deviation 0.8% ≤ 15%); tilt MEASURED not claimed: Welch-periodogram
+PSD slope 40–250 Hz (below the k4=64 corner where the shared pole is flat) = pink
+**−3.96 dB/oct** vs white-ish **−0.64** — the TRUE PINK label earns its place at the
+−3 dB/oct CLASS, approximation disclosed on the row, never conformance; flip-edge motion
+within content class (max |delta| 1556 LSB vs post-flip white steady max 1581 — ratio
+0.98; the absolute 512-LSB JUMP floor is tonal-calibrated and INADMISSIBLE on wideband
+noise, disclosed in probe comments); dip-bottom hole PROVEN (sliding 2 ms RMS minimum
+inside press..+50 ms falls under 10% of both steady tiers — a stepped swap shows NO hole);
+engine survived the running flip (pre/post RMS deviation 3.2% ≤ 20%); HOME lands EXACT
+zero. TWO probe-instrument bugs found-and-fixed during this act are recorded honestly in
+the z-a8 script comments: (1) draft 1 used delta +1 on an ON flag — the clamp rule makes
+it a no-op, and the probe CAUGHT it (both "colours" measured the same tilt); (2) the first
+flip gate mis-calibrated the tonal JUMP floor onto noise content (recalibrated relative,
+see above). Determinism double-run byte-equal: sha256
+`c27dfaf1b31d8d5fd66f79a384bfdcb1bb45d6cd9333fd66697ca219257c74f7` (probes re-passed 6/6
+on run 2's WAV). Frozen-contract audit BEHAVIOURAL: hello / z-p1_walkers / z-p1_spectrum /
+z-p1_polarity / z-a1_freeze / z-a2_pulse re-rendered through the current engine — ALL SIX
+WAV SHAs IDENTICAL to recorded baselines; frozen hello.wav sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**.
+Suites: subtest **163 OK** (+11 A8 tests; three earlier-act source-string pins updated
+where later acts legitimately reshaped shared lines — recorded here, not silently) / repo
+**113 OK**. Budgets vs a6fab18 baseline (guard line this act): image **78892 B** of 581564
+(A5 +248, A1 +160, A2 +244, A8 +408), RAM .data+.bss **18784 B** of 98304 (baseline
+18704: **+80 B** = eng_t pink/Voss state (vrng, vsrc[16], vcnt/vprev, vtot, trim_q8,
+pink) + struct padding — attributed, disclosed), pool **42240 B** ±0. Matrix diff: NOISE
+KNOB4 keeps BANDWIDTH; the new COLOUR row is in-menu KNOB2 territory; PAGE-NOTE geometry
+unchanged ("Presets set edges; trim stays" still true). README gains musician-language
+colours paragraph (no mechanism names — voice-split grep clean: "(the Voss method)" was
+caught and removed pre-commit).
+
+
+### A6 — room-mode calculator page (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: dial L×W×H via encoders (fixed-point/integers, mirror-tested)
+→ axial modes f=c/2L for all three dims, wavelengths λ, quarter-wave cancellation distances,
+highlight the closest existing band anchor/key to tap. c = 343 m/s STATED ON-PAGE (note
+strip "Sound speed 343 m/s"). Pure offline/UI page: **ZERO audio-path contact** — frozen-contract
+neutrality by construction, proven empirically below.
+
+* Engine surface: new row kind `MRK_CELL` (enum APPEND — existing values unchanged), session-only
+  dimension cells `st_room_cm[3]` in centimetres (range 200..1000 = 2.00..10.00 m, step 5 cm per
+  detent, clamp both ends). NOT persisted — documented choice at the ui_adjust branch: dims are
+  session input, the flags byte is schema-saturated (A8), and keeping them out of the record means
+  EPOCH stays 1 and no owner setup is ever touched. Integer mode math in committed helpers:
+  `st_room_f_x10(cm) = (2*171500 + cm)/(2*cm)` (round-to-half-up of c/(2L); overflow audit
+  344000 << INT32_MAX, no division by zero by clamp), `ST_ANCHOR_X10[5] = {200,400,800,1200,2000}`
+  (the upper-register keys), `st_room_anchor_if_close_x10()` = nearest key within max(10% of
+  anchor, 0.5 Hz), ties toward lower. Glyph columns: dim | metres (TWO decimals — 5 cm steps
+  deserve honest precision) | mode Hz | λ (=2L identity, displayed for trust) | quarter-wave
+  (=L/2), with a SOLID SUN chip + amber-tinted numbers when a key lands close (non-RGB doctrine:
+  single amber fill, word-free chip backed by the on-page note — colour never the only cue).
+* UI: PG_ROOM appended at the TAIL of the page enum and PAGES table (append-only law: persisted
+  ui_page 0..12 keep their meaning; head chip now reads n/13). Row dispatch generalised: the
+  MRK_FLAG chain now carries five mailboxes, MRK_CELL rides its own branch. Matrix diff: KNOB1
+  walks three rows, KNOB2 dials the selected dimension (one step per event, magnitude folds),
+  KNOB3/4 page — every physical control keeps or gains a job; nothing lost.
+
+Proof ladder (verbatim-condensed): mirror tests re-derive EVERY digit over the FULL legal range
+— `A6RoomModes::test_mode_math_mirror` checks the engine formula against closed-form physics
+f=343000/(2L) at ALL 801 legal dimensions (worst deviation EXACTLY 0.5 x10Hz where the true
+value lands on a half-tick — disclosed boundary case, rounding half-up matches physics within
+the bound); `test_lambda_and_qw_identities` proves λ=c/f recovers 2L within 0.5% rel everywhere
+and qw=L/2 exactly; `test_anchor_highlight_rule` spot-truths 430 cm→400 Hz window ON, 260 cm OFF,
+1000 cm OFF (17.15 Hz is 2.85 Hz from the 20 Hz key > its 2.0 Hz window), 860 cm→ON, plus an
+exhaustive rule-consistency sweep; `test_cell_clamp_and_step` proves floor/ceiling refusal and
+the 5 cm lattice; source guards pin append-only ordering, session-only choice (cells absent from
+the persist record region), ZERO engine-symbol contact in glyph+branch bodies, the MFMT_MTR
+formatter truth-table, and the on-page sound-speed statement. Render proofs: z-a6_room.txt
+(731,904 frames) drives the full page walk incl. BOTH clamps (twelve single-step-down events pin
+HEIGHT at 2.00 m floor, one past-floor event refused) — probe suite `a6` asserts max|sample|
+across BOTH channels over the WHOLE session == 0 EXACTLY (boot-silence contract holds verbatim;
+the engine never learned this page existed). Determinism double-run byte-equal: sha256
+`cdd7732dc09c9bc350a5ed05287f4cabb38649e7ca584c6b3633ff33b3300650`. Frozen-contract audit
+BEHAVIOURAL after the app.c change: hello / z-p1_walkers / z-p1_spectrum / z-p1_polarity /
+z-a1_freeze / z-a2_pulse / z-a5_ceiling / z-a8_pink re-rendered — ALL EIGHT WAV SHAs IDENTICAL
+to recorded baselines; frozen hello.wav sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**. Suites:
+subtest **173 OK** (+10 A6 tests incl. two earlier pins deliberately updated for the new tail:
+`test_enum_tail_is_thirteen_pages`, MenuNavigation NPAGES=13/ROWS+wrap assertions) / repo
+**113 OK**. Budgets vs a6fab18 baseline: image **79740 B** of 581564 (A6 delta +848 vs post-A8
+78892: page table + formatter + glyph + helpers), RAM .data+.bss **18816 B** of 98304 (+32 B =
+st_room_cm[3] + anchor table padding — attributed), pool **42240 B** ±0. `gen_tables --check`
+OK (A6 needs NO generated constants — pure integer arithmetic stated in-source). Gallery: ROOM
+frames rendered from the final binary (dinghy-11200/12400/13600/15400/15800.png) — committed
+set regeneration deferred to the wave-end gallery pass (only moved frames regenerate). TWO bugs
+caught during the act are recorded honestly: (1) the first-draft zero-pad formatter lines printed
+double digits ("4.0005 M") — removed, digits are single-valued; (2) VISION REVIEW of the rendered
+frame caught the deeper `fmt_u` overwrite bug (bare fmt_u after scat erases prior writes → rows
+rendered "0 M"); fixed with the house append idiom `fmt_u(dst + slen(dst), v)` at all five sites
+and pinned permanently by `test_fmt_u_append_idiom_no_overwrite_sites`. Vision self-assessment
+(post-fix, dinghy-12400/15400): LENGTH 4.30 M / WIDTH 5.00 M / HEIGHT 2.60 M rows legible;
+glyph grid LEN 4.30 M·39.9 HZ(amber)+chip · 8.6M · 2.1M, WID 5.00·34.3·10.0·2.5, HGT 2.60·66.0·
+5.2·1.3 — every number matches the mirror-test derivations (39.9≈343/8.6, 34.3=343/10, 66.0≈
+343/5.2); floor shot HGT 2.00·85.8(amber)·4.0·1.0 correct; zero overlap/clipping/corruption;
+head reads 13/13. Voice-split: README gains musician-language ROOM paragraph ("what does my
+room want?", amber-row explanation, honesty line "arithmetic, not magic and not a measurement");
+page inventory refreshed eight→thirteen with the guide pages named; no mechanism terms on the
+public surface (grep clean pre-commit).
+
+
+### A7 — subsonic mechanical sweep with hard safety floor (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: 1–15 Hz soft-ramped sine/triangle BELOW the audible floor,
+hard-wired to the A5 ceiling + on-page damage warning; cone-centering / surround-leak /
+port-chuff guidance; inc = f·2³²/44100 exactness PROVED on small integers. New page
+PG_SUB appended at the tail (append-only law; persisted ui_page 0..13 keep meaning; head
+chip n/14), rows MODE / WAVE / CAP, note strip "Stop if anything rides or rubs" (the
+first safety instruction IS the page note), glyph = three static guidance lines at the
+proven 16 px pitch (A6 geometry precedent; STATIC on purpose — safety text must not
+animate; width audit ≤30 chars @ FONT_S ≈ 225 px from x=6).
+
+* Engine: two new session-only mailboxes `flg_sub` / `flg_tri` (volatile u32, main-loop
+  writer / ISR block-rate reader, house concurrency pattern). CONSUMPTION DOCTRINE
+  identical to band/pulse/pink: RUNNING -> start_dip same-zone (swap lands at the
+  envelope zero), STOPPED -> silent land via zone_reset, releases/dips/HOME fades DEFER.
+  Latches `e->sub`/`e->tri` at zone_reset (the single canonical envelope-zero sync
+  point). Frequency pipeline: when `e->sub && zone==Z_SINE`, KNOB1 walks the committed
+  SUBLOG[128] rungs (1.0..15.0 Hz, 0.1 Hz units, log-spaced, NON-DECREASING by design —
+  merged low rungs disclosed at generation) INSTEAD of the audible LADDER; semitone/fine
+  trims and the FX band clamp are deliberately bypassed AT the branch (rungs are
+  ABSOLUTE — documented in-source; the clamp exists to keep AUDIBLE voices in 20..200 Hz
+  and subsonic lives below that floor BY DESIGN). Waveform: `s = e->tri ? TRIA[ph>>23]
+  : sst_sin(ph)` — same phase word, same indexing seat as the sine's coarse term, so
+  frequency behaviour is IDENTICAL and only the waveform seat changes; operand bound
+  ≤32767 keeps every downstream m15 proof intact. SOFT RAMP: the ST_RUN attack step is
+  `e->sub ? ATK_STEP>>2 : ATK_STEP` (~41 ms vs ~10 ms rise; additive law untouched,
+  bounds identical). HARD CAP composes AFTER the owner-ceiling block at the A5 chokepoint:
+  `if (e->sub && g_lvl_tgt > CEIL_Q15[2]) g_lvl_tgt = CEIL_Q15[2]` — both stages can
+  only LOWER, so the stricter of (owner choice, −24 dBFS safety floor) always wins and
+  the owner-set ceiling is never overridden upward (composition order pinned by test).
+  Cap value reuses invariant-gated CEIL_Q15[2] verbatim: ONE authority for protection
+  levels, no new constant to drift. Overflow audit shrinks at this end: max rung 150 ×
+  INC_X10_Q7 = 1.87e8 « 2^31 (vs the ratified 2000×constant = 2.49e9 proof).
+* SESSION-ONLY persistence doctrine (documented at declaration + tested): the flags byte
+  is schema-saturated (A8), and a damage-risk mode must come back OFF after power loss —
+  safe-boot philosophy extended to the dangerous surface. Neither mailbox touches the
+  persist record region (source-guard asserted).
+* Rail honesty: pub_state bit5 publishes the latched sub state; the zone-status rail
+  re-seats to its own scale (labels "1"/"15" via st_sub_fx_to_pos_milli, the bounded
+  mirror of the engine's rung walk) instead of lying with the audible 20–200 labels.
+* Matrix diff: PG_SUB gives KNOB1 (play-layer frequency: SUBLOG walk), KNOB2 (in-menu
+  adjust: MODE/WAVE), KNOB3/4 (page nav) their jobs; every other control unchanged.
+
+Proof ladder (verbatim-condensed): OWNER-MANDATED EXACTNESS PROOF first —
+`test_inc_exactness_below_20hz_all_rungs`: every one of the 128 committed SUBLOG rungs
+round-trips through inc=(f×1246612)>>7 and the display readback (inc×27563+2²⁷)>>28
+with WORST-CASE ERROR == 0 (re-proved against the committed table in-suite); SUBLOG/
+TRIA table gates re-run here (monotonicity, band edges, merge-count bound; triangle
+antisymmetry ±1 LSB, exact ±32767 peaks at the quarter seats, zeros at 0/256 — my first
+draft asserted the peak seat wrong and the TABLE caught ME, corrected in-test). Render
+proof z-a7_sub.txt (859,904 frames): probes `adopt_probes.py --suite a7` **11/11 PASS** —
+boot silence leading zeros exact; sound starts at trigger (5996.6 ms); pre-arm reference
+tier RMS 7143 vs GAIN[100]-predicted 7156 (0.2% ≤ 12% — ratified level path untouched);
+SAFETY FLOOR BINDS: post-arm RMS 1474 vs CEIL_Q15[2]-predicted 1462 (0.9% ≤ 15%) and 21%
+of the reference tier (≤35%); ZCR frequencies ON RUNG and BELOW THE FLOOR: 3.46 Hz (rung
+37, quantum ±0.5 disclosed) then 9.17 Hz after the +43-detent glide walk (rung 92; glide
+window max |delta| 3 LSB « 64 — C5 portamento proven on real audio); CREST-FACTOR
+waveform discriminator: sine seat 1.402 (theory √2=1.414, band 1.25–1.60) vs triangle
+seat 1.733 (theory √3=1.732, band 1.55–1.95) at UNCHANGED frequency 9.29 Hz — the flip
+changed the waveform seat only, exactly as the shared-phase-word design promises; BOTH
+dip witnesses proven (sliding 2 ms RMS minima 28 and 14 LSB < 10% of surrounding tiers —
+mode arm AND wave arm landed at the envelope zero); HOME fades to EXACT zero from the
+triangle. Determinism double-run byte-equal: sha256
+`03e6720fb17b82e3c7653e732c22af1291c871c935919e82fa7bf9863ccb7511`. Frozen-contract
+audit BEHAVIOURAL after the app.c change: hello / walkers / spectrum / polarity / a1 /
+a2 / a5 / a8 re-rendered — ALL EIGHT WAV SHAs IDENTICAL to recorded baselines; z-a6_room
+regression IDENTICAL (cdd7732d…); frozen hello.wav sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**.
+Suites: subtest **185 OK** (+12 A7 tests; four earlier pins deliberately updated where
+later acts reshaped shared truth: thirteen→fourteen-page enum assertion, MenuNavigation
+NPAGES=14/ROWS incl. the wave's added rows, wrap assertions, dispatch-chain shape pins
+for A2/A8) / repo **113 OK**. Budgets vs a6fab18 baseline: image **81856 B** of 581564
+(A7 delta **+2116** vs post-A6 79740: mailboxes + frequency/waveform branches + page
+rows + glyph + rail mapper + formatters), RAM .data+.bss **18816 B** of 98304 (**+0 B**
+vs post-A6 — the eng_t sub/tri latches landed inside existing struct padding; A6's +32
+stands as the wave's last RAM growth), pool **42240 B** ±0. `gen_tables --check` OK
+(SUBLOG/TRIA already committed in the table layer; A7 consumed them, generated nothing
+new). Vision self-assessment (dinghy-10200):
+head chips clean (MENU, 14/14, RUN indicator — sound kept running through the menu per
+house law), rows MODE=OFF / WAVE=SINE / CAP=-24 dB (FIXED) legible, note strip + all
+three guidance lines verbatim, ZERO overlap/clipping/corruption. README gains musician-
+language SUB paragraph ("feel the room before you hear it", protections stated, quit
+instruction) + page inventory fourteen; voice-split clean. Gallery set regeneration
+deferred to the wave-end pass (only moved frames regenerate).
+
+
+### A4 — CTA-2010-style standardized packet family (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: Hann-windowed ~6.5-cycle tones at standard LF test freqs +
+adjustable rest intervals as a BURST-page preset family, click-free by construction. New
+page PG_CTA appended at the tail (append-only law; persisted ui_page 0..14 keep meaning;
+head chip n/15), rows PRESET / REST / WINDOW ("HANN ~6.5 CYCLES" honesty row), page note
+"Study set, not conformance" (R10 doctrine on-page), glyph = static tick ruler (11 members
+x=30+i*18 pitch 18, end labels 20/200, selected member SOLID SUN — taxonomy's destination
+cue; width-audited caption ≤31 chars). Consumed committed table-layer families verbatim:
+HANN[256] (Q15, EXACT zero endpoints — invariant-gated at generation), CTA_NOM[11]
+(preferred numbers 200..2000 x10Hz), CTA_DET[11] (each member's landing detent; every
+member lands within the generation-asserted 1.5% — re-proved in-suite this act).
+
+* Engine: two new SESSION-ONLY mailboxes `flg_cta` (0 = OFF .. 11 = member) / `flg_rest`
+  (ladder idx 0..4), consumed under the identical dip-gated doctrine as band/pulse/pink/
+  sub/tri (RUN dips through -> swap lands at envelope zero; STOPPED silent; releases/dips/
+  HOME fades DEFER); zone_reset latches e->cta/e->rest_idx at the single canonical sync
+  point (belt-and-braces clamp idx > 4). PACKET MACHINE inside Z_BURST with deterministic
+  priority arbitration cta > pulse > traditional (branch order pinned by test): each
+  packet = 13 half-cycles = 6.5 cycles, length derived ONCE per packet boundary from the
+  LIVE increment (pkt_len = (13<<31)/inc; hann word Q16 progress over HANN[256]; both u64
+  divisions happen once per ~129-329 ms worst case — bounded, disclosed, same cost class
+  as the sweep path's per-block mul+div already in production). Click-free BY
+  CONSTRUCTION: HANN[0] == HANN[255] == 0 EXACTLY, so every seam is bit-exact silence;
+  rest interiors are g_pat == 0 => m15(_,0)==0 exact => zero renders (what the probes
+  measure with strict-zero runs). Phase NEVER resets between packets (continuous
+  oscillator, windowed amplitude — strictly gentler than the pulse train's phase snap).
+  One-touch selection: choosing member v snaps KNOB1 to CTA_DET[v-1] AND walks the voice
+  into BURST (KN[2]=65 -> znew = 65*5/128 = 2), glide-mediated knob writes (BAND_SNAP /
+  wk_arm precedent); v==0 leaves the owner's seats untouched (no yank back — band
+  doctrine verbatim). Runs until the owner acts (counted auto-stop belongs to the
+  traditional mode only — A2 doctrine). Overflow audits: inc clamped 20..200 Hz in this
+  zone => pkt_len in [1433, 14332] u32 (huge margin); hann_q <= (256<<16)+step << INT32_MAX.
+* Rest ladder: hand-written scalars OUTSIDE the generated block (disclosed placement —
+  five literals with an exact derivation do not earn a gen_tables family; scalar-constant
+  precedent A6 ST_ROOM_*): ms {0,100,200,400,800} -> samples = ms*44100/1000 = ms*441/10,
+  every member divides cleanly ({0,4410,8820,17640,35280}, mirror-proved in-suite).
+  idx 0 = back-to-back with silent seams by Hann construction.
+* Session-only persistence doctrine: flags byte schema-saturated (A8 note) and these are
+  SETUP STATE — boot comes back on the traditional voice/OFF (source-guard asserted:
+  neither mailbox touches the persist region).
+* Matrix diff: PG_CTA gives KNOB1 (play-layer freq seat after preset snap), KNOB2 (in-menu
+  adjust: PRESET walk / REST ladder), KNOB3/KNOB4 (page nav incl. the backward wrap that
+  the proof script exercises live) their jobs; BURST page keeps PULSE (priority documented).
+
+Proof ladder (verbatim-condensed): Render z-a4_cta.txt (793,600 frames) folded-rule
+compliant (FIVE spaced single detents walk PRESET OFF->5; two spaced detents climb REST
+0->1->2 WHILE RUNNING; every toggle tracked) after draft-1's fold violations were caught
+LOUDLY by the probes themselves (bulk "enc 3 5" folded to +1 => measured carrier 20.0 Hz =
+member 1, rests 103.8 ms = idx 1; plus an untracked menu toggle sent press#2 to the
+play-layer level knob — both fixed, both lessons recorded in the script header). Probes
+`adopt_probes.py --suite a4` **9/9 PASS** on STRICT-ZERO-RUN instrumentation (m15 identity
+=> rests bit-exact; zero threshold arbitrage): boot silence exact; reference tier RMS 7143
+vs GAIN[100]-predicted 7156 (0.2%); first HOME fade exact zero; CARRIER LANDS: spectral
+peak 50.40 Hz vs table-derived 50.40 Hz (deviation 0.00% — LADDER seat 51); CONTINUOUS
+BASELINE widest zero-run 73 samples (1.66 ms) < 250 gate — REST=0 train provably has NO
+rests; DIP #1 sliding 2 ms RMS minimum 0 < 10% of tier 4338; RUNG 1 median 4467 samples
+(101.3 ms) inside one-sided gate [4410, 4674] — gaps appeared FROM NOTHING exactly one
+rung wide; RUNG 2 median 8866 samples (201.0 ms) inside [8820, 9349], widest 8866 < 12000
+sanity — width PROGRESSION proves dip #2 without vacuous-hole ambiguity; final HOME fade
+exact zero. Determinism double-run byte-equal sha256
+`feb9def8b3ce3578ff7cc07a27b4a4ef44df119a8ccffb848576f86df5af0b87`. Frozen-contract audit
+BEHAVIOURAL after the app.c change: hello / walkers / spectrum / polarity / a1 / a2 / a5 /
+a6 / a7 / a8 re-rendered — ALL TEN WAV SHAs IDENTICAL to recorded baselines; frozen
+hello.wav sha256 `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a`
+**INVARIANT**. Suites: subtest **194 OK** (+9 A4 tests: timeline lockstep across BOTH
+script and probe files incl. fold-rule compliance of the script itself, probe-window
+phase discipline, rest-ladder exactness + outside-generated-block placement, HANN/CTA
+table gates re-run, priority-arbitration source order, mailbox/latch/dispatch guards,
+glyph width audit) / repo **113 OK**; `gen_tables --check` OK after the hand-written
+ladder was moved out of the generated block (regeneration delta confirmed line-by-line
+via difflib BEFORE relocating — whitespace-only mismatch otherwise). Budgets vs a6fab18
+baseline: image **83360 B** of 581564 (A4 delta **+1504** vs post-A7 81856: mailboxes +
+packet machine + page rows + glyph + formatters + dispatch extension), RAM .data+.bss
+**18848 B** of 98304 (**+32 B** vs post-A7 18816: eng_t cta/rest_idx latches + Hann-word
+state landed at struct padding edge — attributed), pool **42240 B** ±0. Package
+sha256 `05c41a348484b12b8a23de34e57d913e4e6a0e1c6e2704aac74d2ad50dec91d3` (612,263 B /
+597.9 KiB, FM-1_650). Vision self-assessment (dinghy-10700): head chips clean (MENU /
+15/15 / STOP pre-trigger — engine correctly stopped), rows PRESET=50 Hz (selected) /
+REST=0 MS / WINDOW=HANN ~6.5 CYCLES, note strip + caption verbatim, ZERO overlap/clipping;
+tick-ruler pixel census (raw PPM, no PIL): all **11 ticks present at designed positions**
+x=30+i*18, tick 5 SOLID SUN (255,145,57) at x=102, others dim RULE-mix — vision model
+initially miscounted 9-10; ground-truth census wins (recorded honestly). Frame dinghy-
+14400 post-press#1: RUN indicator while menu open (house law visible on-screen), REST row
+redrawn "100 MS" live. Gallery regeneration deferred to the wave-end pass (only moved
+frames regenerate). README gains musician-language CTA paragraph + page inventory fifteen;
+voice-split clean (no mechanism terms on public surfaces).
+
+
+### A3 — THE phase-alignment instrument (ADOPTION WAVE; DONE; owner law satisfied verbatim)
+
+Owner-steer item from §18.6 ("THE BIG ONE"): identical signal BOTH channels, continuous
+relative phase shifter 0–360° in 1° steps via a phase-offset SECOND ACCUMULATOR reading a
+shared generator/envelope — explicitly NOT all-pass guessing — plus sample-accurate
+integer delay 0–50 ms displayed in ms AND metres AND feet (c = 343 m/s stated on-page),
+deepest-null hunt UX, delay-line RAM reported from pool headroom. New page PG_ALIGN
+appended at the tail (append-only law; persisted ui_page 0..15 keep meaning; head chip
+n/16), rows TOOL/OFFSET/DELAY, note "C = 343 M/S - FLAT BAR CANCELS" (convention + hunt
+target ON the page), glyph = conversion strip + live cancellation bar (scale 0/50/100,
+magenta fill shrinking as the legs cancel; flat = target). Session cells st_ph_deg/
+st_ph_dly mirror into volatile mailboxes flg_ph_arm/flg_ph_deg/flg_ph_dly_ms consumed
+dip-gated exactly like band/pulse/pink/sub/tri/cta/rest (RUN -> start_dip; STOPPED+silent
+-> latch; releases/HOME fades DEFER). MRK_CELL namespace EXTENDED (aux >= 3 past the room
+trio; aux 0..2 untouched): OFFSET steps 1 DEGREE per detent (the owner's published quantum,
+one-to-one), DELAY steps 1 ms. Flags byte stays schema-saturated; all three mailboxes are
+SESSION-ONLY (power cycle returns the ratified transparent state).
+
+* Engine core (app_audio, per sample): `xr = v` BEFORE any branch => unarmed (default and
+  EVERY frozen script) renders out[2i+1] == out[2i] EXACTLY -> frozen WAV contract
+  invariant BY CONSTRUCTION. Armed + TONAL zone (Z_SINE/Z_SWEEP/Z_BURST incl. A7 triangle
+  and A4 packets -- same oscillator seat): the R leg reads source(ph + PHASE_Q32[deg]).
+  DESIGN LOCK: one accumulator read at two seats makes relative drift MATHEMATICALLY
+  IMPOSSIBLE (both seats share every inc glide, trim, wrap) -- the strongest form of the
+  shared-generator law; a second free-running accumulator could only DRIFT from the first,
+  so the read-side seat IS the promise perfected. Scope honesty: Z_NOISE (rng-stateful)
+  and Z_IMD (deliberate dual-tone sum) fall back to mono-dual while armed -- offsetting
+  those seats would be theatre; disclosed here and implied by the page. Delay: INTEGER
+  sample ring, power-of-two 4096 entries = 8192 B static .bss (mask indexing keeps the ISR
+  division-free; 4096 > 2205 = the 50 ms ceiling); post-envelope transport delay (a longer
+  PATH, not a different programme); warm-up outputs TRUE SILENCE until filled >= dly_n
+  (never stale audio from before the latch). Overflow audits inline: pr wraps u32 (= phase
+  wrap); nul sums are uint64 accumulators published SATURATED u32 (bound n*65536 disclosed);
+  the single percentage division rides the GLYPH at UI rate behind a bounded halving scan
+  (den >>= 1 until <= 2^24, never more than 8 iterations) -- the pi32v2 link carries NO
+  __udivdi3 (PROVEN: the first A3 build failed on exactly that symbol; house integer law
+  honoured; 32-bit div at control/UI rate is the A4 precedent).
+* Telemetry honesty: amp_max widens across BOTH legs while armed (unarmed x16 == xl so the
+  max is unchanged by construction); pub_ph_null semantics fixed MID-ACT after the raw-sum
+  direction was caught inverted by self-review before any render shipped: cancel =
+  (den-num)*100/den, triangle-inequality-bound, 100 = exact cancellation (flat bar = the
+  hunt target named in the page note), 0 = identical legs (full bar). Unarmed/non-tonal
+  leaves den == 0 -> full bar = honest "nothing cancelling".
+* Three bugs CAUGHT AND FIXED pre-delivery (disclosed per honest-deviation policy, each
+  with its catcher named): (1) glyph ms conversion was written off-by-ten (dmp*10/4410
+  would print "5 MS" for a real 50 ms seat) -- caught by writing the suite mirror FIRST
+  (test_delay_samples_exact round-trips all 51 members through the readback formula);
+  (2) null-bar direction inversion (see above) -- caught by reasoning about the raw-sum
+  ratio before rendering; (3) `(int16_t)xr` bare cast WRAPS at the full-scale edge where
+  sat16 CLAMPS (32768 -> -32768 vs 32767): the frozen-contract audit caught it on
+  z-a4_cta (R leg diverging wherever the envelope chain touches 32768) -- now sat16(xr),
+  twin identity by construction. Plus one UI catch from vision review: the "100" scale
+  label at x=222 clipped the right edge (~22 px wide at FONT_S) -> moved to x=212
+  (ends ~234, inside the 236 px audit limit), verified re-rendered.
+* PROOF SCRIPT incident (house-style loud failure, third time): z-a4_cta.txt's backward
+  wrap hop "page 0 -> 14 (CTA)" silently became "page 0 -> 15 (ALIGN)" when PG_ALIGN was
+  appended -- the append-only law grew the tail under a FROZEN script. The audit's
+  z-a4 baseline check flagged it (delta at frame 502569 = 11396 ms, right after the old
+  single-hop landed wrong). Fix: TWO spaced single detents (8600: 0->15, 8850: 15->14),
+  fold-rule compliant, comment discloses the drift; z-a4 re-rendered BYTE-EQUAL to its
+  recorded baseline feb9def8... afterwards. Lesson recorded: every tail-append must sweep
+  navigation-dependent scripts (z-a3 does its own single-hop-to-tail deliberately and is
+  unaffected).
+
+Proof ladder (verbatim-condensed, final binary sha256 4f8467a436b91f5b8c5e70fa4eeede0d25c072433e1ad9b1fc6541b85c11c461, 612,263 B / 597.9 KiB, FM-1_650):
+- Render z-a3_align.txt (1,146,368 frames): fold-rule compliant throughout (TEN spaced
+  detents walk DELAY 0->10 ms; FIFTEEN spaced detents walk OFFSET 0->15 deg WHILE RUNNING
+  so every press dips-and-lands musical; every btn-3 toggle tracked; KNOB4 backward hop
+  exercises the append-order wrap law LIVE 0->15). Probes `adopt_probes.py --suite a3`
+  **6/6 PASS** on DUAL-CHANNEL physics (new _read_stereo loader -- no mono collapse):
+  boot silence exact on both legs; UNARMED TWIN BIT-IDENTICAL max|L-R| = 0 LSB while a
+  tone runs at RMS 7155 (frozen path audible); HOME fade 1 exact zero both legs; ARMED
+  BITWISE DELAY max|R[n]-L[n-441]| = 0 LSB over [14400,15700) (same programme, pure
+  transport delay -> sample-accuracy proven to the last LSB); CORRELATION AT 15 DEG
+  rho_meas -0.9242 vs rho_pred -0.9246, achieved error 0.0003 against gate 0.02
+  (estimator upgraded mid-wave and DISCLOSED in-code: ZCR undercounted 7 exact-zero
+  samples giving f_hat 59.43 Hz where parabolic-FFT and complex-demodulation estimators
+  agree on 60.39..60.40; the phase model is sensitive at ~3.6 deg per Hz through the
+  w*D term, so estimator quality IS the measurement; bin quantum 0.286 Hz disclosed);
+  final HOME fade exact zero both legs.
+- Frozen-contract audit BEHAVIOURAL on the final binary: hello / walkers / spectrum /
+  polarity / a1 / a2 / a4 / a5 / a6 / a7 / a8 re-rendered -- ALL ELEVEN WAV SHAs IDENTICAL
+  to recorded baselines (z-a4 after the two-hop script fix); frozen hello.wav sha256
+  0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a **INVARIANT**.
+- Determinism double-run of z-a3 byte-equal sha256
+  1ee3dd751a87ddddb29d3ce4c19fa3fa017d2cb387023987e29c997fefb8cc1f (recorded as the new
+  baseline pair).
+- Suites: subtest **203 OK** (+9 A3 tests: exact delay-sample math over all 51 ms members
+  incl. readback round-trip; glyph-strip bounds over every latched seat; transparency
+  identity guards; NO-u64-division-in-ISR pin with the linker evidence quoted; PHASE_Q32
+  gates re-run (361 entries, P[0]=0, strictly ascending, P[180] within 1 LSB of 2^31);
+  mailbox/latch/dispatch/session-doctrine guards; cell-namespace + dispatch pins; script
+  lockstep across BOTH files incl. fold-rule compliance; probe-window phase discipline) /
+  repo **113 OK**; `gen_tables --check` OK (PHASE_Q32 already committed by the table
+  layer -- A3 consumes it, adds nothing hand-written to the generated block).
+- Budgets vs a6fab18 baseline: image **86176 B** of 581564 (A3 delta **+2816** vs post-A4
+  83360: mailboxes + eng_t latches + dual-leg core + glyph + formatter cases + dispatch
+  extension), RAM .data+.bss **27088 B** of 98304 (**+8240**: the 8192 B delay ring +
+  latches/publishes/cells at the struct edge), pool **42240 B** ±0 (static .bss choice
+  disclosed: ag_pool v0.4 ring deliberately NOT adopted this wave per R1 pin deferral).
+- Vision self-assessment (critical, expected deltas described): dinghy-12900 (menu OPEN,
+  engine stopped): chips SUBTEST/MENU/16/16/STOP correct (16 = new tail count), rows
+  TOOL=ARMED/OFFSET=0 deg/DELAY=10 ms with DELAY selected, strip "C = 343 M/S - FLAT BAR
+  CANCELS", conversion "10 MS = 3.43 M = 11.3 FT" VERIFIED arithmetically (441 samples =
+  10.0 ms; 441*343/44100 = 3.43 m; 3.43*3.28084 = 11.25 -> "11.3" ft within the
+  disclosed 0.3% truncation band), bar FULL magenta = honest "no cancellation yet" (tool
+  armed but silent: den==0 -> nul=0 -> full span -- semantics documented in-code), scale
+  labels 0/50/100 present; ONE defect found and fixed (right-edge clip on "100"). 
+  dinghy-19500 (post-walk, menu open WHILE RUNNING): RUN indicator visible (house law made
+  visible), OFFSET=15 deg selected, bar fill ~1/8 magenta consistent with deep partial
+  cancellation at 15 deg + 441-sample delay (rho -0.92 measured on audio), "100" fully
+  visible post-fix, zero overlap/clipping/garbling anywhere. Gallery regeneration deferred
+  to the wave-end pass (only moved frames regenerate; ALIGN frames are NEW pages -- they
+  join the gallery set there, committed tables updated then).
+- Matrix diff: PG_ALIGN gives KNOB1 (cursor), KNOB2 (OFFSET/DELAY adjust), KNOB3/KNOB4
+  (page nav incl. the live backward-wrap exercise) their jobs; the R LEG itself gains a
+  permanent job on every tonal voice while armed (and the L leg keeps the reference bytes
+  untouched). Voice-split: README gains musician-language ALIGN paragraph only ("line your
+  sub up by ear and eye", three-way distance display, flatten-the-bar hunt, session-only
+  honesty); zero mechanism terms on public surfaces (accumulator/Q32/dip-gate vocabulary
+  stays in TECHNICAL/app.c comments); app.json untouched; non-RGB doctrine respected (all
+  cues are LCD palette colours + text, no LED writes anywhere in the act).
+
+
+### Wave-end coherence pass — tour-navigation re-derivation + gallery coherence (ADOPTION WAVE; DONE)
+
+**Incident (found at wave end, fixed before delivery).** The adoption wave appended four
+tail pages (A6 ROOM, A7 SUB, A4 CTA, A3 ALIGN — append-only law intact; persisted
+ui_page 0..11 keep meaning), growing NPAGES 12 -> 16. `menu_tour.txt`'s multi-hop legs
+were derived under modulo-twelve arithmetic: every "leg home" assumed CRAWL(11)+1 wraps
+to MAIN(0). Under sixteen pages those legs silently land in the new tail — the navigation
+simulation over the committed script proved **9 of 25 shots on wrong pages** (P->ROOM not
+MAIN, Q->POLARITY, R->NOISE, S->CALIB, T->CRAWL, V->ROOM, W->SUB, X->CTA, Y->ALIGN) and
+six middle-section KNOB2 adjusts firing off the DISPLAY page they assume. The
+`TourNavigation` guard could not see it: its `NPAGES = 12` constant was frozen at write
+time while its sibling test in the same class pinned the NEW sixteen-page enum tail — the
+classic false-green pair. Detected only by the wave-end numpy pixel-diff (guide/backdrop
+frames differing far beyond their head-chip denominator), never by the suite.
+
+**Fixes.** (1) Every tour leg re-derived under modulo-sixteen: the DISPLAY->MAIN returns
+are now six KNOB4 BACKWARD hops (6-6=0), and the closing wrap walks FORWARD through
+ROOM/SUB/CTA/ALIGN (11+5=16=0 mod 16) so the tour itself exercises the new tail; every
+hop comment carries its arithmetic; fold law unchanged (one detent = one hop; magnitude
+never stacks). (2) `TourNavigation.NPAGES` now PARSES the live PG_* enum out of `app.c`
+(`re.search("enum \{ PG_MAIN = 0,(.*?)NPAGES \}")`, token count + 1) — any future
+tail-append fails the guard BEFORE any renderer runs. Navigation simulation over the
+re-derived script: **0 drifted shots, 0 page violations under NPAGES=16**; suites subtest
+**203 OK** / repo **113 OK**.
+
+**Gallery coherence (house numpy-diff method).** All seven script families rendered on the
+delivered binary (menu_tour 27 shots, reactivity 8, z-p1_walkers 19, z-p1_spectrum 12,
+hello 12, xwave_controls 13, panel_probe 18) and every committed frame matched to its
+CANONICAL SEMANTIC SOURCE — not to the numerically nearest render (blind best-match
+falsely pairs proof-script frames with splash screens; the source map is ground truth).
+Result: **13 frames PIXEL-IDENTICAL and KEPT** — including `seq-descent` <- z-p1_walkers
+dinghy-8000 (maxdiff 0: Item-0's log-scale rail survived the whole wave untouched) and
+`spectrum-rail` <- z-p1_spectrum dinghy-9200 (maxdiff 0) — and **14 legitimately MOVED,
+REGENERATED**: twelve head-band-only (page-counter chip `n/12` -> `n/16`), `menu-tone`
+BODY mover (A5's `CEILING ... OFF` row inserted between FINE TRIM and the hint; slider
+glyph displaced down accordingly — vision-verified: fill ~79% for -10.2 dB on the -48..0
+scale, handle at the fill boundary, zero clipping/overlap), `noise-bands` BODY mover (A8's
+honest-method caption `COLOUR  WHITE-ISH (ONE-POLE)` added above the band-edge glyph —
+vision-verified coherent, no collisions; the right-aligned `3 kHz` corner readout predates
+this pass and is accepted as-is, not a regression). Canonical sources: tour frames <-
+menu_tour shots J/N/O/T/V/W/X/Y/P/Q/R/S; `sweep-glyph-live` <- z-p1_spectrum dinghy-13600
+(S7 glyph LIVE); `noise-bands` <- z-p1_polarity dinghy-20200 (P10 BAND=WOOFER live).
+Regeneration used the house conversion verbatim (PPM -> 480x480 NEAREST -> PNG,
+run_host.sh line-for-line). **Post-regen re-diff: 27/27 IDENTICAL, 0 movers.** The set is
+now **27 files / 323,917 B** (was 321,014 B; moved-set delta +2,903 B). Vision
+self-assessments of the regenerated bodies: `menu-tone` PASS (rows `LEVEL -10.2 dB`
+selected / `FINE TRIM +0 CENTS` / `CEILING OFF`; captions "Fine trim acts on SINE and
+IMD" and "Boom zone: try a new spot"; footer `K1 ROW K2 SET K3/K4 PAGE`), `noise-bands`
+PASS with the accepted nit above. Earlier-in-wave A3 visual proofs (ALIGN page frames
+dinghy-12900/19500 incl. the right-edge label clip found-and-fixed) stand as registered
+in the A3 entry.
+
+**Frozen-contract restatement (post-pass).** No engine file was touched by this pass
+(`src/app.c` unchanged since the A3 commit) — audio bytes provably unaffected; re-render
+of `hello.txt` on the delivered binary reproduces sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**. The
+eight-suite adoption battery re-ran green on the delivered binary: a5 6/6, a1 5/5, a2
+6/6, a8 6/6, a6 1/1, a7 11/11, a4 9/9, a3 6/6 (probe counts per suite register). pxaudit
+react ladder reproduces the register exactly (3076 -> 4132 **+34.3%** -> 6180 **+49.6%**
+-> 10188 **+64.9%** -> 6948 -> 6948, monotonic rise then plateau). `gen_tables --check`
+OK. Voice-split grep on public surfaces: zero mechanism terms in README (musician
+language only); `app.json` untouched through the whole wave.
+
+**A9 status (conditional item — queued, NOT simulated).** Gate condition SATISFIED: A3
+landed cleanly (commit 237ae48; probes 6/6 including the bitwise-delay witness
+max|R[n]-L[n-441]|=0 LSB; frozen audit 11/11 IDENTICAL; suites green). Implementation
+DEFERRED to the next builder window under the owner's scope-pressure clause ("if scope
+pressure hits, CORE SHIPS and adopted-item status is reported honestly per item"): a
+compliant A9 needs the full integer-coefficient pipeline (gen_tables family designing
+LR12/LR24/BW12 across the 40-200 Hz corner range, Q-format mirror-proved), dual-state
+filter engine paths with dip-gated corner mailboxes, a dedicated probe suite measuring
+actual rendered magnitude/phase response, and fresh budget attribution — none of which
+can be rushed to house standard without risking the delivered contracts. Zero impact on
+shipped core; the §18.6 design sketch remains the build spec.
 
 
 ## Identity-probe archive

@@ -276,7 +276,16 @@ class TourNavigation(unittest.TestCase):
     section happens on the DISPLAY page it assumes. Edit the tour without re-deriving
     the arithmetic and THIS fails before any renderer does."""
 
-    NPAGES = 12                     # mirrors the PG_* enum tail in app.c (guarded below)
+    # BIND TO THE LIVE ENUM, NOT A FROZEN COUNT. The hardcoded NPAGES=12 below was the
+    # exact false-green class this guard exists to eliminate: when the adoption wave
+    # appended ROOM/SUB/CTA/ALIGN (NPAGES 12 -> 16, append-only law), this constant kept
+    # passing while the REAL engine drifted nine gallery shots onto wrong pages (V..Y
+    # landed ROOM/SUB/CTA/ALIGN instead of POLARITY..CRAWL). Caught only by the wave-end
+    # pixel-diff + navigation re-derivation, never by the suite. Deriving the count from
+    # app.c makes every future tail-append fail HERE first.
+    _m = re.search(r"enum \{ PG_MAIN = 0,(.*?)NPAGES \}", APPC, re.S)
+    assert _m, "PG_* enum not found in app.c -- tour navigation guard cannot bind"
+    NPAGES = len([t for t in _m.group(1).split(",") if t.strip()]) + 1   # + PG_MAIN itself
     SHOT_INTENT = {                 # shot ms -> intended ui_page (None = play layer)
         6400: None, 7000: None, 7900: None, 8680: None, 8950: None,
         10900: None, 12200: None, 13200: None,          # A..H: play layer
@@ -290,8 +299,12 @@ class TourNavigation(unittest.TestCase):
         35700: None,# U: play layer (menu closed)
     }
 
-    def test_enum_tail_is_twelve_pages(self):
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, NPAGES };", APPC)
+    def test_enum_tail_is_fifteen_pages(self):
+        # A6 appended PG_ROOM, A7 appended PG_SUB, A4 appended PG_CTA, A3 appended PG_ALIGN
+        # (append-only law: persisted ui_page 0..15 keep meaning -- the tail grew, nothing
+        # was inserted). Name kept historical ("fifteen" was the count when written; the
+        # guard below binds the CURRENT ratified sixteen-page tail).
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };", APPC)
 
     def test_every_shot_lands_on_its_intended_page(self):
         page, cur, menu_on = 0, 0, False

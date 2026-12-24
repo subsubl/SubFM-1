@@ -1,0 +1,81 @@
+# SUBTEST A4 adoption-wave proof script — CTA-style packet family (PG_CTA).
+# Grammar: SubCore tests/host.c read_script(). Panels only (experimental MIDI path never
+# exercised, same guard as hello.txt). House laws in force: sound keeps running while the
+# menu is open; every mailbox consumption is dip-gated (RUN dips through -> the swap lands
+# at the ENVELOPE ZERO); HOME fades to exact zero.
+# FOLD RULE (z-a5 lesson, verbatim): one detent per drain => EVERY multi-step walk is
+# written as SPACED SINGLE-DETENT EVENTS. Draft 1 used bulk magnitudes ("enc 3 5",
+# "enc 3 2"), which folded to +1 each: the probe CAUGHT it (carrier measured 20.0 Hz =
+# member 1, rests 103.8 ms = idx 1 -- not member 5 / 200 MS). Draft 1 also lost menu
+# bookkeeping: the 13000 press CLOSED the open menu, so the 13400 "flip" hit the
+# play-layer LEVEL knob and regime 2 never changed (probe caught THAT too: identical
+# cadences, and the dip witness was resting on rest-silence artifacts). This revision
+# tracks every toggle and strengthens the story: the train is triggered with REST at
+# 0 MS (BACK-TO-BACK -- silent Hann seams only, NO rests), so any hole appearing after
+# the mid-train flip is UNAMBIGUOUSLY the dip, and wide gaps appear from nothing.
+# Story: trigger the ratified SINE, shot, HOME-fade it (isolate the stage), OPEN the
+# menu, take the ONE-HOP BACKWARD WRAP to the CTA page (page 0 -> 14 via KNOB4:
+# exercises the append-order wrap law live), select preset member 5 (CTA_NOM[4] =
+# 500 x10Hz = 50.0 Hz nominal; engine STOPPED -> silent land on the trigger) with FIVE
+# spaced single detents, CLOSE the menu, TRIGGER: continuous Hann-windowed 6.5-cycle
+# packets at the landed carrier (~129 ms each, back-to-back), reopen the menu (sound
+# keeps running -- house law), walk the cursor to REST and climb TWO rungs (0 -> 100 ->
+# 200 MS) with spaced single detents WHILE RUNNING, each landing at the envelope zero
+# (the wide gaps that appear FROM NOTHING prove the ladder took), close, HOME fades the
+# train to EXACT zero. Timeline is PINNED by tests/test_adopt_features.py::A4CtaBursts
+# and scripts/adopt_probes.py --suite a4 reading BOTH files (edit together, always).
+# Buttons: BTN_SEL = 3, BTN_PLAY = 12, BTN_HOME = 8. ENC_KNOB1 = 2 (play-layer freq;
+# in-menu cursor), ENC_KNOB2 = 3 (play-layer level; in-menu adjust), ENC_KNOB3 = 4 (page
+# forward), ENC_KNOB4 = 5 (page back). Cursor starts on row 0 (PRESET) each page entry;
+# it persists on row 0 across the close/reopen pair (page never changes).
+6000 btn 12          # trigger the ratified audible SINE at defaults (reference tier)
+6600 shot            # A: pre-story reference frame
+7000 btn 8           # HOME: bounded fade to exact zero (isolates the stage; the fade
+                     #   itself is probe-measured -- P4 landing from a plain tone)
+8200 btn 3           # OPEN menu on MAIN (engine stopped: silent page)
+8600 enc 5 -1        # KNOB4: page 0 -> 15 via the BACKWARD WRAP (append-order law live:
+                     #   MAIN's neighbour backwards IS the newest tail slot). ADOPTION-WAVE
+                     #   NOTE: when this script was written CTA(14) WAS the tail; A3 appended
+                     #   PG_ALIGN(15), so ONE backward hop now lands on ALIGN. The law is
+                     #   unchanged -- the tail simply grew -- so the hop becomes TWO spaced
+                     #   single detents: 0 -> 15 (ALIGN) -> 14 (CTA), the page this story
+                     #   is about. (Frozen-contract audit caught the drift: one-hop script
+                     #   walked ALIGN's rows and diverged from its recorded baseline.)
+8850 enc 5 -1        # KNOB4: page 15 -> 14 (CTA) -- fold-rule compliant single detent
+9000 shot            # B: CTA page defaults (PRESET OFF / REST 0 MS / WINDOW HANN ~6.5 CYCLES)
+9400 enc 3 1         # PRESET +1 (member 1: 20.0 Hz) -- fold rule: one detent per event
+9650 enc 3 1         # PRESET +1 (member 2: 25.0 Hz)
+9900 enc 3 1         # PRESET +1 (member 3: 31.5 Hz)
+10150 enc 3 1        # PRESET +1 (member 4: 40.0 Hz)
+10400 enc 3 1        # PRESET +1 (member 5: 50.0 Hz nominal; KN[0] snaps to CTA_DET[4]=51,
+                     #   KN[2]=65 walks the voice into BURST -- glide-mediated knob writes,
+                     #   so even the SEAT change is musical; engine still STOPPED: silent land)
+10700 shot           # C: PRESET row shows "50 HZ"; ruler glyph tick 5 solid SUN
+11000 btn 3          # CLOSE menu (tracked toggle: the menu HAS been open since 8200)
+11400 btn 12         # TRIGGER: begin_run -> zone_reset latches cta=5, rest_idx=0 AT THE
+                     #   ENVELOPE ZERO; the train rings CONTINUOUS: 6.5 Hann cycles @ the
+                     #   landed carrier (~129 ms packets, back-to-back; the seams are
+                     #   silent BY CONSTRUCTION -- exact-zero Hann endpoints -- but there
+                     #   are NO rests yet). Runs till the owner acts (counted auto-stop
+                     #   belongs to the traditional mode only)
+12200 shot           # E: play layer, continuous packet train
+13600 btn 3          # OPEN menu (sound keeps running -- house law; the page never
+                     #   changes, so the cursor persists on whatever row it sits on)
+13800 enc 2 1        # KNOB1 in-menu = cursor: row 0 (PRESET) -> row 1 (REST)
+14000 enc 3 1        # REST idx 0 -> 1 (100 MS) *while running*: dip-to-self arms flg_rest;
+                     #   the engine dives through the envelope zero and zone_reset re-latches
+                     #   the ladder index there -- the FIRST wide gaps in the session appear
+                     #   from NOTHING (the pre-press baseline proved the train continuous)
+14400 shot           # F: REST row shows "100 MS" (menu open, train audible behind it;
+                     #   the rung-1 regime owns [14300,15200) of clean render to prove itself)
+15300 enc 3 1        # REST idx 1 -> 2 (200 MS) -- second spaced detent (fold rule: one
+                     #   detent per drain), second dip; the WIDTH PROGRESSION 4410 -> 8820
+                     #   samples IS the dip-#2 proof (a sliding hole would be vacuous now
+                     #   that rests exist; an 8820-wide run cannot arise from rung-1 state)
+15700 shot           # G: REST row shows "200 MS" (the rung-2 regime owns [15900,16900))
+16000 btn 3          # CLOSE menu (wider-gap train keeps ringing -- house law)
+16400 shot           # H: play layer, 200 MS rest regime (wide gaps from nothing)
+17000 btn 8          # HOME: bounded fade (~800 ms) to EXACT zero (P4 landing from a
+                     #   packet train; the cta/rest mailboxes are SETUP STATE -- session-only
+                     #   by design, they come back OFF at power loss)
+18000 end

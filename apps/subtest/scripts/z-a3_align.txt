@@ -1,0 +1,85 @@
+# =====================================================================================================
+# SUBTEST ADOPTION WAVE -- A3 PROOF SCRIPT: the phase-alignment instrument (PG_ALIGN).
+# House script rules (learned the hard way across A4/A7 -- every one honored here):
+#   * ENCODER FOLD RULE: ONE detent per drain. Every multi-step walk below is a series of
+#     SPACED SINGLE-DETENT events (>=250 ms apart). Bulk magnitudes fold to +/-1 and lie.
+#   * MENU TOGGLES ARE TRACKED: btn 3 open/close pairs counted in comments; every press's
+#     effect stated. An untracked toggle once sent a "flip" to the play-layer level knob.
+#   * Sound never stops for the menu (house law) -- the armed tone keeps sounding across
+#     open/close so the dip-gated offset walk lands musical, mid-run.
+#   * Page navigation by KNOB4 backward hop exercises the append-only wrap law LIVE:
+#     MAIN(0) -> KNOB4 -1 -> wraps to the LAST page = ALIGN(15) (A3 appended at the tail).
+# Timeline (ms):
+#    5000 btn 12   TRIGGER -- unarmed reference SINE (default seats: KN0=61 tone)
+#    5600 shot A   MAIN page, tone running (unarmed baseline for the suite)
+#    6000 btn 8    HOME -- linear fade to exact zero (isolation; probe checks tails)
+#    7200 btn 3    menu OPEN   (toggle 1: closed->open)
+#    7600 enc 5 -1 BACKWARD WRAP hop: page 0 -> 15 (ALIGN) -- append-order law, exercised
+#    8000 shot B   ALIGN defaults: TOOL OFF / OFFSET 0 deg / DELAY 0 ms; bar FULL (honest
+#                  "identical legs, nothing cancelling"); strip "0 MS = 0.00 M = 0.0 FT"
+#    8600 enc 3 1  arm TOOL (row 0 flag) while STOPPED -> silent latch, flg_ph_arm=1
+#    9000 shot C   TOOL row reads ARMED
+#    9400 enc 2 1  cursor row 0 -> 1 (OFFSET)
+#    9800 enc 2 1  cursor row 1 -> 2 (DELAY)
+#   10200..12450  DELAY walk: TEN single detents, 250 ms apart -> st_ph_dly = 10 ms
+#                 (engine latch: 441 samples, half-up exact -- probe proves R[n]==L[n-441])
+#   12900 shot D   DELAY row "10 ms"; glyph strip must read "10 MS = 3.43 M = 11.3 FT"
+#   13300 btn 3    menu CLOSE  (toggle 2: open->closed)
+#   13700 btn 12   TRIGGER armed SINE: R leg = exact integer-delayed twin (offset still 0)
+#                  steady window for the BITWISE delay probe: samples [13700ms+600 .. 17500ms)
+#   15000 btn 3    menu OPEN   (toggle 3) -- tone keeps sounding (house law made visible)
+#   15400 enc 2 -1 cursor row 2 -> 1 (OFFSET)
+#   15800..19100  OFFSET walk: FIFTEEN single detents, 250 ms apart -> st_ph_deg = 15 deg.
+#                  Each press dips through and lands at the envelope zero (C5 doctrine).
+#   19500 shot E   OFFSET row "15 deg" (glyph strip unchanged: delay seat is what it shows)
+#   19900 btn 3    menu CLOSE  (toggle 4)
+#                  steady phase-shifted window for the CORRELATION probe: [20500ms .. 24000ms)
+#                  rho(L,R) must sit at cos(15deg)=0.9659 +/- 0.02 (stationary-tone physics)
+#   24500 btn 8    HOME fade -> exact zero, BOTH legs
+#   26000 end
+# Determinism: every event timestamp is absolute ms; renders are byte-reproducible.
+# =====================================================================================================
+5000 btn 12
+5600 shot A-main-unarmed
+6000 btn 8
+7200 btn 3
+7600 enc 5 -1
+8000 shot B-align-defaults
+8600 enc 3 1
+9000 shot C-tool-armed
+9400 enc 2 1
+9800 enc 2 1
+10200 enc 3 1
+10450 enc 3 1
+10700 enc 3 1
+10950 enc 3 1
+11200 enc 3 1
+11450 enc 3 1
+11700 enc 3 1
+11950 enc 3 1
+12200 enc 3 1
+12450 enc 3 1
+12900 shot D-delay-10ms
+13300 btn 3
+13700 btn 12
+15000 btn 3
+15400 enc 2 -1
+15800 enc 3 1
+16050 enc 3 1
+16300 enc 3 1
+16550 enc 3 1
+16800 enc 3 1
+17050 enc 3 1
+17300 enc 3 1
+17550 enc 3 1
+17800 enc 3 1
+18050 enc 3 1
+18300 enc 3 1
+18550 enc 3 1
+18800 enc 3 1
+19050 enc 3 1
+19300 enc 3 1
+19500 shot E-offset-15deg
+19900 btn 3
+24500 btn 8
+26000 end

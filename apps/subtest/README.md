@@ -39,13 +39,17 @@ cycle hits](docs/screens/burst-pulse.png)
 |---|---|---|
 | **SINE** | One pure frequency, 20–200 Hz | Finding fundamentals, checking rumble vs. punch, setting levels |
 | **SWEEP** | A slow climb across the whole band (1–19 s) | Hearing resonances, node points and room modes unfold |
-| **BURST** | A few isolated cycles, then silence | Polarity, transient honesty, "does it stop when it should stop?" |
-| **NOISE** | Soft wideband hush, corner 30 Hz–3 kHz | Filling the spectrum evenly; listening for the one spot where the room (or the driver) dominates |
+| **BURST** | A few isolated cycles, then silence — or flip on **PULSE** (menu) for a repeating ~1.5 thumps-per-second train you can feel from across the room | Polarity, transient honesty, "does it stop when it should stop?" |
+| **NOISE** | Soft wideband hush, corner 30 Hz–3 kHz — in two colours: **WHITE-ISH** (default) or **TRUE PINK** (menu → NOISE page → COLOUR) | Filling the spectrum evenly; listening for the one spot where the room (or the driver) dominates. Pink is the classic calibration colour: more energy down low, like real music and real rooms |
 | **IMD** | Low tone + 7 kHz partner, fixed balance | Letting intermodulation products reveal strain and grit |
 
-*(Yes, the noise is a deliberate approximation — one gentle filter over randomness, not a
-textbook 1/f. It's honest about being close, and it's calibrated so the LEVEL knob means
-the same thing in every voice. Details in TECHNICAL.md.)*
+*(About those colours — honesty first. WHITE-ISH is the original deliberate approximation:
+one gentle filter over randomness, not a textbook 1/f. TRUE PINK is the upgrade: a
+sixteen-step random walk that measures at about −4 dB per octave below the corner —
+properly low-heavy, close to the −3 dB/oct class without pretending to be laboratory-grade.
+Both are labelled on the screen, both land at the same listening level so the LEVEL knob
+means the same thing either way, and switching while noise plays glides through silence —
+never a click. The measured numbers live in TECHNICAL.md.)*
 
 ## Quick start
 
@@ -72,7 +76,7 @@ set should: no surprises, no menus in the way):
 | **KNOB 4** | Whatever the current voice needs: fine tune (±50 cents) for SINE & IMD, sweep duration for SWEEP, cycle count for BURST, bandwidth for NOISE — and NOISE now offers band presets (Full / Woofer / Deep / Crossover) that land the useful edges for you; your trim always stays put |
 | **White keys** | Nudge the frequency in semitones (each key pulls down or pushes up from the middle of the keyboard; the nudge sticks until you fade out with HOME) |
 | **Top-octave keys** | The highest octave drops you straight onto the points subs are usually checked at — 20, 40, 80, 120 and 200 Hz — so you can land on a test frequency without counting clicks; the last two tips its fine tune up or down |
-| **PLAY** | Start / stop. Stops are musical — everything fades to true silence, never cut off |
+| **PLAY** | Start / stop. Stops are musical — everything fades to true silence, never cut off. And during a sweep it does something new: press it mid-climb and the sweep **holds right there**, ringing at the exact frequency where your box complained, so you can study the spot; press again and the climb carries on from precisely where it stopped |
 | **HOME** | Fade to silence (about a second, gently) and reset the key nudge |
 | **SEL** | Open or close the menu — your music keeps playing underneath, always |
 | **OCT − / OCT +** | Jump straight to the bottom (20 Hz) or top (200 Hz) of the band in one press |
@@ -89,13 +93,63 @@ set should: no surprises, no menus in the way):
 |---|---|
 | **KNOB 1** | Move the cursor between rows |
 | **KNOB 2** | Change the selected row — every tiny turn moves it one step |
-| **KNOB 3 / KNOB 4** | Page forward / page back through the eight pages |
+| **KNOB 3 / KNOB 4** | Page forward / page back through the sixteen pages |
 | **PLAY / HOME / keys** | Keep working exactly as above — the menu is a layer, not a cage |
 
 The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, **SWEEP**,
 **BURST**, **NOISE**, **IMD** (one editing page per voice, with the numbers spelled out),
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
-the identity string to quote when you ask for help).
+the identity string to quote when you ask for help) — plus the working guides **POLARITY**,
+**PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, the **CTA** packet bench, and the
+**ALIGN** phase tool (all below).
+
+**ROOM — what does my room want?** Dial your listening room's length, width and height
+(one detent = five centimetres, two to ten metres) and the page answers with the three
+axial modes those walls support — the fundamental resonance of each dimension, sound
+travelling 343 m/s — alongside each mode's wavelength and its quarter-wave cancellation
+distance (where a second source lands anti-phase if you must null one out). When a mode
+sits within ten percent of one of the instrument's own key tones (20/40/80/120/200 Hz),
+that row lights amber with a solid dot: that's the frequency you can tap right now to
+feel the room answer. It's arithmetic, not magic and not a measurement — the room always
+has more modes than three; these are the ones the straight walls own. Nothing here makes
+a sound, so you can browse it mid-session with total silence.
+
+**SUB — feel the room before you hear it.** Some problems live below the bottom of the
+audible band: a woofer that isn't centered, a surround that whispers, a port that chuffs.
+The SUB page sends a slow tone from 1 to 15 Hz — frequencies you feel in your chest and
+see in the cone rather than hear — and lets you pick a smooth sine or a triangle. Two
+protections are built in and NOT adjustable upward: the level is hard-capped at −24 dB
+(the row says so, on the page, always), and the arm switches itself OFF whenever the
+instrument loses power, so a forgotten setting can never come screaming back. The page
+carries its own safety text: cone straight at rest with no rubbing, listen for leak at
+the slowest speeds, and port chuff should fade as you climb past 10 Hz. If anything
+rides or rubs — stop. The instrument's note strip says exactly that, because the first
+instruction of any mechanical test is knowing when to quit.
+
+**ALIGN — line your sub up with the mains by ear and eye.** Two voices leave the
+instrument: one stays put, the other is the same sound shifted in time and nudged in
+phase against it. Turn OFFSET to slide that nudge through a full circle, one degree at
+a time; turn DELAY to push the moving voice out by whole samples, up to fifty
+milliseconds, and the page shows the same distance three ways — milliseconds, metres,
+feet — because sound travels 343 metres a second and you may know your furniture better
+than you know time. Below them runs a bar: it starts full when the two voices agree and
+flattens as they cancel. Hunt the flattest spot — that is where the bass disappears at
+your listening seat, and wherever the sound comes back strongest after you move the bar
+is where your sub belongs. Both dials return to zero when the power goes off, so the
+instrument always wakes up honest. The two voices never fight over level or tone: it is
+the same programme twice, one of them simply arriving later.
+
+**CTA — eleven short bursts at the classic test frequencies.** Pick one of the eleven
+familiar low-frequency tones (20 through 200 Hz) and the instrument plays it as a short
+burst — about six and a half cycles, each burst wrapped so its edges swell in and fade
+out to true silence — then rests, then the next burst. Set how long the rest lasts:
+back-to-back if you want a continuous texture, or pauses up to eight hundred milliseconds
+if you're checking how fast a room settles between hits. Choosing a tone also points the
+tuning knob at exactly that frequency and moves the voice to the burst page, so one turn
+is all it takes; backing out leaves your knobs where you left them. It's a study set for
+getting a feel — the page says plainly that it isn't a certification lab — and like the
+other guide settings it lives only until the power goes off, so nothing surprising ever
+comes back on its own.
 
 Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
 with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the
@@ -128,7 +182,13 @@ Two things worth knowing about the menu:
   time you power on. Press **SAVE** any time to write your current setup to memory by hand.
   And if a saved setup ever can't be read, the instrument tells you so plainly on the INFO page
   and starts from its gentle defaults rather than guessing — it never pretends to remember
-  something it didn't.
+  something it didn't. Power-on is always silent: what comes back is your setup, never sound —
+  the engine waits for your PLAY, every single boot.
+- **A ceiling you set once protects your driver.** The TONE page now carries a CEILING row:
+  pick the loudest you ever want out of this instrument (OFF, or a step anywhere between
+  −3 and −30 dB under full scale) and no knob twist, preset, or mode can push past it — the
+  level eases down to meet the limit, never snaps. It's the guard for fragile drivers: set it
+  low while you're learning a new sub, raise it when you trust the box.
 - **Some rows refuse to move, on purpose.** On the IMD page, RATIO and F2 wear a "(FIXED)"
   badge. The probe is only a probe if its balance never changes — a variable ratio would
   hide exactly the strain you came to hear.
@@ -186,6 +246,11 @@ plain steps, honest limits, no mystique:
 - **Polarity.** Set your tone at the crossover region, open POLARITY, and flip the one
   control mid-tone. The change is smooth — never a click — so you're hearing the wires,
   not the instrument. Swap one driver's leads and listen for which way sounds fuller.
+  Prefer to feel it? The BURST voice has a **PULSE** switch (menu → BURST page): it turns
+  the burst into a repeating thump about once every two-thirds of a second — each thump
+  always starts by pushing the cone OUT first, so a flipped wire announces itself as a
+  noticeably different punch. Fast rise, slow fall, true silence between hits; it keeps
+  going until you stop it, and HOME fades it out gently like everything else.
 - **Phase alignment.** Same tone, same flip control (POLARITY and PHASE share one
   setting, so the two pages can never disagree). Rock the setting while the music plays
   and keep whichever position sounds fullest — that's the alignment, found by ear.
@@ -215,7 +280,7 @@ a duty advisory on screen at all times. Warnings here are honest, not scary.
   — knob feel on *your* unit, your room, your ears — is yours to verify. That's sort of the
   product.
 - The tone generator is quiet enough that what you hear from it is your speaker's story,
-  not the instrument's. The noise voice is labelled approximate on purpose (see above).
+  not the instrument's. Both noise colours are labelled by method on purpose (see above).
 - USB-MIDI triggering exists and is marked **experimental** — plug a keyboard in if you
   like, but nothing depends on it.
 - SUBTEST is a community project, not affiliated with M-VAVE; "FM-1" refers to compatible
