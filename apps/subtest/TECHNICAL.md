@@ -84,14 +84,18 @@ EXACT v0.3 roles so the frozen audio render is bit-identical. Mirrored by
 | 7 | GLO | panel backlight toggle via the HAL backlight layer (`fm1_led_bg`/`fm1_led_bg_ns`) — device-real ("labels readable in the dark"); host-inert by nature of the rig (no physical panel) | **LIVE** |
 | 8 | HOME | silence-with-fade (~800 ms bounded ramp; trim resets at exact zero); global law | **LIVE** (unchanged) |
 | 9 | SAVE | manual persist flush — requests a state write at the next engine-silent moment (settle + silence gated; never clicks) | **LIVE** |
-| 10 | ARP | — | **UNUSED**: an arpeggiator implies a sequencer engine absent this wave |
-| 11 | SEQ | — | **UNUSED**: sequencer, same rationale as ARP |
+| 10 | ARP | **LIVE (P1b)**: arpeggiated figure over the sweep rungs — cycles the committed 14-step octave/fifth pattern (`ARP_PAT`) across the drop-ladder detents at 150 ms/step while a SINE sounds; re-press toggles off (tone holds the last figure note); every step rides the glide channel (`KN[0]/P[0]`, hand-beats-machine takeover). Owner-approved joy-feature; rationale + doctrine in §18.1 | **LIVE** |
+| 11 | SEQ | **LIVE (P1b)**: the drop-ladder walk — steps 120→80→60→40→30→20 Hz (`LAD_RUNG`) with an 800 ms dwell per rung, LED chase marking position on the ratified sweep-chase lane; one-shot (descent ends HOLDING the bottom rung until the owner acts — nothing is ever cut). Same takeover laws as ARP. §18.1 | **LIVE** |
 | 12 | PLAY | trigger / stop toggle; global | **LIVE** (unchanged) |
 | 13 | REC | — | **UNUSED**: the FM-1 USB-audio class is output-only — there is no capture path on this hardware |
 
-8 LIVE + 6 documented-why-not = 14/14 accounted. MAIN-loop handlers write `KN[]`/`P[]`/UI state
+10 LIVE + 4 documented-why-not = 14/14 accounted (P1b moved ARP/SEQ off the parked list —
+owner-approved joy-features with real jobs; the x-wave "arpeggiator implies a sequencer
+engine" rationale died with the engines that made it true: the walkers synthesize their own
+sequencing, main-loop only, zero new ISR surface). MAIN-loop handlers write `KN[]`/`P[]`/UI state
 directly (glide-mediated like a knob turn); none posts an ISR-audio event code, so the audio
-event protocol is untouched. Mirrored by `UpperRegisterKeys` / source-text guards.
+event protocol is untouched. Mirrored by `UpperRegisterKeys` / source-text guards /
+`test_p1_features.py::SourceGuards` (both directions: handlers present AND stale parked rows gone).
 
 ### 1d. Key matrix (all TWENTY-SEVEN keys: role or documented why-not)
 
@@ -515,6 +519,17 @@ embeds ten of them with relative refs that render on GitHub and points at the fu
 Objective re-measurement tooling: `scripts/pxaudit.py` (§15 — stdlib-only, mask + classifier
 committed alongside the frames they audit).
 
+**P1 wave (§18.5/§18.4)**: the set grew to **27 files / 320,693 B**. Eight frames were
+legitimately REGENERATED from the final-binary tour render (page-chip denominator /8→/12,
+the TONE-page advice line, the INFO-card respace, palette quantisation; eleven others proved
+PIXEL-IDENTICAL and were kept — regenerate-only-what-moved), and eight were ADDED:
+`menu-polarity`, `menu-phase`, `menu-calib`, `menu-crawl` (the guide pages), `spectrum-rail`
++ `sweep-glyph-live` (F1, both carrying the WHAT WE SEND honesty label), `seq-descent` (the
+P1b ladder walk mid-descent) and `noise-bands` (BAND=WOOFER live). The wrap-law incident
+that invalidated the mid-tour annotations is told in §18.5; `TourNavigation` now guards the
+class permanently. Critical vision self-assessment of every addition: 8/8 ready, zero
+rejects (§18.4).
+
 ## 12. Identity governance (read before any tag — carries forward from v0.1 §3)
 
 - Dev builds carry `board_prefix + "0"` = **FM-1_650** (shared, never-published dev slot;
@@ -911,6 +926,214 @@ ladder all consume the same bytes (spectral_check 21/0 re-confirms on this binar
 screen-pixel change in the whole wave is the INFO-page diagnostic line (§17.4); audio is invariant.
 
 ---
+
+## 18. P1 WAVE ADDENDUM (masterplan phases P1 + P1b; delivered on `feat/subtest-p1`)
+
+Scope: ratified masterplan v2 — research features R1-R9, F1 spectrum-during-sweep, and the
+owner-approved joy-features (P1b: ARP/SEQ walkers replacing their parked why-not rows).
+Version stays 0.3; dev identity FM-1_650; no tag/release/publish acts taken (mission law).
+Every claim below re-measures from committed files; the numbers land in §18.4 at delivery.
+
+### 18.1 Walkers (P1b) — doctrine
+
+Owner ruling (§6.3 of the masterplan record): joy-features wanted, scheduled AFTER core,
+riding existing machinery. Delivered exactly that shape:
+
+* **Constants**: `WK_SEQ_MS = 800` (six rungs ≈ 4.8 s descent), `WK_ARP_MS = 150`
+  (~2.1 s per 14-step figure cycle). Patterns come from the committed tables
+  (`LAD_RUNG` = {99,76,61,38,22,0} detents → 120.4/79.3/60.4/39.8/29.8/20.0 Hz, each
+  within the ratified 1.5% landing budget of its research target; `ARP_PAT` = octave/fifth
+  palindrome, cyclic, no adjacent duplicates) — generator-gated, single source of truth.
+* **Audio precedence (C5 strict)**: the automation writes ONLY `KN[0]/P[0]` — the same
+  glide-mediated channel a knob turn or band-anchor press uses. Every rung transition
+  therefore rides the portamento; nothing is ever stepped into the audio path, and zero
+  ISR surface was added (main-loop only). Measured landings off the rendered WAVs:
+  ≤ 0.11 % from table targets (probe suite §18.3).
+* **Priority / takeover laws (deterministic order)**: keys held > engine-stop or zone-drift
+  (with a 200 ms grace window covering dip + trigger latency, so arming from another zone
+  never self-cancels mid-swap) > dwell expiry. HOME disarms inside the global fade; a freq
+  -knob turn cancels; TONE AT / F1 edits cancel; re-press toggles off; ARP/SEQ pressed in
+  the same pass as HOME loses (HOME wins — no queued-EV_PLAY resurrection path).
+* **Semantics taste**: SEQ is ONE-SHOT — the descent ends HOLDING the bottom rung until
+  the owner acts (nothing is ever cut; P4 taste). ARP cycles until cancelled, holding the
+  last figure note. Arming from STOP posts EV_PLAY exactly once (it is never posted while
+  running, so it cannot stop a sounding engine); arming from another zone lands on SINE via
+  the existing pattern-knob dip machinery.
+* **LEDs**: the walk rides the RATIFIED sweep-chase lane verbatim (`idx = detent·27/127`,
+  clamped) — one resource, one master; the documented arbitration (chase is time-critical
+  motion, held-keys static affordance) is unchanged. Budget: 27 array writes/frame either
+  way; zero ISR-path pixels/LED writes; mono three-layer doctrine untouched (no RGB anywhere).
+* **Persistence interplay**: `KN[0]` churn resets the settle window, so the coalesced writer
+  persists nothing mid-walk and exactly once afterwards — by construction, not by luck.
+
+### 18.2 Spectrum-during-sweep (F1) — model, honesty, cost
+
+* **What it is**: an ANALYTIC bar spectrum driven by taps off the engine's OWN generated
+  signal — the published increment-derived frequency plus the smoothed envelope (`st_env`).
+  Two surfaces: the status rail REPLACES the progress gauge only while a SWEEP RUNS (the
+  tallest bar IS the position; stopped sweeps fall back to the ratified gauge — evolution
+  confined to the live moment), and the SWEEP-page glyph raises bars in front of the
+  trajectory ghost (curve and dot kept as the map; edge labels reseated clear).
+* **Honesty label**: both surfaces carry `WHAT WE SEND` on-panel; README and this register
+  disclose the model in plain words. It is never a room measurement and never implies one
+  (mission F1 law; voice-split: mechanism terms stay here, benefit words live upstream).
+* **Model**: 24 log-spaced bins (`SPEC_POS`), Q8 illustrative lobe (`SPEC_LOBE`: support
+  d ≤ 8, monotone non-increasing, zero from d = 9 — invariant-gated). Display gain ×4 with
+  an `hmax` cap, calibrated across THREE measured vision rounds: the published envelope
+  rides `pub_amp`'s scale (≈155 milli at the gentle default level, not the ≈310 raw
+  arithmetic suggests), so unboosted peak bars stood ~3 px on the 36 px rail — "legible to
+  nobody", twice, verbatim. An RTA's vertical axis auto-ranges too; the honesty lives in
+  WHAT WE SEND and in the pure-state inputs. The cap makes loud content saturate
+  meaningfully, never overflow (proof: env ≤ 1000 · hmax ≤ 56 · w·4 ≤ 1024 ⇒ 57.3 M « 2³²).
+* **Truncation history (kept as a lesson, guarded by tests)**: the first emission declared
+  `uint8_t` for a Q8 peak weight of 256 — one past range. The compiler truncated 256 → 0
+  with a warning nobody read; centre bars rendered at zero height and the SUN peak never
+  lit. `gen_tables --check` could not see it (both sides agreed on the INTENDED value); the
+  Python mirrors read generator ints. Fixed to `uint16_t`; `test_p1_features.py` now sweeps
+  EVERY emitted static table against its declared C type, closing the blind spot system-wide.
+* **Anim-off equivalence**: bar heights are a PURE function of published state (no animation
+  clock, no easing table enters the model) — proved on pixels, not asserted: settled-idle
+  glyph frames under ANIM ON vs OFF differ by max-abs-diff == 0 across the WHOLE frame
+  (speaker breathe phase included; the freeze-at-toggle is the ratified reduced-motion
+  behaviour). Mirrored by the suites.
+* **Tuple plumbing**: the redraw-throttle tuple gained the env quantum in previously FREE
+  bits 16-18 (collision-audited field-by-field; `StqTupleLayout` test guards the bit map —
+  an earlier draft had stacked it onto the progress nibble and review caught it pre-build).
+* **Cost census [E]** (estimated, host rig cannot measure device frame time — stated as such,
+  not upgraded to [H]): two call surfaces under the EXISTING throttles (rail redraw ≥ 50 ms;
+  glyph poll ≤ 100 ms) ⇒ ≤ 25 fps ceiling inherited; SPI blit geometry unchanged (same canvas
+  sizes as the gauges they augment); added work ≈ 27 canvas rects per redraw, CPU-side,
+  negligible against the blit-bound budget (~77 ms full screen at 12 MHz).
+
+### 18.3 Proof-methodology update — what the detector regime forced
+
+The external `glitch_detect` tool's STEP class fires ~1130 findings on the frozen,
+continuously-clean `hello.wav` ITSELF (its 256-frame block-mean heuristic aliases ordinary
+musical sine content — measured this wave, side by side with the P1 renders: hello 1130,
+walkers 660, BOTH step-only with zero JUMP/BLOCK/GAP/REPEAT/CLIP pipeline classes). Detector
+exit codes are therefore NOT admissible proof for these renders. The physics moved into
+`scripts/p1_probes.py` instead — three suites (walkers 19 checks, spectrum 5, polarity 13),
+every assertion calibrated from a diagnostic round against FFT truth. The road there is
+documented in-code because each failure taught something: autocorrelation pinned to the lag
+boundary on 20 Hz fundamentals; median-subtracted sign counting flickering on waveform
+plateaus (phantom 29-33 Hz on a verified-clean hold); hysteresis edge-counting quantizing at
+±3.1 Hz (too coarse for a 1.5 % budget); fixed measurement windows missing a dip bottom by
+1 ms (latency must never read as failure — search-based now); spectral ratios built on a
+wrong chain model replaced by MEASURED fingerprints (centroid ordering, HP-edge shares,
+sticky-corner, level-hold span). The final estimator (interpolated DFT, Hann aperture,
+zero-padded, log-parabolic refined) carries an IN-RUN synthetic selftest, so every result
+ships with its own calibration proof. Positive-delivery proofs complement the bounds: the
+polarity flip must leave an AM crossfade notch (measured 18 % of median vs 86.7 % control
+specificity) — a silent non-fire FAILS the suite instead of passing vacuously.
+
+### 18.4 Refreshed ladder numbers (delivery gate, 2026-12-24)
+
+* **Frozen contract (EXACT statement)**: host-rendered `hello.wav` sha256
+  `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` — **INVARIANT** across
+  every build in this wave (engine core, UI wave, walkers+spectrum, the F1 legibility fixes
+  including the uint16 table regen, and the delivery gate). No feature this wave touches the
+  hello-path audio; eight independent rebuilds agree bit-for-bit.
+* **Device package**: `build/subtest.fwsc` 612,263 B / 597.9 KiB, identity **FM-1_650**
+  (loader mark verified from the package bytes), sha256
+  `db63a36cc927a89f611796c300e9111d6486ae27a42c94ec7eab223611865d0f` (final gate).
+* **Budget deltas (real build-log line, attributed)**: `ok image 77452 B of 581564;
+  RAM .data+.bss 18704 B of 98304; pool 42240 B of 344064`. Vs the x-wave baseline
+  (74,916 / 18,672 / 42,240): **image +2,536 B** (P1 engine/UI/walker/spectrum code +
+  regenerated tables), **RAM +32 B** (`eng_t` polarity/band fields, walker state, `pub_wk`),
+  **pool UNCHANGED**. Asset-budget gate verdict: ok on all three.
+* **spectral_check**: 21 pass / 0 fail. **gen_tables --check**: OK (embedded tables current).
+* **Suites**: subtest 89 → **113 OK**; repo suite **113 OK** (untouched — footprint law).
+* **p1_probes on the FINAL renders**: walkers **19/19**, spectrum **5/5** (including the
+  anim-off whole-frame equivalence pair from the final-era archive), polarity **13/13**.
+* **Determinism chains** (multi-run byte-equality, house law): `z-p1_walkers` sha256
+  `d691d8ff8a0e4f325dc796be13986e2db353ac60d5eaea06c819badc79adf134` identical across
+  **3** renders (spanning every display-only edit); `z-p1_spectrum` sha256
+  `142c9ce946f833839e922b811a48abc97732d2ec03f70356b16694f916c89eb2` identical across
+  **5** renders (gain x1/x2/x4 + the uint16 regen + final); `z-p1_polarity` sha256
+  `6095e15e0c7009de1ccb77c73b2f3584d753934136c88ae7dfbeaf34e96293bc` identical across
+  **2** renders. `menu_tour`/`reactivity`: committed frames re-rendered on the final binary
+  prove 11 pixel-identical / 8 legitimate movers (§18.5).
+* **pxaudit** (27-frame gallery, sorted order): the react ladder values are IDENTICAL to the
+  x-wave baseline (3076 / 4132 / 6180 / 10188 / 6948 / 6948) — the speaker-proof sequence is
+  re-proved at pixel-class level; the full table ships in the PR body; the eight new frames
+  were audited alongside (range 1054-4132 LIT, all P-class dominant, palette-grey the known
+  W-304 outlier by design).
+* **Gallery delta**: 8 regenerated (classes: chip denominator /8→/12, TONE advice line,
+  INFO respace, palette quantisation — per-pair old-vs-new max-abs-diff measured: 239 or
+  214) + 8 added (`menu-polarity`, `menu-phase`, `menu-calib`, `menu-crawl`, `spectrum-rail`,
+  `sweep-glyph-live`, `seq-descent`, `noise-bands`) = **27 files / 320,693 B**. Vision
+  self-assessment of the additions: **8/8 ready, zero rejects** (critical review montage,
+  one round). Sources: final-binary renders from wiped directories (provenance isolated).
+
+### 18.5 The wrap-law incident (gallery audit → tour repair → permanent guard)
+
+The house gallery method (numpy max-abs-diff of every committed frame vs fresh renders)
+showed eight movers — but three of them (anim-off, dusk-sun, grid) differed by ~40 % of
+pixels, far beyond any expected class. Root cause hunt ran through two FALSE hypotheses
+(an encoder misroute; a scheduling race) before od-level byte inspection of the script ended
+it: `menu_tour.txt`'s middle section was written under EIGHT-page arithmetic ("one hop past
+INFO wraps to MAIN"), and C3 grew the table to TWELVE (INFO+1 = POLARITY). Shots P/Q/R
+silently captured guide pages while every later annotation coincidentally re-aligned — a bug
+class pixel diffs cannot name. Film-mode encoder-position logging plus a four-pulse
+micro-experiment proved input routing clean (host/app innocent). Repair: every multi-page
+move re-expressed as explicit single-detent hops (fold law: one detent = one intention),
+SIM-VERIFIED BEFORE APPLYING with a ui_nav-semantics simulator (0/25 shot mismatches,
+0 adjusts off their assumed page), then promoted to `TourNavigation` as a permanent mirror
+guard. The other five movers were legitimate (chip denominator /8→/12, TONE advice line,
+INFO respace, palette/gain classes) and regenerated from the final binary; eleven frames
+proved PIXEL-IDENTICAL and were kept untouched (regenerate-only-what-moved law).
+
+### 18.6 Owner-steer intake (received during P1; adopted AFTER core, never compromising it)
+
+Owner directive: adopt list A1-A9 lands AFTER the ratified core is complete and ladder-green;
+if scope pressure hits, CORE SHIPS and adopted-item status is reported honestly per item.
+Platform facts accepted as overseer-verified against fm-1-subcore `docs/API.md` + `app.c`:
+(F1) `app_audio` out-buffer interleaved L/R, 44.1 kHz, 256-frame halves (~5.8 ms), Q15
+add-to ±32767, DAC −6 dB under FS — channels MAY be written independently; (F2) contract is
+Q15/Q23-free (any "Q23"/"CS4344 24-bit" prose ignored; API.md rules); (F3) NO BLE MIDI on
+this platform (USB-MIDI class-compliant + TRS jack 31250 baud/2 kHz poll + `kit_midi.h`
+basics only — BLE attempted nowhere, promised nowhere); (F4) no stock 16-step sequencer
+exists to repurpose (this wave's P1b SEQ synthesizes its own sequencing ✓ shipped).
+
+| Item | Disposition | Design sketch recorded |
+|---|---|---|
+| A1 sweep freeze-on-rattle | ADOPTED — queued post-core | PLAY-key hold semantics refinement freezing the sweep at the rattle frequency with big readout; audit confirmed ZERO mid-sweep PLAY presses across all committed scripts ⇒ frozen-contract safe |
+| A2 polarity pulse | ADOPTED — queued | asymmetric 1-2 Hz fast-rise/slow-decay train complementing R1's sine method; needs burst-style envelope infra + detector/probe proof |
+| A3 phase-alignment instrumented | ADOPTED — queued (largest) | shared-generator second accumulator, continuous relative shift 0-360° in 1° steps (NOT an all-pass guess) + sample-accurate integer delay 0-50 ms shown in ms/m/ft (c = 343 m/s convention on-page); dual-channel per F1; deepest-null hunt UX; delay-line RAM ≈ 8.8 KB/channel vs ~300 KB pool headroom |
+| A4 CTA-2010-style bursts | ADOPTED — queued | Hann-windowed ~6.5-cycle preset family on the BURST page, adjustable rests; click-safe by construction; transients still proved through detectors/probes |
+| A5 safe-boot + output ceiling | ADOPTED — queued | boot-silence property VERIFIED BY CONSTRUCTION this wave: the persistence restore path writes only KN/P/UI state and never posts EV_PLAY — the engine starts STOPPED until explicit play; configurable max-output ceiling (dBFS) clamping every glide target, coherent with A7 caps and R9 warnings |
+| A6 room-mode calculator | ADOPTED — queued | pure offline integer-math page: f = c/2L axial modes for dialled L×W×H, wavelengths, quarter-wave cancellation distances, nearest band-anchor/key highlight; mirror-tested |
+| A7 subsonic mechanical sweep | ADOPTED — queued | 1-15 Hz soft-ramped sine/triangle BELOW the floor, hard-wired to the A5 ceiling + damage warning; cone-centering/surround-leak/portable-Fb guidance; inc = f·2³²/44100 exactness to be PROVED (small ints) |
+| A8 true pink noise | ADOPTED — queued | −3 dB/oct option sharing the filter infrastructure; implementation choice open (LFSR-shaped or biquad-filtered white); ships labeled honestly whichever method wins |
+| A9 crossover sandbox | CONDITIONAL — gated behind A3 landing cleanly, never blocking | complementary digital LR12/LR24/BW12, LP on L + HP on R, sweepable corner 40-200 Hz, audition points before programming external DSP/AVR |
+
+REJECTED-FOR-YOU (owner-decided; recorded so nobody rebuilds them): BLE MIDI anything (F3
+fiction); the 115 KB-framebuffer memory model (strip architecture + timing truth stands);
+"repurpose the stock sequencer" (F4 fiction); Q23 prose (F2); chromatic-note key mode +
+ISO 1/3-octave key relayout (backlogged candidates, NOT mid-P1 churn); YouTube-link
+citations anywhere public. Status obligation honoured: this PR delivers the CORE; all nine
+adopted items are queued with designs recorded above, none started on-platform beyond the
+verification notes (A5's boot-silence inspection is the sole exception, and it changed
+nothing — it documented what was already true).
+
+### 18.8 Honest-limitations register (this wave)
+
+* Rail-spectrum peak reads modest at panel scale (amber peak present, subtle in stills on
+  the 36 px rail; the glyph surface is the showcase) — accepted after three vision rounds;
+  further gain would compress level dynamics, which the cap already protects.
+* "Presets set edges; trim stays": band presets snap KNOB4 to the preset's edge; returning
+  to FULL does NOT yank the corner back. Documented on-page and visible in probe evidence
+  (`R.edges_stay_trim_stays`).
+* GLO backlight toggle: device-functional, host-inert BY NATURE OF THE RIG (host.c cannot
+  stub `fm1_led_bg` without touching the submodule — out of footprint).
+* Detector-regime caveat (§18.3) applies to any future renders judged with the external
+  glitch_detect STEP class.
+* Identity governance untouched: build/dev identity stays FM-1_650 per mission; the INFO
+  card's SUPPORT ID string shows the released v0.3 identity (FM-1_653). No tag acts taken.
+* F1 cost census is [E] (estimated), never [H]: the host rig cannot measure device frame
+  time; worst case bounded by unchanged SPI geometry + existing throttles.
+
+
 
 ## Identity-probe archive
 
