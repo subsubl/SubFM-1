@@ -27,8 +27,17 @@
  *   R1  frame governor: dirty-flag repaints, a millisecond floor between field
  *       redraws, bounded canvas ops; worst-case tick cost MEASURED by the
  *       GLISER_UI_PROBE host build (scripts/probe_gliser.py).
- *   R5  no persistence: zero storage calls in this file (scan-tested); the
- *       erase/silence gates are never exercised. Game state is RAM-only.
+ *   R5  persistence DISCHARGED (was: none): session parameters are stored
+ *       through the platform's OWN silence-gated writer -- settings_save()/
+ *       settings_load() only (scan-tested, confined to the GL-PERSIST block),
+ *       which routes through platform.c's area_save/area_load: magic+length+
+ *       CRC32 sector envelope, HEADER LAST (a cut save stays invalid), erase
+ *       gated by ag_erase_gate_wait() on spine-era bases (bounded, WDT-fed).
+ *       Main-loop only; dirty-flag + cooldown + whole-record dedupe honour
+ *       the wear doctrine ("save when nothing plays, not on every knob
+ *       step"). Boot refuses absent/foreign/corrupt/out-of-range records
+ *       WHOLE and falls back to the compiled defaults -- never a crash-boot.
+ *       Game state (boat, laps, wake) stays RAM-only by design.
  *   C5  every ISR-visible change glides: floor-guarded slews everywhere, no
  *       instantaneous swaps of rendered parameters (retrigger dips to zero).
  *   P2  shed honoured in shape where the spine exists (GLISER_SPINE): the master
@@ -59,6 +68,11 @@ static void gl_tick(uint32_t tick, uint32_t ofs);   /* defined in the AUDIO PATH
 #define LCD_IDLE app_idle                           /* MIDI in while the DMA runs */
 #define MIDI_RT_HOOK(st) clock_rt(st)               /* clock/transport as they arrive */
 #define CLOCK_TICK(tick, ofs) gl_tick((tick), (ofs)) /* the publisher hook, in the ISR */
+#if defined(GLISER_UI_PROBE) || defined(GLISER_DBG)
+#include <stdio.h>                                 /* host-measurement/debug builds only;
+                                                     * hoisted above GL-PERSIST so its DBG
+                                                     * lines compile wherever they sit */
+#endif
 #include "platform.c"
 #include "kit_clock.h"                              /* tempo, transport, ticks: the kit facility ridden */
 
@@ -156,6 +170,15 @@ static const uint32_t GL_SPR_ROWS[GL_SPR_H] = {
 #define GL_CELLS          15u     /* wake cells across the 240 px sea band (16 px each)  */
 #define GL_TEMPO_LO       60u
 #define GL_TEMPO_HI       180u
+/* Persisted-parameter ceilings: the knob clamps in gl_panel() and the
+ * GL-PERSIST record validator share THESE defines, so the writable range
+ * and the accepted range cannot drift apart (one source of truth). */
+#define GL_SEA_HI         4u    /* KNOB2 sea state 0..4        */
+#define GL_PAT_HI         2u    /* KNOB3 pattern  0..2         */
+#define GL_TRIM_HI        100u  /* KNOB4 lead trim 0..100 %    */
+#define GL_OCT_HI         4u    /* OCT+- biased shift 0..4     */
+#define GL_SKIN_HI        2u    /* SELECT water colour 0..2    */
+#define GL_MUTE_HI        4u    /* ALGORITHM lane-mute 0..4    */
 #define GL_NOTE_LO        24u     /* MIDI C1: the GL_INC window floor                    */
 #define GL_NOTE_HI        79u     /* MIDI G5: the GL_INC window ceiling                  */
 
@@ -294,20 +317,20 @@ static uint8_t gl_idle_ok;                          /* LCD_IDLE re-entry guard *
  * BTN_ENV: held = lead lane sustains (release ramp extended while held)
  * BTN_LFO: unused: modulation surfaces have no meaning in a 3-pattern POC instrument; reserved for a later wave
  * BTN_EDIT: unused: there is no editor in the POC; pattern selection lives on KNOB 3
- * BTN_GLO: tap tempo (kit clock_tap)
- * BTN_HOME: stop the transport and bring the boat back to the dock
- * BTN_SAVE: unused: POC ships without saves by design (TECHNICAL.md section 10); a save button would promise persistence that does not exist
+ * BTN_GLO: tap tempo (kit clock_tap; the tapped tempo joins the saved session)
+ * BTN_HOME: stop the transport and bring the boat back to the dock; docking arms an automatic session save WHEN SOMETHING CHANGED (gates still rule the write)
+ * BTN_SAVE: save the session -- arms a commit that lands at the next silence window; the SAVE lamp glows while queued and pulses ONLY when the record truly landed (GL-PERSIST block, TECHNICAL.md section 10)
  * BTN_ARP: unused: arpeggiator surfaces belong to a synth engine, not to the coupled-minimum proof
  * BTN_SEQ: unused: no sequencer editing in the POC; the three patterns are const tables
  * BTN_PLAY: transport start/stop (kit clock_toggle)
- * BTN_REC: unused: recording implies storage; deliberately out of scope this wave (see BTN_SAVE)
- * ENC_SELECT: palette cycle (three water skins, owner-brandable later)
- * ENC_ALGORITHM: lane-mute cycle (ALL -> kick -> hat -> bass -> lead -> ALL)
- * ENC_KNOB1: tempo 60..180 BPM (kit latches per beat: C5-safe)
- * ENC_KNOB2: sea state (shimmer rows + spray density)
- * ENC_KNOB3: pattern select (HARBOR / OPEN WATER / REGATTA density ladder)
- * ENC_KNOB4: lead lane trim (level 0..100%)
- * ENC_PRESETS: session preset cycle (CALM / RUN / REGATTA bundles: pattern+tempo+octave; RAM-only, no storage)
+ * BTN_REC: unused: recording would capture the PERFORMANCE itself (audio/takes); this wave persists session PARAMETERS only (BTN_SAVE) -- a recorder stays out of scope (see TECHNICAL.md section 10)
+ * ENC_SELECT: palette cycle (three water skins, owner-brandable later; the chosen skin joins the saved session)
+ * ENC_ALGORITHM: lane-mute cycle (ALL -> kick -> hat -> bass -> lead -> ALL; the mute state joins the saved session)
+ * ENC_KNOB1: tempo 60..180 BPM (kit latches per beat: C5-safe; persisted)
+ * ENC_KNOB2: sea state (shimmer rows + spray density; persisted)
+ * ENC_KNOB3: pattern select (HARBOR / OPEN WATER / REGATTA density ladder; persisted)
+ * ENC_KNOB4: lead lane trim (level 0..100%; persisted)
+ * ENC_PRESETS: session preset cycle (CALM / RUN / REGATTA bundles: pattern+tempo+octave; the bundles themselves stay in RAM, the parameters they set join the saved session)
  * KEYS F3..G5 (27): player lead-line notes, MIDI 53..79 one-to-one; each firing stamps the activity ring (the boat feels the player)
  * MASTER knob: platform volume (inherited; nothing to map)
  * MIDI-IN notes: same player path as the keys (folded into the 53..79 window); MIDI clock/START/STOP: kit_clock AUTO sync leads the same ticks the boat rides
@@ -528,12 +551,297 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
 
 AG_RESIDENT static void app_audio(int32_t *out, uint32_t n)
 {   /* the platform's contract, unchanged: fill n stereo frames. The transport
-     * runs FIRST (its ticks publish the activity buckets), then the mix. */
+     * runs FIRST (its ticks publish the activity buckets), then the mix.
+     * Stopped transport SILENCES: every voice is released through the same
+     * floor-guarded glides (C5-safe, no clicks), so a stop reaches true
+     * silence -- the precondition for the persistence wave's silence-gated
+     * writer (TECHNICAL.md section 10). Without this the lanes that were
+     * sounding at the stop edge would hold their level forever (measured:
+     * RMS pinned post-HOME), and the confirmed-silence gate could only ever
+     * expire into the platform's forced-erase escape. Idempotent per block;
+     * inlined here (no new symbol) so the residency set is untouched. */
     clock_audio(n);
+    if (!clk_run) {
+        uint32_t k;
+        for (k = 0; k < 4u; k++) {
+            gl_v[k].note = 0;
+            gl_v[k].pend_note = 0;
+            gl_v[k].dip = 0;
+            gl_v[k].amp_tgt = 0;
+        }
+    }
     gl_render(out, n);
 }
 
 /* ============================= AUDIO PATH END =============================== */
+
+/* ============================ GL-PERSIST BEGIN ==============================
+ * Session persistence (R5 discharged; the architecture lives in TECHNICAL.md
+ * section 10). The eight session parameters that make a setup recognisable --
+ * tempo, sea state, pattern, lead trim, octave bias, water colour, lane mute,
+ * FX toggle -- survive a power-off. The GAME state (boat cell, laps, wake
+ * trail) stays RAM-only by design: a saved session restores the SETUP, never
+ * the crossing, and the transport ALWAYS powers up halted (a restored session
+ * must not blast audio at boot).
+ *
+ * LAWS honoured here (absolute):
+ *  - NO direct flash calls from engine logic, anywhere in this file: writes
+ *    route through the platform's OWN sanctioned writers settings_save()/
+ *    settings_load() (scan-tested: those symbols appear ONLY inside these
+ *    markers; fl_erase4k/fl_write/st_read appear nowhere). On spine-era bases
+ *    settings_save -> platform.c area_save gives the culture for free:
+ *    [magic][length][crc32] sector envelope, HEADER LAST ("a cut save stays
+ *    invalid", platform.c:268), erase gated by ag_erase_gate_wait() (bounded
+ *    AG_SAVE_WAIT_MS, WDT-fed, counted-forced escape, platform.c:178-195).
+ *    The builder stamps the sector magic from app.json store_magic ("GLSR"),
+ *    so another firmware's data at the same sector is refused by magic
+ *    mismatch before any of the layers below run (store.h fork culture).
+ *  - Main-loop only: gl_persist_poll() rides app_main()'s cadence; the audio
+ *    ISR never touches storage; the LED confirm is deadline-driven HERE
+ *    (zero ISR-path pixels law).
+ *  - Silence gate (the write may only happen inside a confirmed-quiet
+ *    moment): engine-quiet (every voice released -- no note, amplitude, dip,
+ *    parked note or target level; the P2 fade done where the spine exists)
+ *    AND transport stopped AND, where audio_guarantee.h exists, the
+ *    platform's output_silent() (~300 ms CONFIRMED true silence on the
+ *    served output incl. tails, API.md:271-272). Stopped transport silences
+ *    the lanes (app_audio release-on-stop), so the window is REACHABLE
+ *    instead of degenerating into forced erases. Pre-spine bases carry the
+ *    engine-side gate alone -- documented dual-tree reality, not a gap.
+ *  - Wear doctrine (platform.c:235: "save when nothing plays, not on every
+ *    knob step"; sectors wear ~100k erases): dirty-flag armed by parameter
+ *    changes ONLY (never per-knob-tick writes), 2 s settle after the last
+ *    change (dinghy.c:586 precedent), whole-record signature dedupe (an
+ *    unchanged session never rewrites -- the DT autosave_sig economy studied
+ *    in DT-DEEP-STUDY.md section 4.2), a minimum gap between ANY two writes,
+ *    and bounded retries: a failed write backs off GL_SESS_RETRY_MS and gives
+ *    up the episode after GL_SESS_FAILS_MAX consecutive failures (DT
+ *    AS_RETRY precedent). A save that did not happen is NOT confirmed: no
+ *    LED pulse on failure.
+ *  - Refusal culture on boot (SubCore settings culture: magic-tagged records,
+ *    area_load/sector_load discipline, copy-before-fail): absent record,
+ *    foreign magic, bad length, platform CRC32 failure, schema-epoch
+ *    mismatch, inner-checksum failure, or ANY field outside its allow-list
+ *    range => the WHOLE record is refused and the compiled defaults stand.
+ *    Never a crash-boot, never a hang: one bounded sector read plus
+ *    fixed-size field checks, no loop over untrusted data beyond that.
+ *
+ * Schema v1 -- 11 bytes, versioned for forward compatibility:
+ *   [0]  ver  = GL_SESS_VER (1)          [1]  len  = GL_SESS_LEN (11)
+ *   [2]  tempo   60..GL_TEMPO_HI         [3]  sea    0..GL_SEA_HI
+ *   [4]  pat     0..GL_PAT_HI            [5]  trim   0..GL_TRIM_HI
+ *   [6]  oct     0..GL_OCT_HI            [7]  skin   0..GL_SKIN_HI
+ *   [8]  mute    0..GL_MUTE_HI           [9]  fx     0..1
+ *   [10] chk: CRC-8 (poly 0x07, tableless) over bytes [0..9]
+ * The platform envelope (magic/length/CRC32) wraps this on device; the inner
+ * epoch + checksum exist because the host's RAM storage verifies no CRC
+ * (tests/host.c) and because a schema bump must REFUSE old records loudly
+ * rather than misread them. A future schema refuses v1 records by epoch;
+ * v1 refuses everything else by len/checksum/ranges. The app suite mirrors
+ * this layout independently (apps/gliser/tests/test_gliser.py) and drift-
+ * guards every constant against THIS source.
+ */
+#define GL_SESS_VER         1u
+#define GL_SESS_LEN         11u
+#define GL_SESS_SETTLE_MS   2000u   /* quiet period after the last change   */
+#define GL_SESS_GAP_MS      2000u   /* min gap between ANY two writes       */
+#define GL_SESS_RETRY_MS    1000u   /* back-off after a failed write        */
+#define GL_SESS_FAILS_MAX   5u      /* consecutive failures -> drop episode */
+#define GL_LED_CONFIRM_MS   300u    /* solid SAVE-LED pulse on a commit     */
+
+static uint8_t gl_sess_buf[GL_SESS_LEN];  /* canonical mirror of the accepted record */
+static uint8_t gl_cand[GL_SESS_LEN];      /* encode target for the next attempt      */
+static uint8_t gl_sess_have;              /* a record is loaded/written this power-on */
+static uint8_t gl_sess_dirty;             /* parameters changed since the last write  */
+static uint8_t gl_sess_req;               /* SAVE/HOME armed a commit                  */
+static uint8_t gl_sess_fails;             /* consecutive failed-write counter          */
+static uint32_t gl_t_change;              /* fm1_ms of the last parameter change       */
+static uint32_t gl_t_written;             /* fm1_ms of the last successful write       */
+static uint32_t gl_t_retry;               /* fm1_ms before which a failure is not retried */
+static uint32_t gl_led_until;             /* SAVE-LED confirm-pulse deadline           */
+
+static void gl_mark_sess(void)            /* every parameter mutation funnels here */
+{
+    gl_sess_dirty = 1;
+    gl_t_change = fm1_ms;
+}
+
+static uint8_t gl_crc8(const uint8_t *p, uint32_t n)
+{   /* tableless CRC-8 poly 0x07 -- the platform's tableless-crc32 culture,
+     * one exponent smaller; event-time cost only (~88 iterations per encode) */
+    uint8_t c = 0;
+    uint32_t i, b;
+    for (i = 0; i < n; i++) {
+        c ^= p[i];
+        for (b = 0; b < 8u; b++)
+            c = (c & 0x80u) ? (uint8_t)((c << 1) ^ 0x07u) : (uint8_t)(c << 1);
+    }
+    return c;
+}
+
+static void gl_sess_encode(uint8_t *r)
+{   /* live state -> canonical record. Tempo is clamped into the record range
+     * on the way out (the kit allows 40..240; the session owns 60..180). */
+    uint32_t t = clk_tempo;
+    if (t < GL_TEMPO_LO) t = GL_TEMPO_LO;
+    if (t > GL_TEMPO_HI) t = GL_TEMPO_HI;
+    r[0] = (uint8_t)GL_SESS_VER;
+    r[1] = (uint8_t)GL_SESS_LEN;
+    r[2] = (uint8_t)t;
+    r[3] = gl_sea_state;
+    r[4] = gl_pat_sel;
+    r[5] = gl_lead_trim;
+    r[6] = gl_oct_shift;
+    r[7] = gl_palette;
+    r[8] = gl_mute;
+    r[9] = gl_fx_on ? 1u : 0u;
+    r[10] = gl_crc8(r, GL_SESS_LEN - 1u);
+}
+
+static int gl_sess_apply(const uint8_t *r)
+{   /* validate-then-apply (copy-before-fail culture: state mutates only
+     * after EVERY check passes). 0 = accepted, -1 = whole record refused. */
+    if (r[0] != (uint8_t)GL_SESS_VER) return -1;               /* schema epoch   */
+    if (r[1] != (uint8_t)GL_SESS_LEN) return -1;               /* truncated/extd */
+    if (r[10] != gl_crc8(r, GL_SESS_LEN - 1u)) return -1;      /* inner checksum */
+    if (r[2] < GL_TEMPO_LO || r[2] > GL_TEMPO_HI) return -1;   /* allow-lists:   */
+    if (r[3] > GL_SEA_HI)  return -1;
+    if (r[4] > GL_PAT_HI)  return -1;
+    if (r[5] > GL_TRIM_HI) return -1;
+    if (r[6] > GL_OCT_HI)  return -1;
+    if (r[7] > GL_SKIN_HI) return -1;
+    if (r[8] > GL_MUTE_HI) return -1;
+    if (r[9] > 1u)         return -1;
+    clk_tempo = r[2];
+    gl_sea_state = r[3];
+    gl_pat_sel = r[4];
+    gl_lead_trim = r[5];
+    gl_oct_shift = r[6];
+    gl_palette = r[7];
+    gl_mute = r[8];
+    gl_fx_on = r[9];
+    return 0;
+}
+
+static void gl_persist_boot(void)
+{   /* boot-time load, called from gl_boot() BEFORE the first paint so a
+     * restored session paints correctly. Any refusal leaves the compiled
+     * defaults standing (their static initialisers ARE the defaults). */
+    uint8_t r[GL_SESS_LEN];
+    uint32_t i;
+    gl_sess_have = 0; gl_sess_dirty = 0; gl_sess_req = 0; gl_sess_fails = 0;
+    gl_t_written = 0; gl_t_retry = 0; gl_led_until = 0;
+    if (settings_load(r, sizeof r)) return;    /* absent/foreign/corrupt: defaults */
+    if (gl_sess_apply(r)) return;              /* epoch/len/checksum/range refusal */
+    for (i = 0; i < GL_SESS_LEN; i++) gl_sess_buf[i] = r[i];
+    gl_sess_have = 1;
+}
+
+#if GLISER_SPINE
+#define GL_SILENT_OK() output_silent()   /* platform's word: ~300 ms confirmed */
+#else
+#define GL_SILENT_OK() 1                 /* pre-spine bases: the engine-side gate
+                                         * (quiet + stopped + settle) carries it alone */
+#endif
+
+static int gl_quiet(void)
+{   /* the engine's word (dinghy.c:292 quiet() shape, my own expression):
+     * nothing sounds, not even a release, dip, parked note, target level or
+     * P2 fade. gl_v[] is ISR-written and this is its FIRST main-loop reader:
+     * the volatile-qualified cast forces fresh loads every poll (no cached
+     * copies across the settings_save call boundary) WITHOUT touching the
+     * resident struct definition -- zero carve/residency impact. Aligned
+     * 32-bit/8-bit loads are atomic on this core (house RULES.md:38 premise,
+     * the dinghy.c voice[] precedent); a stale read can only DEFER the write
+     * one pass -- the poll repeats until every domain agrees. */
+    const volatile gl_voice_t *v;
+    uint32_t k;
+    for (k = 0; k < 4u; k++) {
+        v = &gl_v[k];
+        if (v->note || v->amp || v->dip || v->pend_note || v->amp_tgt) return 0;
+    }
+#if GLISER_SPINE
+    if (gl_shed_left) return 0;             /* the P2 fade is still running */
+#endif
+    return 1;
+}
+
+static void gl_persist_poll(void)
+{   /* main-loop persistence cadence: confirm-pulse deadline, queued-glow,
+     * then the gate chain. Every gate must agree before a single byte is
+     * erased -- the same "both words must agree" culture as dinghy.c:586. */
+    static uint8_t glow_driven;                  /* edge-triggered: the dim
+                                                    layer is written only on change */
+    uint8_t want = gl_sess_req ? 1u : 0u;
+    if (want != glow_driven) {
+        glow_driven = want;
+        fm1_led_key_glow(BTN_SAVE, want);        /* queued = dim layer */
+    }
+    if (gl_led_until && fm1_ms >= gl_led_until) {
+        gl_led_until = 0;
+        fm1_led_key(BTN_SAVE, 0);                     /* pulse ends */
+    }
+    if (!gl_sess_req) return;
+    if (fm1_ms < gl_t_retry) return;                  /* bounded retry back-off */
+    if (clk_run) return;                              /* the tune may still sound */
+    if (!gl_quiet()) return;                          /* engine's word */
+    if (!GL_SILENT_OK()) return;                      /* platform's word (spine era) */
+    if (fm1_ms - gl_t_change < GL_SESS_SETTLE_MS) return;      /* settle after change */
+    if (gl_sess_have && fm1_ms - gl_t_written < GL_SESS_GAP_MS) return; /* wear throttle */
+    gl_sess_encode(gl_cand);
+    if (gl_sess_have) {                               /* signature dedupe: an
+                                                         unchanged session never rewrites */
+        uint32_t i, same = 1;
+        for (i = 0; i < GL_SESS_LEN; i++)
+            if (gl_cand[i] != gl_sess_buf[i]) { same = 0; break; }
+        if (same) {
+            /* already stored -- confirm (truthfully: the record IS in flash /
+             * RAM), burn no erase, move no wear timestamp */
+            gl_sess_req = 0; gl_sess_dirty = 0;
+            gl_led_until = fm1_ms + GL_LED_CONFIRM_MS;
+            fm1_led_key(BTN_SAVE, 1);
+            return;
+        }
+    }
+    if (settings_save(gl_cand, GL_SESS_LEN)) {
+        /* the write failed (worn/absent flash): back off, bounded episodes,
+         * and NEVER confirm a save that did not happen */
+        if (++gl_sess_fails >= GL_SESS_FAILS_MAX) { gl_sess_req = 0; gl_sess_dirty = 0; }
+        else gl_t_retry = fm1_ms + GL_SESS_RETRY_MS;
+        return;
+    }
+    /* read-back verification (the Dungeon-Tracker dossier section 4.3 calls it
+     * cheap -- adopt): re-read the sector and compare, so a write-protected or
+     * failing part can never report SAVED. A mismatch counts as a failure. */
+    {
+        uint8_t rb[GL_SESS_LEN];
+        uint32_t i, same = 1;
+        if (settings_load(rb, sizeof rb)) same = 0;
+        else
+            for (i = 0; i < GL_SESS_LEN; i++)
+                if (rb[i] != gl_cand[i]) { same = 0; break; }
+        if (!same) {
+            if (++gl_sess_fails >= GL_SESS_FAILS_MAX) { gl_sess_req = 0; gl_sess_dirty = 0; }
+            else gl_t_retry = fm1_ms + GL_SESS_RETRY_MS;
+            return;
+        }
+    }
+    {
+        uint32_t i;
+        for (i = 0; i < GL_SESS_LEN; i++) gl_sess_buf[i] = gl_cand[i];
+    }
+    gl_sess_have = 1;
+    gl_sess_req = 0;
+    gl_sess_dirty = 0;
+    gl_sess_fails = 0;
+    gl_t_written = fm1_ms;
+    gl_led_until = fm1_ms + GL_LED_CONFIRM_MS;
+    fm1_led_key(BTN_SAVE, 1);                         /* confirm pulse begins */
+#ifdef GLISER_DBG
+    fprintf(stderr, "DBG PERSIST saved %lu ms\n", (unsigned long)fm1_ms);
+#endif
+}
+/* ============================= GL-PERSIST END ================================ */
 
 /* ============================ main-loop domain ============================== */
 /* Everything here is derived from consumed buckets; the only wall-clock reads
@@ -712,10 +1020,8 @@ static void gl_draw_about(void)
  * Dirty flags + a millisecond floor between field redraws + bounded ops. Under
  * GLISER_UI_PROBE (host-measurement builds only, scripts/probe_gliser.py) the
  * whole pass is timed and reported per frame; device builds and normal host
- * renders compile the timing out entirely. */
-#if defined(GLISER_UI_PROBE) || defined(GLISER_DBG)
-#include <stdio.h>
-#endif
+ * renders compile the timing out entirely. (stdio.h for the DBG traces was
+ * hoisted above GL-PERSIST at the top of the file.) */
 #if defined(GLISER_UI_PROBE)
 #include <time.h>
 long gl_probe_now_ns(void);
@@ -790,42 +1096,50 @@ static void gl_panel(void)
         if (t > (int32_t)GL_TEMPO_HI) t = GL_TEMPO_HI;
         clk_tempo = (uint32_t)t;                    /* kit latches per beat: C5-safe */
         gl_mark_hud();
+        gl_mark_sess();                             /* persisted: tempo */
     }
     if ((d = fm1_enc_take(ENC_KNOB2)) != 0) {
         int32_t s = (int32_t)gl_sea_state + d;
         if (s < 0) s = 0;
-        if (s > 4) s = 4;
+        if (s > (int32_t)GL_SEA_HI) s = (int32_t)GL_SEA_HI;
         gl_sea_state = (uint8_t)s;
         gl_mark_field();
+        gl_mark_sess();                             /* persisted: sea state */
     }
     if ((d = fm1_enc_take(ENC_KNOB3)) != 0) {
         int32_t p = (int32_t)gl_pat_sel + (d > 0 ? 1 : -1);
-        if (p < 0) p = 2;
-        if (p > 2) p = 0;
+        if (p < 0) p = (int32_t)GL_PAT_HI;
+        if (p > (int32_t)GL_PAT_HI) p = 0;
         gl_pat_sel = (uint8_t)p;
         gl_mark_hud();
+        gl_mark_sess();                             /* persisted: pattern */
     }
     if ((d = fm1_enc_take(ENC_KNOB4)) != 0) {
         int32_t tr = (int32_t)gl_lead_trim + d * 5;
         if (tr < 0) tr = 0;
-        if (tr > 100) tr = 100;
+        if (tr > (int32_t)GL_TRIM_HI) tr = (int32_t)GL_TRIM_HI;
         gl_lead_trim = (uint8_t)tr;
         gl_mark_hud();
+        gl_mark_sess();                             /* persisted: lead trim */
     }
     if ((d = fm1_enc_take(ENC_SELECT)) != 0) {
-        gl_palette = (uint8_t)((gl_palette + (d > 0 ? 1u : 2u)) % 3u);
+        gl_palette = (uint8_t)((gl_palette + (d > 0 ? 1u : 2u)) % (GL_SKIN_HI + 1u));
         gl_paint_sky();                             /* skins repaint the statics */
         gl_mark_field();
+        gl_mark_sess();                             /* persisted: water colour */
     }
     if ((d = fm1_enc_take(ENC_ALGORITHM)) != 0) {
         /* mute cycle over five states: ALL -> kick -> hat -> bass -> lead -> ALL */
-        int32_t m = ((int32_t)gl_mute + d) % 5;
-        if (m < 0) m += 5;
+        int32_t m = ((int32_t)gl_mute + d) % (int32_t)(GL_MUTE_HI + 1u);
+        if (m < 0) m += (int32_t)(GL_MUTE_HI + 1u);
         gl_mute = (uint8_t)m;
         gl_mark_hud();
+        gl_mark_sess();                             /* persisted: lane mute */
     }
     if ((d = fm1_enc_take(ENC_PRESETS)) != 0) {
-        /* RAM-only session bundles: pattern + tempo + octave (no storage) */
+        /* RAM-only session bundles: pattern + tempo + octave. The bundles
+         * themselves live in RAM; the parameters they set join the saved
+         * session like any other change. */
         static const uint8_t PRE_SET[3][3] = {
             { 0, 96, 1 },                           /* CALM:    harbor, 96 BPM, -1 oct */
             { 1, 120, 2 },                          /* RUN:     open water, 120 BPM */
@@ -839,6 +1153,7 @@ static void gl_panel(void)
         clk_tempo = PRE_SET[gl_preset][1];
         gl_oct_shift = PRE_SET[gl_preset][2];
         gl_mark_hud();
+        gl_mark_sess();                             /* persisted: bundle parameters */
     }
     /* buttons */
     if (pressed & (1u << BTN_PLAY)) { clock_toggle(); gl_mark_hud(); }
@@ -848,12 +1163,25 @@ static void gl_panel(void)
         gl_wake_i = 0;
         for (uint32_t i = 0; i < GL_WAKE_N; i++) gl_wake[i] = 0xFF;
         gl_mark_field(); gl_mark_hud();
+        /* secondary trigger (TECHNICAL.md section 10): docking is the natural
+         * end of a session, so arm an automatic save WHEN SOMETHING CHANGED.
+         * The usual gates still rule the write: silence, settle, gap throttle
+         * and signature dedupe keep it inside the wear doctrine. */
+        if (gl_sess_dirty) gl_sess_req = 1;
     }
-    if (pressed & (1u << BTN_GLO)) { clock_tap(); gl_mark_hud(); }
-    if (pressed & (1u << BTN_FX)) { gl_fx_on ^= 1u; gl_mark_field(); }
+    if (pressed & (1u << BTN_GLO)) { clock_tap(); gl_mark_hud(); gl_mark_sess(); }
+    if (pressed & (1u << BTN_FX)) { gl_fx_on ^= 1u; gl_mark_field(); gl_mark_sess(); }
     if (pressed & (1u << BTN_SEL)) { gl_hud_page = (uint8_t)(gl_hud_page ^ 1u); gl_mark_hud(); }
-    if (pressed & (1u << BTN_OCT_DOWN) && gl_oct_shift > 0u) gl_oct_shift--;
-    if (pressed & (1u << BTN_OCT_UP) && gl_oct_shift < 4u) gl_oct_shift++;
+    if (pressed & (1u << BTN_OCT_DOWN) && gl_oct_shift > 0u) { gl_oct_shift--; gl_mark_sess(); }
+    if (pressed & (1u << BTN_OCT_UP) && gl_oct_shift < (uint8_t)GL_OCT_HI) { gl_oct_shift++; gl_mark_sess(); }
+    if (pressed & (1u << BTN_SAVE)) {
+        /* the SAVE button arms an explicit commit. The write itself still
+         * waits for the silence gates (never mid-tune) and the LED answers
+         * with a pulse ONLY when the record truly landed -- a queued save
+         * shows the dim layer while it waits. */
+        gl_sess_req = 1;
+        gl_sess_fails = 0;                          /* a fresh intent: new retry budget */
+    }
     /* holds */
     gl_sustain = (fm1_in.buttons & (1u << BTN_ENV)) ? 1u : 0u;
     /* MIDI-IN: notes join the player path; clock/transport arrive via the kit hook */
@@ -937,13 +1265,16 @@ static void gl_consume(void)
 /* ============================ boot + main =================================== */
 static void gl_boot(void)
 {
+    gl_persist_boot();                              /* FIRST: a valid record overwrites the
+                                                     * compiled defaults before anything paints;
+                                                     * any refusal leaves them standing */
     lcd_fill(0, 0, 240, 240, GLC_BG);
     gl_paint_sky();
     lcd_fill(0, 96, 240, 64, GLC_SEA_DEEP);
     gl_draw_sea(0);
     for (uint32_t i = 0; i < GL_WAKE_N; i++) gl_wake[i] = 0xFF;
     gl_draw_hud();
-    clk_tempo = 120;                                /* OPEN WATER default tempo */
+    if (!gl_sess_have) clk_tempo = 120;             /* OPEN WATER default tempo, unless restored */
 }
 
 static void app_main(void)
@@ -955,6 +1286,8 @@ static void app_main(void)
         gl_idle_ok = 0;
         gl_panel();
         gl_consume();
+        gl_persist_poll();                          /* session persistence: gates + commit + LED
+                                                     * confirm deadline (main-loop domain only) */
         gl_idle_ok = 1;                             /* MIDI may be serviced during our DMA */
         gl_draw();
         gl_idle_ok = 0;

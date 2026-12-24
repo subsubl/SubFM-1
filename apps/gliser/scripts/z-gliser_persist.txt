@@ -1,0 +1,19 @@
+# GLISER persistence-gating probe script (host side, '<ms>' prefixes required).
+# Exercises the silence-gated writer discipline of the GL-PERSIST block:
+#   300  PLAY              transport running
+#   600  SAVE              armed WHILE PLAYING -> gates must hold (no erase mid-tune)
+#   1500 stop              release-on-stop silences the lanes -> quiet window opens
+#   ~2000 write #1         settle floor (2 s after last change, t_change=0 here)
+#   2600 KNOB1 tempo       session dirty again (t_change=2600)
+#   2900 SAVE              settle+gap defer write #2 to ~4600
+#   5000 SAVE              NOTHING CHANGED since #2 -> signature dedupe:
+#                          NO third erase; the lamp still confirms (record IS stored)
+#   7400 end               (dedupe resolution lands ~6600 = write#2 + gap)
+0 shot
+300 btn 12
+600 btn 9
+1500 btn 12
+2600 enc 2 1
+2900 btn 9
+5000 btn 9
+7400 end

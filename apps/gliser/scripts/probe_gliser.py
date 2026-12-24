@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""probe_gliser.py -- the GO-B coupled-core proof driver (host side).
+"""probe_gliser.py -- the coupled-core proof driver (host side).
 
-Three witnesses, one script (acceptance evidence A):
+Four witnesses, one engine source (acceptance evidence A):
 
   1. DETERMINISM DOUBLE-RUN: the engine is built once and run twice over the
      SAME probe script; every output (WAV + every PPM screen) is sha256'd and
      the two runs must be byte-identical. Same input -> same bytes, no clock,
      no RNG, no heap-order leakage (R3's behavioural witness).
+     ISOLATION MECHANISM (persistence wave): the host fake-FM-1 keeps ALL
+     storage in process-local RAM (tests/host.c: `host_set`/`host_blob`/
+     `host_slot`, zero-initialised), so every run boots against a KNOWN BLANK
+     SLATE by construction -- persisted state cannot leak between the two
+     runs. Additionally, the determinism script itself contains no SAVE/HOME
+     surface (asserted below), so witness 1-3 renders are persistence-neutral
+     even within a single run.
   2. COUPLED-CORE ADVANCE: an instrumented build (-DGLISER_DBG) prints one line
      per consumed beat bucket; the driver tabulates beat -> boat cell over the
      whole run and checks monotone advance coupled to the musical grid
@@ -16,10 +23,16 @@ Three witnesses, one script (acceptance evidence A):
      (CLOCK_MONOTONIC) and reports max/mean/p99 microseconds -- the bounded
      per-tick work witness (R1). Host-measured numbers; device extrapolation
      is labelled [H] in the report, never invented here.
+  4. PERSISTENCE GATING (scripts/z-gliser_persist.txt): SAVE pressed WHILE
+     PLAYING must not land (silence gates hold); the first write respects the
+     2 s settle floor; a second change+SAVE respects settle AND the inter-write
+     gap; a third SAVE with nothing changed exercises signature DEDUPE -- no
+     erase, yet the SAVE lamp still confirms (the record IS stored). The film
+     log witnesses the LED-confirm pulses (BTN_SAVE bit) main-loop-gated only.
 
 Run:  python3 scripts/probe_gliser.py          (from apps/gliser/, or anywhere)
 Requires: cc, the SubCore pin at ../../firmware/subcore (or $GLISER_SUBCORE),
-python3 stdlib only. Exit 0 iff all three witnesses pass.
+python3 stdlib only. Exit 0 iff all four witnesses pass.
 """
 import hashlib
 import os
@@ -58,16 +71,37 @@ def build(extra_flags, out):
     return out
 
 
-def run(binary, script, outdir, prefix):
+def run(binary, script, outdir, prefix, fps=None):
     outdir.mkdir(parents=True, exist_ok=True)
     for old in outdir.glob(prefix + "*"):
         old.unlink()
-    r = sh([str(binary), str(outdir / prefix), str(script)], cwd=str(outdir), timeout=300)
+    cmd = [str(binary), str(outdir / prefix), str(script)]
+    if fps is not None:
+        cmd.append(str(fps))          # frame_fps -> film log (-log.txt) witness
+    r = sh(cmd, cwd=str(outdir), timeout=300)
     return sorted(p.name for p in outdir.iterdir()), r
 
 
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def fm1_btn_save_id() -> int:
+    """Derive BTN_SAVE from the SubCore pin's platform.c (the FM-1/non-SMK37
+    enum branch) instead of hardcoding: the LED-bit witness must follow the
+    platform's own numbering if it ever moves."""
+    t = (SUBCORE / "firmware" / "src" / "platform.c").read_text()
+    in_smk = False
+    for line in t.splitlines():
+        if "#if BOARD_SMK37" in line:
+            in_smk = True
+        elif "#else" in line and in_smk:
+            in_smk = False
+        elif not in_smk:
+            m = re.search(r"\bBTN_SAVE\s*=\s*(\d+)", line)
+            if m:
+                return int(m.group(1))
+    raise SystemExit("BTN_SAVE not found in the FM-1 enum branch of platform.c")
 
 
 def boat_x(ppm_path):
@@ -149,6 +183,77 @@ def main():
               f"max={msum.group(2) if msum else max(us)}us "
               f"mean={msum.group(3) if msum else sum(us)//len(us)}us p99={p99}us")
         ok &= bool(msum)
+
+    # ---- witness 4: persistence gating + dedupe + LED confirm ----------------
+    # Script z-gliser_persist.txt: SAVE@600 WHILE PLAYING (must not land),
+    # stop@1500, settle floor puts write #1 at 2000; KNOB@2600 + SAVE@2900 put
+    # write #2 at 4600 (settle AND gap); SAVE@5000 with nothing changed must
+    # DEDUPE -- no third erase, yet the lamp still confirms (record IS stored).
+    pscript = HERE / "z-gliser_persist.txt"
+    _, rp = run(dbg, pscript, BUILD / "persist", "gliser-persist", fps=30)
+    saves = [int(m.group(1)) for m in
+             re.finditer(r"DBG PERSIST saved (\d+) ms", rp.stderr)]
+    # isolation claim, asserted not assumed: the determinism script carries no
+    # SAVE/HOME surface, so witnesses 1-3 renders are persistence-neutral even
+    # within a single run (host storage is process-local RAM regardless).
+    det = script.read_text()
+    iso_ok = not re.search(r"^\s*\d+\s+btn\s+(8|9)\b", det, re.M)
+    # film log: SAVE-LED (derived id) ON intervals == confirm pulses
+    save_id = fm1_btn_save_id()
+    logp = BUILD / "persist" / "gliser-persist-log.txt"
+    pulses, on_at = [], None
+    if logp.exists():
+        for line in logp.read_text().splitlines():
+            f = line.split()
+            if len(f) < 4:
+                continue
+            ms = int(f[0])
+            bit = (int(f[3]) >> save_id) & 1
+            if bit and on_at is None:
+                on_at = ms
+            elif not bit and on_at is not None:
+                pulses.append((on_at, ms))
+                on_at = None
+    w4 = []
+    w4.append(("writes == [2000, 4600]", saves == [2000, 4600]))
+    w4.append(("no mid-tune write (settle+stop gates held)",
+               bool(saves) and saves[0] >= 2000 and saves[0] > 1500))
+    w4.append(("dedupe: third SAVE produced NO third write", len(saves) == 2))
+    w4.append(("confirm pulses == 3 (write, write, dedupe-confirm)",
+               len(pulses) == 3))
+    if len(pulses) == 3:
+        w4.append(("pulse widths ~300ms (+-frame quantisation)",
+                   all(230 <= (b - a) <= 430 for a, b in pulses)))
+        w4.append(("pulse anchors near resolutions",
+                   1950 <= pulses[0][0] <= 2150 and 4550 <= pulses[1][0] <= 4750
+                   and 6500 <= pulses[2][0] <= 6850))
+    else:
+        w4.append(("pulse widths ~300ms (+-frame quantisation)", False))
+        w4.append(("pulse anchors near resolutions", False))
+    w4.append(("determinism script is persistence-neutral (no btn 8/9)", iso_ok))
+    # release-on-stop makes the silence window REACHABLE: post-stop tail silent
+    import wave as _wave
+    import array as _array
+    wavp = BUILD / "persist" / "gliser-persist.wav"
+    tail_rms = None
+    if wavp.exists():
+        wv = _wave.open(str(wavp))
+        sr = wv.getframerate()
+        pcm = _array.array("h")
+        pcm.frombytes(wv.readframes(wv.getnframes()))
+        wv.close()
+        f0, f1 = int(1.6 * sr), int(1.9 * sr)
+        seg = pcm[2 * f0:2 * f1][::2]     # L channel, 1.6-1.9 s (stereo => x2)
+        tail_rms = (sum(x * x for x in seg) / max(1, len(seg))) ** 0.5 if seg else None
+    w4.append(("post-stop tail silent (RMS < 1)", tail_rms is not None and tail_rms < 1.0))
+    print(f"[4] persistence gating: writes={saves} (settle+gap honoured, "
+          f"mid-tune SAVE withheld), dedupe confirmed (3rd SAVE -> no write), "
+          f"LED pulses={[(a, b - a) for a, b in pulses]} (save id {save_id}), "
+          f"tail RMS={tail_rms if tail_rms is None else round(tail_rms, 3)}")
+    for name, passed in w4:
+        if not passed:
+            print(f"    WITNESS-4 FAIL: {name}")
+        ok &= passed
 
     print("PROBE:", "ALL WITNESSES PASS" if ok else "FAILURES PRESENT")
     return 0 if ok else 1
