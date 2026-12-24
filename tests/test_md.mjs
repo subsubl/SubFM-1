@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Unit tests for site/js/md.js — the hand-rolled sanitising markdown renderer
+// Unit tests for web/shared/md-core.mjs — the hand-rolled sanitising markdown renderer
 // used by the app-detail "Play settings / docs" panels. Run with:
 //   node --test tests/*.test.mjs        (or: node --test tests/test_md.mjs)
 //
@@ -9,7 +9,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { renderMarkdown, safeUrl, toGithubBrowse } from "../site/js/md.js";
+// Module moved to web/shared/md-core.mjs in the Nuxt 4 migration (site/js/
+// retired with the hand-made hub); assertions below are UNCHANGED.
+import { renderMarkdown, safeUrl, toGithubBrowse } from "../web/shared/md-core.mjs";
 
 const RAW_BASE = "https://raw.githubusercontent.com/subsubl/SubFM-1/twoop-v0.1/apps/twoop/README.md";
 
