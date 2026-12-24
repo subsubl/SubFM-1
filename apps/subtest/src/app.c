@@ -2536,6 +2536,13 @@ static void st_draw_context(uint32_t zone, uint32_t k4, uint32_t semi, uint32_t 
     line[0] = 0;
     if (state & 8u) {
         scat(line, "MIDI PITCH");
+    } else if ((pub_wk >> 8) == 1u) {
+        /* ITEM-0 vision round 2: name the descent in words -- the triangle alone was
+         * judged easy to miss. Static per-arm text (the rung cadence lives in the
+         * readout + rail rungs), so the ctx gate below keys on ARM state, not steps. */
+        scat(line, "SEQ DESCENDING");
+    } else if ((pub_wk >> 8) == 2u) {
+        scat(line, "ARP FIGURE");
     } else if (zone == Z_SWEEP) {
         uint32_t d127 = sweep_d127(k4);
         scat(line, "DUR ");
@@ -2591,13 +2598,19 @@ static void st_draw_context(uint32_t zone, uint32_t k4, uint32_t semi, uint32_t 
  * "unlabeled placeholders" — four identical faint bars that said nothing. Replaced by live,
  * zone-meaningful content: ONE gauge family, five meanings, each answering "what is happening
  * NOW" for the voice that is playing:
- *   SINE  : band position across 20..200 Hz (linear scale, landmark ticks at 50/100 Hz)
+ *   SINE  : band position across 20..200 Hz on the LOG scale the KNOB1 ladder traverses
+ *           (ITEM-0 adoption wave: the handle used to ride a LINEAR frequency mapping, which
+ *           read as inconsistent beside the printed 20/50/100/200 row and the log ladder the
+ *           knob itself walks — vision review scored the frame 6/10 on exactly this. The
+ *           landmark ticks 50/100 now sit at their true log positions; while the SEQ drop
+ *           ladder walks, six rung ticks + a direction arrow mark the descent as a ladder)
  *   SWEEP : sweep progress through the decade (live pub_sw — the ISR's exact counter)
  *   BURST : cycle counter n/N as segmented bars (live pub_bu — phase wraps, exact)
  *   NOISE : corner position across the 100x span — linear-in-knob IS log-in-corner here
  *           because the NBW table is log-spaced, so the bar tells the truth about spectrum
  *   IMD   : the probe's fixed 4:1 balance made visible (LO 80 % / HI 20 % bars)
- * Redraw gates extend the MAIN-body gating (page-aware): zone / k4 / fx / pub_sw / pub_bu. */
+ * Redraw gates extend the MAIN-body gating (page-aware): zone / k4 / fx / pub_sw / pub_bu
+ * / walker-state (bit 19 of the stq tuple: arm/disarm edges without an fx change). */
 static void st_edge_label(const char *s, int32_t x, int32_t y)
 {
     cv_text(x, y, &FONT_S, s, st_tok(ST_MID));               /* lifted one gray step (r1) */
@@ -2611,6 +2624,59 @@ static void st_gauge_bar(int32_t x, int32_t y, int32_t w, uint32_t pos_milli)
     if (mx > x + w - 3)
         mx = x + w - 3;
     cv_rect(mx, y - 2, 3, 10, st_tok(ST_MAGENTA));           /* the marker: active thing = magenta */
+}
+/* ITEM-0 (adoption wave): the SINE gauge is a LOG-POSITION gauge — the same scale the
+ * KNOB1 ladder traverses, so equal detents are equal handle steps and the handle agrees
+ * with the readout under the log reading the printed 20/50/100/200 row invites (vision
+ * review 6/10: a linear handle read as "wrong place" next to a log-looking scale).
+ * Integer inverse of the LADDER table: bracketing-rung scan + rounded Q8 lerp, UI rate
+ * only (precedent: st_spec_centre's 24-iteration scan). Overflow audit: (i*256+fr) <=
+ * 127*256+255 = 32767; *1000 = 32,767,000 < 2^32; divisor 32512 = 127*256 exact.
+ * Mirror-proved in tests/test_adopt_features.py (monotone, endpoints, 60.8 Hz -> 482). */
+static uint32_t st_fx_to_pos_milli(uint32_t fx_x10)
+{
+    uint32_t i, fr, j;
+    if (fx_x10 <= LADDER[0]) return 0u;
+    if (fx_x10 >= LADDER[127]) return 1000u;
+    for (i = 0; i < 126u; i++)
+        if (fx_x10 < LADDER[i + 1u]) break;
+    {
+        uint32_t span = LADDER[i + 1u] - LADDER[i];          /* strictly increasing: span >= 1 */
+        fr = span ? ((fx_x10 - LADDER[i]) * 256u + span / 2u) / span : 0u;
+        if (fr > 255u) fr = 255u;
+        j = (i * 256u + fr) * 1000u;
+        return j / 32512u;
+    }
+}
+/* ITEM-0: the SEQ drop-ladder reads as a LADDER — six rung ticks at the log positions of
+ * the committed LAD_RUNG landings plus a direction cue at the track's low end. VISION
+ * ROUND 2 (defects fixed): (1) the UPCOMING rungs — the descent's destination side, below
+ * the sounding frequency — burn SUN while visited rungs recede to a dim amber echo; the
+ * first cut lit VISITED rungs bright and reviewers read those trailing bars as stray
+ * target markers competing with the live handle. (2) the direction cue grew from a thin
+ * 2-segment "<" (read as decoration) to a filled triangle pointing AT 20 Hz, the
+ * descent's terminus. ARP walks the same rungs as a figure (no single travel direction)
+ * -> rungs without the triangle. Pure function of published state (fx + caller's mode
+ * flag): anim-off equivalence by construction, redraw gated by the wk-state term (bit
+ * 19) added to the rail tuple. */
+static void st_draw_seq_rungs(uint32_t fx_x10, uint8_t arrow)
+{
+    uint32_t j;
+    int32_t x, i, hh;
+    for (j = 0; j < 6u; j++) {
+        uint32_t fxj = LADDER[LAD_RUNG[j]];
+        x = 36 + (int32_t)(168u * st_fx_to_pos_milli(fxj) / 1000u);
+        cv_rect(x - 1, 17, 2, 12, fxj < fx_x10 ? st_tok(ST_SUN)
+                                               : st_mix(st_tok(ST_SUN), st_tok(ST_BG), 55, 100));
+    }
+    if (!arrow)
+        return;
+    /* filled triangle, integer column stack (no floats): apex x23/y23, base x33 spanning
+     * y18..28; clear of the track box (x36) and of the "20" label row above */
+    for (i = 0; i <= 10; i++) {
+        hh = i * 5 / 10;                              /* 0..5 half-height, grows rightward */
+        cv_rect(23 + i, 23 - hh, 1, 2 * hh + 1, st_tok(ST_SUN));
+    }
 }
 /* ---- F1 spectrum-during-sweep: the ANALYTIC model of what the engine outputs ----
  * Mission honesty law, on-panel and here: bars are driven by taps OFF THE ENGINE'S OWN
@@ -2713,7 +2779,7 @@ static void st_draw_status(uint32_t zone, uint32_t k4)
     } else {
         uint32_t pos;
         const char *lo_s, *hi_s;
-        if (zone == Z_SINE)       { pos = (st_fx_now() - 200u) * 1000u / 1800u; lo_s = "20"; hi_s = "200"; }
+        if (zone == Z_SINE)       { pos = st_fx_to_pos_milli(st_fx_now());      lo_s = "20"; hi_s = "200"; }
         else if (zone == Z_SWEEP) { pos = pub_sw;                                lo_s = "20"; hi_s = "200"; }
         else                     { pos = k4 * 1000u / 127u;                     lo_s = "30"; hi_s = "3 kHz"; }
         if (pos > 1000u)
@@ -2724,12 +2790,21 @@ static void st_draw_status(uint32_t zone, uint32_t k4)
         st_edge_label(hi_s, 240 - (int32_t)text_w(&FONT_S, hi_s) - 8, 0);
         st_gauge_bar(36, 20, 168, pos);
         if (zone == Z_SINE) {                              /* musical landmarks 50 / 100 Hz */
-            int32_t x50  = 36 + (int32_t)(300u * 168u / 1800u);   /* -> x64  */
-            int32_t x100 = 36 + (int32_t)(800u * 168u / 1800u);   /* -> x110 */
+            /* ITEM-0: landmarks sit at their TRUE LOG positions now (the handle rides the
+             * same log scale): 50 Hz -> 398 milli -> x102, 100 Hz -> 699 milli -> x153.
+             * The old linear seats (x64/x110) contradicted the log ladder the knob walks. */
+            int32_t x50  = 36 + (int32_t)(168u * st_fx_to_pos_milli(500u) / 1000u);
+            int32_t x100 = 36 + (int32_t)(168u * st_fx_to_pos_milli(1000u) / 1000u);
             cv_rect(x50 - 1, 18, 2, 10, st_tok(ST_RULE));
             cv_rect(x100 - 1, 18, 2, 10, st_tok(ST_RULE));
             cv_text(x50 - (int32_t)(text_w(&FONT_S, "50") / 2), 0, &FONT_S, "50", st_tok(ST_MID));
             cv_text(x100 - (int32_t)(text_w(&FONT_S, "100") / 2), 0, &FONT_S, "100", st_tok(ST_MID));
+            /* ITEM-0: while a walker sounds, the drop ladder is DRAWN as a ladder: six rung
+             * ticks at the committed LAD_RUNG log positions (visited = SUN, ahead = RULE) and,
+             * for the SEQ descent only, a direction arrow toward 20 Hz. ARP walks the same
+             * rungs as a figure (no single travel direction) -> rungs without the arrow. */
+            if (pub_wk)
+                st_draw_seq_rungs(st_fx_now(), (uint8_t)((pub_wk >> 8) == 1u));
         }
     }
     cv_blit(0, 170);
@@ -3489,7 +3564,12 @@ static void app_main(void)
                 st_draw_level(KN[1], drawn_run);
             }
             {
-                uint32_t ctx = (pub_zone << 24) | (KN[3] << 8) | (pub_semi & 0xFFu) | ((pub_state & 8u) ? 1u : 0u);
+                /* ITEM-0: walker-arm term (pub_wk>>8) joins the ctx gate so the
+                 * "SEQ DESCENDING" / "ARP FIGURE" caption repaints on arm AND disarm
+                 * edges -- the zone/k4/semi/midi terms alone would miss a walk arming
+                 * without any of those changing. */
+                uint32_t ctx = (pub_zone << 24) | ((pub_wk >> 8) << 21) | (KN[3] << 8)
+                             | (pub_semi & 0xFFu) | ((pub_state & 8u) ? 1u : 0u);
                 if (ctx != drawn_ctx) { drawn_ctx = ctx; st_draw_context(pub_zone, KN[3], pub_semi, pub_state); }
             }
             {   /* the status rail follows EVERY live source it can show: zone, k4, frequency
@@ -3498,12 +3578,16 @@ static void app_main(void)
                    One tuple, one throttle: no strip ever redraws for nothing. */
                 uint32_t stq = (pub_zone << 28) | ((uint32_t)KN[3] << 20) | ((fx >> 3) << 8)
                              | ((pub_sw >> 6) & 0xFu) | ((pub_bu & 0xFu) << 4)
-                             | ((st_env >> 7) << 16);   /* P1/F1: level quantum rides the tuple so
-                                                             spectrum-bar height changes reach the
-                                                             rail even when fx stands still. Bits:
-                                                             0-3 sweep progress, 4-7 burst cycles,
-                                                             8-15 freq, 16-18 env (FREE slots only --
-                                                             19 reserved, 20-27 knob, 28-31 zone) */
+                             | ((st_env >> 7) << 16)   /* P1/F1: level quantum rides the tuple so
+                                                         spectrum-bar height changes reach the
+                                                         rail even when fx stands still. Bits:
+                                                         0-3 sweep progress, 4-7 burst cycles,
+                                                         8-15 freq, 16-18 env (19 walker-state --
+                                                         ITEM-0: arm/disarm edges of the drop
+                                                         ladder must redraw the rung ticks even
+                                                         when no other field moved; 20-27 knob,
+                                                         28-31 zone) */
+                             | ((pub_wk != 0u) ? (1u << 19) : 0u);
                 if (stq != drawn_stq && fm1_ms - t_status >= 50u) {
                     drawn_stq = stq; t_status = fm1_ms;
                     st_draw_status(pub_zone, KN[3]);

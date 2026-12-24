@@ -530,6 +530,19 @@ that invalidated the mid-tour annotations is told in §18.5; `TourNavigation` no
 class permanently. Critical vision self-assessment of every addition: 8/8 ready, zero
 rejects (§18.4).
 
+**Adoption wave (Item-0, folded-in backlog polish)**: twelve frames legitimately REGENERATED on the Item-0 binary — the
+SINE-zone status rail moved from a LINEAR handle seat to the log scale the printed
+20/50/100/200 row invites (`st_fx_to_pos_milli`, the integer inverse of the committed
+LADDER), the 50/100 Hz landmark ticks re-seated to their true log positions (x102/x153),
+and the SEQ walker descent now draws its six LAD_RUNG rungs + a filled direction triangle +
+the "SEQ DESCENDING" caption. Every mover's numpy diff was verified RAIL-CONFINED (bbox
+y344..397 only — speaker/readout pixels untouched; pxaudit ladder reproduces exactly
++34.3/+49.6/+64.9%). Provenance note found the hard way: the P1-era documentation renders
+were made through `tests/run_host.sh` directly, whose APP_VER default is **"dev"** — the
+committed INFO card visibly carries that token, so the adoption-wave gallery renders match
+that convention (rendering with the release version string would fake a one-word mover on
+menu-info alone). Set: **27 files / 321,014 B**.
+
 ## 12. Identity governance (read before any tag — carries forward from v0.1 §3)
 
 - Dev builds carry `board_prefix + "0"` = **FM-1_650** (shared, never-published dev slot;
@@ -1133,6 +1146,51 @@ nothing — it documented what was already true).
 * F1 cost census is [E] (estimated), never [H]: the host rig cannot measure device frame
   time; worst case bounded by unchanged SPI geometry + existing throttles.
 
+
+
+## 19. ADOPTION-WAVE REGISTER (`feat/subtest-adopt`; owner-steered items A1–A9 + folded-in Item-0)
+
+Status obligation (§18.6): CORE shipped ratified at `a6fab18`; this branch lands the queued
+adopt list on top, item by item, each with real run output — never simulated. House laws
+hold throughout: frozen hello.wav sha INVARIANT (exact statement per act below), audio paths
+mailbox-gated default-off, every parameter change rides slstep glide (C5), zero ISR-path
+pixel/LED writes, footprint strictly `apps/subtest/**`.
+
+### Item-0 — seq-descent legibility (folded-in backlog polish; DONE)
+
+Vision review had scored the printed `seq-descent` frame 6/10: the SINE rail handle rode a
+LINEAR frequency mapping that contradicted the log-looking 20/50/100/200 row it sat under.
+Fixes, all UI-rate integer drawing (engine untouched):
+
+* `st_fx_to_pos_milli(fx_x10)` — exact integer inverse of the committed LADDER (bracketing
+  scan + rounded Q8 lerp); overflow-audited in-source; mirror-proved monotone/endpoints/
+  landmarks in `tests/test_adopt_features.py`. The handle AND the 50/100 Hz landmark ticks
+  now sit at true log positions (x102/x153; were x64/x110).
+* SEQ walker descent draws its ladder: six rung ticks at the committed LAD_RUNG log seats
+  (UPCOMING side burns SUN, visited recedes to a dim amber echo — vision round 2 corrected
+  the first cut's bright-visited scheme, which read as stray target markers), plus a filled
+  integer-column triangle pointing AT 20 Hz (SEQ only; ARP walks the rungs as a figure ->
+  no triangle), plus a "SEQ DESCENDING"/"ARP FIGURE" caption on the context line with the
+  walker-arm term `(pub_wk >> 8) << 21` added to the ctx repaint gate.
+* Rail redraw tuple gained bit 19 = walker-state so arm/disarm edges repaint without an fx
+  change; anim-off equivalence holds by construction (pure function of published state).
+
+Proofs (verbatim-condensed): build guards `ok image 77832 B of 581564; RAM .data+.bss
+18704 B of 98304; pool 42240 B of 344064` (vs a6fab18 baseline 77452/18704/42240:
+**image +380 B, RAM ±0, pool ±0**); suites subtest **121 OK** / repo **113 OK**; frozen
+hello.wav sha256 `0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a`
+**INVARIANT**; pxaudit react ladder reproduces EXACTLY (3076 → 4132 **+34.3%** → 6180
+**+49.6%** → 10188 **+64.9%** → 6948 → 6948); determinism double-runs byte-equal for
+z-p1_walkers/spectrum/polarity shas (unchanged from the P1 register: d691d8ff…/142c9ce9…/
+6095e15e…); p1_probes walkers 19/19, spectrum 4/4 (+frame pairs), polarity 13/13;
+spectral_check 21 pass / 0 fail; gen_tables --check OK. Gallery coherence: numpy best-match
+of all 27 committed frames vs fresh APP_VER=dev renders — 15 pixel-identical kept, 12
+rail-confined movers regenerated from their semantic sources (seq-descent ← z-p1_walkers
+dinghy-8000), post-regen re-diff **27/27 IDENTICAL, 0 movers**; set now 27 files /
+321,014 B. Vision self-assessment round 2 of the regenerated frame: all four queried
+features present and correct, ladder legibility improved, remaining nits are palette-level
+(handle magenta vs rungs amber is the house taxonomy: active-thing=magenta, destination
+side=SUN) — accepted, documented here rather than churned.
 
 
 ## Identity-probe archive
