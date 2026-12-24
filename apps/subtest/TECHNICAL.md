@@ -1302,6 +1302,73 @@ check-up Polarity bullet — "feel it" thump train, OUT-first cone push, runs ti
 HOME fades gently).
 
 
+### A8 — true pink noise, Voss-McCartney source (ADOPTION WAVE; DONE)
+
+Owner-steer item from §18.6: a −3 dB/oct-class noise option for the R3/R5 calibration
+procedures, implementation choice ours, labelled honestly whichever method wins. Choice
+recorded per owner law: **Voss-McCartney 16-source random walk REPLACING the uniform white
+source inside the ratified chain** (not a biquad re-shaping of white) — same ±32768 domain
+(x = vtot>>4, |vtot| ≤ 524288), same one-pole stage, same Q4 crest stage with ONE extra
+per-anchor multiply, so EVERY existing overflow proof carries over unchanged.
+
+* Engine: new mailbox `flg_pink` (0 = OFF — the ratified white-ish literal source,
+  byte-identical path asserted by test; 1 = ON). Consumption dip-gated exactly like
+  `flg_band`/`flg_pulse` (RUN dips through, STOPPED silent, everything else DEFERS);
+  `zone_reset` latches it AND reseeds the Voss machine to its canonical all-zero start
+  state (`vrng = NOISE_SEED ^ 0x5A8C6A37` — deterministic, distinct from the white rng so
+  neither mode can cross-contaminate the other's state). Toggle-correct refresh: only the
+  counter bits that CHANGED since the previous sample re-randomise their source (the
+  every-set-bit variant collapses toward white — caught by the RMS gate during derivation
+  and discarded). Trailing-zero scan = bounded ascending 16-iteration walk: integer-only,
+  no builtin, no division, same refresh ORDER as the gen_tables simulation — the engine
+  stream is bitwise-identical to the oracle that solved the trims (house precedent:
+  BAND_ADJ "the model IS the oracle"). Trim ladder: `nc_eff = (nc*VOSS_TRIM[(k4+4)>>3]
+  + 128) >> 8`, T=256 reproduces the ratified formula EXACTLY (parity by construction,
+  unit-tested); bounds proven in-source (nc ≤ 251 × T ≤ 527 → int32 with orders to spare;
+  |ny| ≤ 65535 × nc_eff ≤ 517 → 33.9M < INT32_MAX). Landings gated into the ratified
+  7700..8600 RMS window per anchor (worst deviation 235.9 disclosed at generation time).
+* UI: NOISE page gains the COLOUR row (`MRK_FLAG aux 4`; values "WHITE-ISH (ONE-POLE)" /
+  "TRUE PINK (VOSS)" — the honest method label ships ON the row); note strip moves down,
+  wedge glyph recomposed into the freed band (canvas 64→48 @ y156, A5/A2 respace
+  precedent). MRK_FLAG dispatch now five mailboxes. Persistence: flags bit 7 — the byte is
+  now **SCHEMA-SATURATED** (every bit meaningful; further flag extensions need an EPOCH
+  bump or new fields within the 16-byte alignment; refusal-on-corruption doctrine
+  unchanged). v0.3 records read back WHITE-ISH = legacy behaviour. NON-RGB untouched;
+  zero ISR writes added.
+
+Proof ladder (verbatim-condensed): `scripts/z-a8_pink.txt` renders 793,600 frames; probes
+`adopt_probes.py --suite a8` **6/6 PASS** — RMS parity at the SAME corner/level: pink 2533
+vs white-ish 2554 LSB (deviation 0.8% ≤ 15%); tilt MEASURED not claimed: Welch-periodogram
+PSD slope 40–250 Hz (below the k4=64 corner where the shared pole is flat) = pink
+**−3.96 dB/oct** vs white-ish **−0.64** — the TRUE PINK label earns its place at the
+−3 dB/oct CLASS, approximation disclosed on the row, never conformance; flip-edge motion
+within content class (max |delta| 1556 LSB vs post-flip white steady max 1581 — ratio
+0.98; the absolute 512-LSB JUMP floor is tonal-calibrated and INADMISSIBLE on wideband
+noise, disclosed in probe comments); dip-bottom hole PROVEN (sliding 2 ms RMS minimum
+inside press..+50 ms falls under 10% of both steady tiers — a stepped swap shows NO hole);
+engine survived the running flip (pre/post RMS deviation 3.2% ≤ 20%); HOME lands EXACT
+zero. TWO probe-instrument bugs found-and-fixed during this act are recorded honestly in
+the z-a8 script comments: (1) draft 1 used delta +1 on an ON flag — the clamp rule makes
+it a no-op, and the probe CAUGHT it (both "colours" measured the same tilt); (2) the first
+flip gate mis-calibrated the tonal JUMP floor onto noise content (recalibrated relative,
+see above). Determinism double-run byte-equal: sha256
+`c27dfaf1b31d8d5fd66f79a384bfdcb1bb45d6cd9333fd66697ca219257c74f7` (probes re-passed 6/6
+on run 2's WAV). Frozen-contract audit BEHAVIOURAL: hello / z-p1_walkers / z-p1_spectrum /
+z-p1_polarity / z-a1_freeze / z-a2_pulse re-rendered through the current engine — ALL SIX
+WAV SHAs IDENTICAL to recorded baselines; frozen hello.wav sha256
+`0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a` **INVARIANT**.
+Suites: subtest **163 OK** (+11 A8 tests; three earlier-act source-string pins updated
+where later acts legitimately reshaped shared lines — recorded here, not silently) / repo
+**113 OK**. Budgets vs a6fab18 baseline (guard line this act): image **78892 B** of 581564
+(A5 +248, A1 +160, A2 +244, A8 +408), RAM .data+.bss **18784 B** of 98304 (baseline
+18704: **+80 B** = eng_t pink/Voss state (vrng, vsrc[16], vcnt/vprev, vtot, trim_q8,
+pink) + struct padding — attributed, disclosed), pool **42240 B** ±0. Matrix diff: NOISE
+KNOB4 keeps BANDWIDTH; the new COLOUR row is in-menu KNOB2 territory; PAGE-NOTE geometry
+unchanged ("Presets set edges; trim stays" still true). README gains musician-language
+colours paragraph (no mechanism names — voice-split grep clean: "(the Voss method)" was
+caught and removed pre-commit).
+
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

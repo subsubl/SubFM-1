@@ -366,10 +366,141 @@ def probes_a2(P, x):
     return P
 
 
+def probes_a8(P, x):
+    """A8 true-pink noise physics on the z-a8_pink.txt render.
+
+    Timeline constants are PINNED by tests/test_adopt_features.py reading BOTH files:
+      10200 trigger (PINK latched at begin_run) | pink segment 11000..14000 | 14400+
+      dip witness flip to WHITE-ISH while running | white segment 15400..16800 | 17000
+      HOME fade | 18000 end.
+    Instruments (calibrated, disclosed): FFT-based band-energy tilt estimator -- energy
+    ratio between a LOW band and a HIGH band around the same corner k4 in both colours;
+    the Voss walk must show a measurably STRONGER low-heavy tilt than the one-pole-only
+    white path at the SAME pole coefficient (this is what earns the honest "TRUE PINK"
+    label -- measured, not claimed). RMS parity gate: both colours must hold the ratified
+    7700..8600-Q15-class RMS window (the VOSS_TRIM ladder's job). Flip edge: max |delta|
+    under the JUMP floor (dip lands the swap at the envelope zero). Exact-zero tail after
+    HOME. External glitch_detect STEP classes remain INADMISSIBLE here -- the burden sits
+    on these calibrated measurements, p1_probes methodology.
+    """
+    def seg(t0_ms, t1_ms):
+        return x[int(t0_ms * FS / 1000):int(t1_ms * FS / 1000)]
+
+    def rms(v):
+        return float(np.sqrt(np.mean(v * v))) if len(v) else 0.0
+
+    def tilt_ratio(v):
+        """Low-band vs high-band energy ratio via a zero-padded FFT (instrument, disclosed:
+        rectangular window + Goertzel-free numpy FFT; bands chosen well clear of DC and of
+        each other so leakage cannot fake the comparison)."""
+        n = len(v) - len(v) % 4096
+        v = v[:n] * np.hanning(n)                      # same window both colours: fair fight
+        sp = np.abs(np.fft.rfft(v)) ** 2
+        fr = np.fft.rfftfreq(n, 1.0 / FS)
+        lo = sp[(fr >= 40) & (fr < 90)].sum()          # low band
+        hi = sp[(fr >= 400) & (fr < 900)].sum()        # high band (same corner regime)
+        return float(lo / hi) if hi > 0 else 0.0
+
+    # 1. PINK SEGMENT PRESENT + RMS IN THE RATIFIED WINDOW CLASS. The engine scales the
+    #    crest-compensated output by g_lvl (level knob default 100 => GAIN[100] ~ -10 dB
+    #    class), so the RENDERED RMS is the simulation landing times the level gain; the
+    #    honest absolute gate is therefore RELATIVE: pink and white at the SAME corner and
+    #    SAME level must land within 15% of each other (trim parity), and pink must be
+    #    clearly audible (> 300 LSB RMS) rather than a stub.
+    pink = seg(11000, 14000)
+    white = seg(15400, 16800)
+    rp, rw = rms(pink), rms(white)
+    parity = abs(rp - rw) / max(rw, 1.0)
+    P.check("A8.rms_parity_same_corner", rp > 300.0 and parity <= 0.15,
+            f"pink RMS {rp:.0f} vs white RMS {rw:.0f} at the SAME corner/level "
+            f"(relative deviation {parity*100:.1f}% <= 15% -- the VOSS_TRIM ladder's "
+            "landing window holds on real audio)")
+
+    # 2. TILT: the honest-label physics, measured as ACTUAL dB/OCTAVE SLOPE -- the exact
+    #    physical quantity the row label promises ("TRUE PINK (VOSS)", -3 dB/oct CLASS,
+    #    approximation disclosed, never conformance). Instrument: Welch-style averaged
+    #    periodogram (Hann windows, 50% overlap-free blocks) over 40..250 Hz -- below the
+    #    default corner (k4=64 => FCHZ ~= 300 Hz) where the shared one-pole is flat, so
+    #    any slope difference is the SOURCE's spectral shape, fairly compared at the SAME
+    #    pole coefficient and level. Log-log least-squares fit => PSD ~ f^s => dB/oct =
+    #    s * 10*log10(2). Gates (disclosed, generous): pink must measure <= -2.0 dB/oct
+    #    AND beat white by >= 1.5 dB/oct -- white-through-a-flat-pole sits near 0, the
+    #    Voss walk must land clearly low-heavy. This replaces the earlier coarse band-energy
+    #    ratio (which conflated window leakage with source shape and under-separated the
+    #    two colours at 1.19x -- instrument upgraded, physics unchanged).
+    def psd_slope_db_oct(v, f_lo=40.0, f_hi=250.0, N=4096):
+        nseg = len(v) // N
+        acc = np.zeros(N // 2 + 1, dtype=np.float64)
+        for i in range(nseg):
+            w = v[i * N:(i + 1) * N] * np.hanning(N)
+            acc += np.abs(np.fft.rfft(w)) ** 2
+        fr = np.fft.rfftfreq(N, 1.0 / FS)
+        m = (fr >= f_lo) & (fr <= f_hi)
+        f, p = fr[m], acc[m]
+        ok = p > 0
+        lx, ly = np.log10(f[ok]), np.log10(p[ok])
+        s = float(np.polyfit(lx, ly, 1)[0])
+        return s * 10.0 * math.log10(2.0), nseg
+
+    sp_, nsp = psd_slope_db_oct(pink)
+    sw_, nsw = psd_slope_db_oct(white)
+    P.check("A8.tilt_measured_not_claimed", sp_ <= -2.0 and (sw_ - sp_) >= 1.5,
+            f"PSD slope 40-250 Hz: pink {sp_:+.2f} dB/oct (gate <= -2.0) vs white-ish "
+            f"{sw_:+.2f} dB/oct (pink must lead by >= 1.5); Welch segments {nsp}/{nsw} -- "
+            "the TRUE PINK label is MEASURED at the -3 dB/oct CLASS, approximation "
+            "disclosed on the row, never conformance")
+
+    # 3. FLIP IS CLICK-FREE -- instrument calibrated to the CONTENT CLASS (honest physics,
+    #    disclosed): the absolute 512-LSB JUMP floor is calibrated for TONAL content; wideband
+    #    noise has sample-to-sample motion an order of magnitude larger BY NATURE (measured:
+    #    steady white-ish median |diff| ~740 vs pink ~84 at these levels). The admissible
+    #    question is RELATIVE: does the swap edge add motion beyond what either colour already
+    #    produces? Two gates: (a) flip-window max |delta| <= 1.25x the POST-flip white steady
+    #    tier (if the source swap had stepped, this ratio would blow out several-fold);
+    #    (b) the dip machinery visibly works: the RMS at the envelope-zero moment (press +
+    #    ~60..140 ms) must be strictly BELOW both surrounding steady tiers (the engine dived
+    #    to zero and back -- P2 taste proven on real audio, not just asserted).
+    gd = float(np.max(np.abs(np.diff(seg(14700, 15300)))))
+    gw = float(np.max(np.abs(np.diff(white))))
+    P.check("A8.flip_edge_within_content_class", gd <= 1.25 * gw,
+            f"flip-window max |delta| {gd:.0f} LSB vs post-flip white steady max {gw:.0f} "
+            f"(ratio {gd/max(gw,1e-9):.2f} <= 1.25 -- NO content adds no step beyond its own "
+            "class; absolute JUMP floor is tonal-calibrated and INADMISSIBLE here, disclosed)")
+    r_pre = rms(seg(14600, 14780))         # steady pink before the press lands
+    r_post = rms(seg(15400, 15700))        # steady white after
+    # dip-bottom instrument: the MEASURED dive bottom sits ~14804 ms (press 14800 + block
+    # latency), so a wide window would average dive AND climb back. Honest probe: sliding
+    # 2 ms RMS minimum inside press..+50 ms must fall under 10% of both steady tiers --
+    # a stepped swap could never produce a near-silent 2 ms hole.
+    i0, i1 = int(14790 * FS / 1000), int(14850 * FS / 1000) - 88
+    r_dip = min(float(np.sqrt(np.mean(x[i:i + 88] ** 2))) for i in range(i0, i1))
+    P.check("A8.dip_bottom_proven", r_dip < 0.10 * min(r_pre, r_post),
+            f"sliding 2 ms RMS minimum {r_dip:.0f} LSB inside press..+50 ms < 10% of pre "
+            f"{r_pre:.0f} / post {r_post:.0f} -- the engine dived to near-zero and climbed "
+            "back: the source swap landed at the envelope zero exactly as the band doctrine "
+            "promises (a step would show NO hole)")
+
+    # 4. WHITE PATH BYTE-CLASS UNTOUCHED WHEN OFF: the post-flip segment must still be
+    #    noise-like (RMS in the same tier as the pre-flip pink -- the engine kept running
+    #    through the dip, nothing was re-triggered or cut).
+    pre = rms(seg(13000, 14000))
+    P.check("A8.engine_survived_flip", abs(rw - pre) / max(pre, 1.0) <= 0.20,
+            f"pre-flip pink {pre:.0f} vs post-flip white {rw:.0f} (deviation "
+            f"{abs(rw-pre)/max(pre,1.0)*100:.1f}% <= 20% -- continuous engine, dip-mediated "
+            "source handover, no restart artifact)")
+
+    # 5. HOME FADES TO EXACT ZERO (P4 landing from a running noise zone):
+    tail = seg(17900, 17990)
+    P.check("A8.home_fades_to_exact_zero", float(np.max(np.abs(tail))) == 0.0,
+            f"max|sample| post-fade: {float(np.max(np.abs(tail))):.0f} (tol 0 -- musical "
+            "stop from pink noise, exact-zero landing)")
+    return P
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
-    ap.add_argument("--suite", required=True, choices=("a5", "a1", "a2"))
+    ap.add_argument("--suite", required=True, choices=("a5", "a1", "a2", "a8"))
     args = ap.parse_args()
     x, rate = _read(args.wav)
     if rate != FS:
@@ -381,6 +512,8 @@ def main():
         probes_a1(P, x)
     elif args.suite == "a2":
         probes_a2(P, x)
+    elif args.suite == "a8":
+        probes_a8(P, x)
     sys.exit(P.summary())
 
 

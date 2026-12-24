@@ -1,0 +1,40 @@
+# SUBTEST A8 adoption-wave proof — true pink noise (Voss-McCartney, labelled honestly).
+# Grammar: SubCore tests/host.c read_script(). Panels only (the experimental MIDI path is
+# never exercised here, same guard as hello.txt). The COLOUR flip is dip-gated exactly like
+# the BAND presets: RUNNING -> same-zone dip, the source swap lands at the ENVELOPE ZERO
+# (never mid-sample); STOPPED -> silent land on the next trigger. The white-ish path is
+# byte-identical when COLOUR is OFF (flg_pink 0 => the ratified literal source expression).
+# Timeline: NOISE zone armed silently from stopped (KNOB3 detent 10 -> 78 = zone 3), menu
+# opened to set COLOUR = TRUE PINK BEFORE the first trigger (cleanest latch proof), pink
+# noise sounds 10200..14400, COLOUR flipped OFF WHILE RUNNING at 14400 (the dip witness --
+# white-ish resumes under the same engine), HOME fades whatever remains to exact zero.
+# Buttons: BTN_SEL = 3, BTN_PLAY = 12, BTN_HOME = 8. ENC_KNOB1 = 2 (in-menu cursor),
+# ENC_KNOB2 = 3 (in-menu adjust), ENC_KNOB3 = 4 (play-layer zone; in-menu page forward).
+6000 enc 4 68        # KNOB3 detent 10 -> 78: zone = 78*5/128 = 3 = NOISE (engine stopped:
+                     # SILENT swap; BANDWIDTH default k4=64 stays -- the probe measures at
+                     # the SAME corner in both colours, so the comparison is apples-to-apples)
+6400 btn 3           # open menu on MAIN (sound stopped: nothing to keep running)
+6800 enc 4 1         # KNOB3: page MAIN -> TONE
+7200 enc 4 1         # KNOB3: page TONE -> SWEEP
+7600 enc 4 1         # KNOB3: page SWEEP -> BURST
+8000 enc 4 1         # KNOB3: page BURST -> NOISE (cursor resets to row 0 = BAND)
+8400 enc 2 2         # KNOB1: cursor row 0 -> row 2 (COLOUR)
+8800 enc 3 1         # KNOB2: COLOUR WHITE-ISH -> TRUE PINK (VOSS) (engine stopped: the
+                     # mailbox flips; the latch lands on the trigger -- cleanest proof)
+9200 shot            # A1: NOISE page showing COLOUR = TRUE PINK (VOSS) (gallery candidate)
+9600 btn 3           # close menu
+10200 btn 12         # trigger the PINK noise (begin_run -> zone_reset latches flg_pink:
+                     # the Voss machine starts from its canonical all-zero state)
+11000 shot           # A2: pink noise running (wedge glyph + live counter)
+13000 shot           # A3: later pink moment (repetition pair for gallery coherence)
+14400 btn 3          # open menu AGAIN (pink keeps sounding -- house law)
+14800 enc 3 -1       # KNOB2: COLOUR TRUE PINK -> WHITE-ISH *while running*: delta -1 (the
+                     # clamp rule: +1 on an ON flag is a no-op -- this exact mistake shipped
+                     # in draft 1 of this script and the PROBE CAUGHT IT: both "colours"
+                     # measured the same tilt). Dip-to-self lands the source swap at the
+                     # envelope zero; the white xorshift resumes (its own rng state carried
+                     # untouched since zone_reset)
+15200 shot           # A4: post-flip frame (white-ish under the running engine)
+16000 btn 3          # close menu
+17000 btn 8          # HOME: bounded fade (~800 ms) to EXACT zero (P4 landing, no cut)
+18000 end

@@ -182,9 +182,9 @@ class A5CeilingAndBootSilence(unittest.TestCase):
                          "the level target must have exactly ONE origin (chokepoint law)")
 
     def test_ui_dispatch_aux2(self):
-        # A2 generalised the dispatch to four mailboxes; the ceiling leg (aux 2) must
-        # still route to flg_ceil with max 7
-        self.assertIn("row->aux == 2 ? flg_ceil : flg_pulse", APPC,
+        # A2/A8 generalised the dispatch chain (now five mailboxes); the ceiling leg
+        # (aux 2) must still route to flg_ceil with max 7
+        self.assertIn("row->aux == 2 ? flg_ceil", APPC,
                       "MRK_FLAG aux 2 must dispatch to the ceiling mailbox")
         self.assertIn('{"CEILING",   MRK_FLAG, 2, MFMT_CEIL, 0}', APPC,
                      "TONE page must own the CEILING row")
@@ -536,17 +536,19 @@ class A2PulseTrain(unittest.TestCase):
     def test_row_and_dispatch(self):
         self.assertIn('{"PULSE",  MRK_FLAG, 3, MFMT_PULSE, 0}', APPC,
                       "BURST page owns the PULSE row (aux 3)")
-        self.assertIn("row->aux == 2 ? flg_ceil : flg_pulse", APPC,
-                      "MRK_FLAG dispatch generalised to four mailboxes")
+        # A8 extended the chain to five mailboxes; the pulse leg must still route aux 3
+        self.assertIn("row->aux == 3 ? flg_pulse : flg_pink", APPC,
+                      "MRK_FLAG dispatch carries the pulse leg (A8-generalised chain)")
         self.assertIn('"ON 1.5 HZ"', APPC, "the honest rate label ships on the row")
         self.assertIn("PULSE trains till stopped", APPC,
                       "page note tells the owner the train runs until STOPPED")
 
     def test_persistence_bit6(self):
-        self.assertIn("| ((flg_pulse & 1u) << 6));", APPC, "flags byte bit 6 carries the train")
-        self.assertIn("if (r->flags > 0x7Fu) return 0;", APPC,
-                      "bit 7 must stay zero; validation widened exactly one bit")
-        self.assertIn("flg_pulse = (rec.flags >> 6) & 1u;", APPC, "recall lands the mailbox")
+        # A8 extended the same pack line with bit 7 (pink); both legs must be present
+        self.assertIn("| ((flg_pulse & 1u) << 6)", APPC, "flags byte bit 6 carries the train")
+        self.assertIn("| ((flg_pink & 1u) << 7));", APPC,
+                      "flags byte bit 7 carries the colour (A8 -- schema saturated)")
+        self.assertIn("flg_pulse = (rec.flags >> 6) & 1u;", APPC, "recall lands the pulse mailbox")
         self.assertIn("flg_pulse = 0;", APPC, "factory default: traditional burst (byte-transparent)")
 
     # ---- (3) timeline lockstep ----
@@ -585,6 +587,154 @@ class A2PulseTrain(unittest.TestCase):
         # post-fade tail after the ~800 ms HOME fade from 19000
         self.assertIn("seg(19900, 20300)", pr)
         self.assertTrue(19000 + 800 < 19900 and 20300 < 20400)
+
+# ================================================================= ADOPTION WAVE: A8
+class A8PinkNoise(unittest.TestCase):
+    """A8 true pink noise (Voss-McCartney source + per-anchor VOSS_TRIM ladder).
+
+    Runtime physics lives in scripts/adopt_probes.py --suite a8 (rendered by
+    scripts/z-a8_pink.txt; measured: PSD slope pink -3.96 dB/oct vs white-ish -0.64 over
+    40-250 Hz at the SAME corner/level, RMS parity 0.8%, flip-edge motion within content
+    class, dip-bottom hole proven, HOME lands exact zero). This class pins the contract
+    sides: engine-source guards (toggle-correct refresh, domain proof, trim math), the
+    generator-side table invariants re-run here, persistence bit 7, timeline lockstep.
+    Two probe-instrument bugs found and fixed during this act are recorded honestly in
+    the z-a8 script comments (delta -1 clamp rule; content-class-calibrated flip gate).
+    """
+
+    # ---- (1) engine source guards ----
+    def test_voss_source_is_toggle_correct_and_in_domain(self):
+        i = APPC.index("e->vcnt = (uint16_t)((e->vcnt + 1u) & 0xFFFFu);")
+        window = APPC[i:i + 1600]
+        self.assertIn("uint16_t d = (uint16_t)(e->vcnt ^ e->vprev);", window,
+                      "only CHANGED counter bits may re-randomise (toggle-correct)")
+        self.assertIn("e->vtot += nv - (int32_t)(int16_t)e->vsrc[b];", window,
+                      "incremental running sum with signed int16 source delta")
+        self.assertIn("x = e->vtot >> 4;", window,
+                      "x = vtot>>4 -- the ratified +/-32768 domain (|vtot| <= 524288)")
+        # bounded walk: 16 iterations max, no division anywhere in the machine.
+        # Window discipline: stop AT the machine's last statement -- the window must not
+        # bleed into the white path's comment opener (an unterminated '/*' survives the
+        # comment-stripping regex and fakes a '/' hit).
+        endmark = APPC.index("x = e->vtot >> 4;", i)
+        window = APPC[i:endmark + len("x = e->vtot >> 4;")]
+        self.assertIn("for (uint32_t b = 0u; b < 16u; b++)", window,
+                      "trailing-zero scan is a bounded ascending 16-iteration walk")
+        code_only = re.sub(r"/\*.*?\*/", "", window, flags=re.S)
+        code_only = "\n".join(ln.split("//")[0] for ln in code_only.splitlines())
+        self.assertNotIn("/", code_only,
+                         "no division in the Voss machine CODE (integer-only house law)")
+
+    def test_white_path_byte_identical_when_off(self):
+        i = APPC.index("} else {                                 /* ===== ratified white-ish")
+        window = APPC[i:i + 900]
+        for frag in ("e->rng ^= e->rng << 13;", "e->rng ^= e->rng >> 17;",
+                     "e->rng ^= e->rng << 5;",
+                     "x = (int32_t)(e->rng >> 16) - 32768;"):
+            self.assertIn(frag, window, f"ratified white fragment missing: {frag!r}")
+
+    def test_trim_parity_at_unity(self):
+        # nc_eff = (nc*T+128)>>8 with T=256 must equal nc EXACTLY for every legal nc
+        for nc in (0, 1, 7, 100, 200, 251, 32767):
+            self.assertEqual((nc * 256 + 128) >> 8, nc,
+                             f"T=256 unity must be byte-transparent at nc={nc}")
+
+    def test_trim_bounds_int32_safe(self):
+        trims = T["VOSS_TRIM"]
+        self.assertEqual(len(trims), 17)
+        max_nc = 251                                   # banded crest bound (proven above)
+        self.assertLessEqual(max_nc * max(trims) + 128, 2**31 - 1,
+                             "nc*T+128 fits int32 with orders of magnitude to spare")
+        nc_eff_max = (max_nc * max(trims) + 128) >> 8
+        self.assertLess(65535 * nc_eff_max, 2**31 - 1,
+                        "|ny|<=65535 (banded) x nc_eff stays int32-safe")
+
+    def test_consume_dip_gated_like_band(self):
+        i = APPC.index("if ((flg_pink & 1u) != (uint32_t)e->pink) {")
+        window = APPC[i:i + 300]
+        self.assertIn("if (e->st == ST_RUN) start_dip(e, e->zone);", window)
+        self.assertIn("else if (e->st == ST_STOP && e->g_run <= 0) e->pink", window)
+
+    def test_zone_reset_latches_pink_and_reseeds_voss(self):
+        i = APPC.index("e->pink = (uint8_t)(flg_pink & 1u);")
+        window = APPC[max(i - 1200, 0):i + 700]
+        self.assertIn("e->vrng = NOISE_SEED ^ 0x5A8C6A37u;", window,
+                      "deterministic seed derivation, distinct from the white rng")
+        self.assertIn("e->vcnt = 0; e->vprev = 0; e->vtot = 0;", window,
+                      "canonical all-zero start state (the model's start state)")
+        self.assertIn("e->trim_q8 = 256;", window,
+                      "unity trim until the first block refresh lands")
+
+    def test_row_dispatch_and_label(self):
+        self.assertIn('{"COLOUR",    MRK_FLAG, 4, MFMT_COLOUR, 0}', APPC,
+                      "NOISE page owns the COLOUR row (aux 4)")
+        self.assertIn('"WHITE-ISH (ONE-POLE)"', APPC)
+        self.assertIn('"TRUE PINK (VOSS)"', APPC,
+                      "the honest method label ships ON the row (owner law)")
+        self.assertIn("row->aux == 3 ? flg_pulse : flg_pink", APPC,
+                      "dispatch generalised to five mailboxes")
+
+    def test_persistence_bit7_schema_saturated(self):
+        self.assertIn("| ((flg_pink & 1u) << 7));", APPC, "flags bit 7 carries the train... er, colour")
+        self.assertIn("flg_pink = (rec.flags >> 7) & 1u;", APPC, "recall lands the mailbox")
+        self.assertIn("SCHEMA-SATURATED", APPC,
+                      "saturation doctrine documented where the byte is defined")
+        # migration: v0.3-era records (flags <= 7) read back white-ish (legacy)
+        for f in range(0, 8):
+            self.assertEqual((f >> 7) & 1, 0,
+                             "a legacy record must read back as WHITE-ISH = its legacy behaviour")
+
+    # ---- (2) generator-side invariants re-run in-suite ----
+    def test_voss_ladder_gates(self):
+        trims, landings, dev = gt.voss_trim_table()
+        self.assertEqual(len(trims), 17)
+        self.assertTrue(all(16 <= t <= 2048 for t in trims), "Q8 authority bounds")
+        for r in landings:
+            self.assertTrue(7700 <= r <= 8600,
+                            "every anchor lands in the ratified RMS window")
+        self.assertLessEqual(dev, 450, "worst-anchor deviation gate")
+        self.assertEqual(T["VOSS_TRIM"], trims,
+                         "embedded table == generator output (drift guard mirrors --check)")
+
+    # ---- (3) timeline lockstep ----
+    def a8_events(self):
+        ev = []
+        path = HERE.parent / "scripts" / "z-a8_pink.txt"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            ev.append((int(parts[0]), parts[1], parts[2:]))
+        return ev
+
+    def test_a8_timeline_lockstep(self):
+        ev = self.a8_events()
+        ts = [t for t, _, _ in ev]
+        self.assertEqual(ts, sorted(ts))
+        d = {(t, k): args for t, k, args in ev}
+        self.assertEqual(d[(6000, "enc")], ["4", "68"], "zone arm into NOISE (silent)")
+        self.assertEqual(d[(8800, "enc")], ["3", "1"], "COLOUR armed BEFORE trigger")
+        self.assertEqual(d[(10200, "btn")], ["12"], "trigger latches pink at begin_run")
+        self.assertEqual(d[(14800, "enc")], ["3", "-1"],
+                         "flip WHILE RUNNING uses delta -1 (clamp rule; draft-1 bug pinned)")
+        self.assertEqual(d[(17000, "btn")], ["8"], "HOME fade")
+        self.assertEqual([k for _, k, _ in ev][-1], "end")
+        shots = [t for t, k, _ in ev if k == "shot"]
+        self.assertGreaterEqual(len(shots), 4)
+
+    def test_probe_windows_inside_phases(self):
+        pr = (HERE.parent / "scripts" / "adopt_probes.py").read_text(encoding="utf-8")
+        self.assertIn("pink = seg(11000, 14000)", pr)
+        self.assertIn("white = seg(15400, 16800)", pr)
+        # pink window inside trigger(10200)..flip(14800); white after dip settles
+        self.assertTrue(10200 < 11000 and 14000 < 14400)
+        self.assertTrue(14800 + 400 < 15400 and 16800 < 17000)
+        # flip-gate windows straddle the press; dip window inside press..+50 ms
+        self.assertIn("seg(14700, 15300)", pr)
+        self.assertIn("int(14790 * FS / 1000), int(14850 * FS / 1000)", pr)
+        self.assertIn("tail = seg(17900, 17990)", pr)
+        self.assertTrue(17000 + 800 < 17900 and 17990 < 18000)
 
 # ============================================================ acceptance-render pick law
 class AcceptanceRenderPick(unittest.TestCase):

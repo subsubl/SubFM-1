@@ -40,12 +40,16 @@ cycle hits](docs/screens/burst-pulse.png)
 | **SINE** | One pure frequency, 20–200 Hz | Finding fundamentals, checking rumble vs. punch, setting levels |
 | **SWEEP** | A slow climb across the whole band (1–19 s) | Hearing resonances, node points and room modes unfold |
 | **BURST** | A few isolated cycles, then silence — or flip on **PULSE** (menu) for a repeating ~1.5 thumps-per-second train you can feel from across the room | Polarity, transient honesty, "does it stop when it should stop?" |
-| **NOISE** | Soft wideband hush, corner 30 Hz–3 kHz | Filling the spectrum evenly; listening for the one spot where the room (or the driver) dominates |
+| **NOISE** | Soft wideband hush, corner 30 Hz–3 kHz — in two colours: **WHITE-ISH** (default) or **TRUE PINK** (menu → NOISE page → COLOUR) | Filling the spectrum evenly; listening for the one spot where the room (or the driver) dominates. Pink is the classic calibration colour: more energy down low, like real music and real rooms |
 | **IMD** | Low tone + 7 kHz partner, fixed balance | Letting intermodulation products reveal strain and grit |
 
-*(Yes, the noise is a deliberate approximation — one gentle filter over randomness, not a
-textbook 1/f. It's honest about being close, and it's calibrated so the LEVEL knob means
-the same thing in every voice. Details in TECHNICAL.md.)*
+*(About those colours — honesty first. WHITE-ISH is the original deliberate approximation:
+one gentle filter over randomness, not a textbook 1/f. TRUE PINK is the upgrade: a
+sixteen-step random walk that measures at about −4 dB per octave below the corner —
+properly low-heavy, close to the −3 dB/oct class without pretending to be laboratory-grade.
+Both are labelled on the screen, both land at the same listening level so the LEVEL knob
+means the same thing either way, and switching while noise plays glides through silence —
+never a click. The measured numbers live in TECHNICAL.md.)*
 
 ## Quick start
 
@@ -226,7 +230,7 @@ a duty advisory on screen at all times. Warnings here are honest, not scary.
   — knob feel on *your* unit, your room, your ears — is yours to verify. That's sort of the
   product.
 - The tone generator is quiet enough that what you hear from it is your speaker's story,
-  not the instrument's. The noise voice is labelled approximate on purpose (see above).
+  not the instrument's. Both noise colours are labelled by method on purpose (see above).
 - USB-MIDI triggering exists and is marked **experimental** — plug a keyboard in if you
   like, but nothing depends on it.
 - SUBTEST is a community project, not affiliated with M-VAVE; "FM-1" refers to compatible

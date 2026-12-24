@@ -113,6 +113,15 @@ static volatile uint32_t midi_inc_ovr, midi_lvl_ovr;  /* experimental MIDI mailb
  * (C5), the band preset swaps filter state at envelope zero via EV_BAND (P2 taste). */
 static volatile uint32_t flg_pol;                     /* polarity invert: 0 = normal, 1 = inverted   */
 static volatile uint32_t flg_band;                    /* noise band preset: 0 FULL .. 3 XOVER        */
+static volatile uint32_t flg_pink;                     /* A8 true pink: 0 = OFF (the ratified
+                                       white-ish one-pole source, byte-identical path) .. 1 = ON
+                                       (Voss-McCartney 16-source random walk replacing the
+                                       uniform source INSIDE the same chain -- same domain,
+                                       same pole, same crest stage with a per-anchor Q8 trim).
+                                       Main-loop-owned; consumed dip-gated exactly like
+                                       flg_band/flg_pulse: RUNNING -> start_dip same-zone,
+                                       STOPPED -> silent land via zone_reset, everything else
+                                       DEFERS (ST_REL resurrection rule verbatim). */
 static volatile uint32_t flg_pulse;                    /* A2 polarity pulse train: 0 = OFF (the
                                        ratified counted burst, byte-identical path) .. 1 = ON
                                        (repeating ~1.5 Hz thump train). Main-loop-owned; the
@@ -793,6 +802,20 @@ typedef struct {
                                        m15(v,32768) == v exactly => the uninverted path is BYTE-IDENTICAL
                                        to the frozen contract by construction, not by luck); flips glide
                                        +32768 <-> -32768 through zero (short crossfade, no mid-cycle step) */
+    uint8_t pink;                   /* A8 true-pink mode latched 0/1 (mailbox flg_pink, SAME
+                                       dip-gated doctrine; zone_reset is the single latch point) */
+    uint32_t vrng;                  /* A8 Voss source rng state (xorshift, seeded deterministically
+                                       at zone_reset -- NOT shared with e->rng: the white path must
+                                       stay byte-identical when pink is OFF, and mode flips never
+                                       cross-contaminate either state) */
+    uint16_t vsrc[16];              /* A8 the 16 random-walk sources, signed int16 domain */
+    uint16_t vcnt, vprev;           /* A8 counter + previous counter (toggle-correct refresh:
+                                       only CHANGED bits re-randomise their source) */
+    int32_t vtot;                   /* A8 incremental running sum (|vsrc| <= 32768 x 16 => |vtot|
+                                       <= 524288; x = vtot>>4 lands in +/-32768 EXACTLY like white) */
+    uint16_t trim_q8;               /* A8 the solved per-anchor VOSS_TRIM factor latched at block
+                                       rate: nc_eff = (nc*trim_q8+128)>>8, T=256 => nc EXACTLY
+                                       (parity by construction; bounds proved at the use site) */
     uint8_t pulse;                  /* A2 pulse-train mode latched 0/1 (mailbox flg_pulse, SAME
                                        dip-gated consume doctrine as band: zone_reset is the single
                                        latch point on every envelope-zero path -- trigger, silent
@@ -960,6 +983,17 @@ static void zone_reset(eng_t *e)
     /* A2: the pulse-mode latch rides the SAME envelope-zero doctrine as the band latch
      * above -- one canonical sync point, every path (trigger, silent swap, dip done). */
     e->pulse = (uint8_t)(flg_pulse & 1u);
+    /* A8: the pink latch rides the same envelope-zero doctrine; the Voss machine restarts
+     * from its canonical all-zero-start state with a deterministic seed derivation --
+     * reproducible renders (fixed seed, fixed start), and the short pre-measure transient
+     * is DISCLOSED in TECHNICAL.md rather than simulated away (gen_tables measured the
+     * trims over the LAST 65536 samples of a 131072-sample run: one full counter cycle
+     * after the transient -- the engine's window starts at zero like the model's). */
+    e->pink = (uint8_t)(flg_pink & 1u);
+    e->vrng = NOISE_SEED ^ 0x5A8C6A37u;      /* deterministic, distinct from the white seed */
+    for (uint32_t q = 0; q < 16u; q++) e->vsrc[q] = 0;
+    e->vcnt = 0; e->vprev = 0; e->vtot = 0;
+    e->trim_q8 = 256;                        /* unity until the first block refresh lands */
 }
 static void begin_run(eng_t *e)
 {
@@ -1130,6 +1164,15 @@ static void block_update(eng_t *e)
         if (e->st == ST_RUN) start_dip(e, e->zone);
         else if (e->st == ST_STOP && e->g_run <= 0) e->pulse = (uint8_t)(flg_pulse & 1u);
     }
+    /* A8: identical doctrine for the true-pink mailbox (RUN dips through, STOPPED silent,
+     * releases/dips/HOME fades DEFER). */
+    if ((flg_pink & 1u) != (uint32_t)e->pink) {
+        if (e->st == ST_RUN) start_dip(e, e->zone);
+        else if (e->st == ST_STOP && e->g_run <= 0) e->pink = (uint8_t)(flg_pink & 1u);
+    }
+    /* A8 trim index latched at CONTROL rate (never per sample): bucket centred on the
+     * anchor, k4 in [0,127] => a in [0,16] -- exactly the 17-entry table's width. */
+    e->trim_q8 = VOSS_TRIM[(k4 + 4u) >> 3];
     if (e->band) {
         e->nahp_tgt = (int32_t)BAND_HP_A[e->band - 1u];
         /* Crest correction for the high-pass stage: the subtraction-form HP breaks
@@ -1334,12 +1377,54 @@ static void app_audio(int32_t *out, uint32_t n)
                 }
             }
         } else if (e->zone == Z_NOISE) {
-            e->rng ^= e->rng << 13;                  /* xorshift32: period 2^32-1, fixed seed for
+            int32_t x;
+            if (e->pink) {                           /* ===== A8 TRUE PINK (flg_pink latched) =====
+                                                     * Voss-McCartney 16-source random walk, TOGGLE-
+                                                     * CORRECT refresh: only the counter bits that
+                                                     * CHANGED since the previous sample re-randomise
+                                                     * their source (refreshing every set bit every
+                                                     * sample collapses the spectrum toward white --
+                                                     * caught by the RMS gate during derivation and
+                                                     * discarded; the gen_tables simulation IS this
+                                                     * machine, integer-for-integer). Domain: each
+                                                     * source in [-32768, 32767], |vtot| <= 524288,
+                                                     * x = vtot>>4 in [-32768, 32767] -- the SAME
+                                                     * +/-32768 domain as white, so EVERY downstream
+                                                     * overflow proof carries over unchanged. The
+                                                     * trailing-zero scan is bounded by 16 iterations
+                                                     * (one per changed counter bit), no division,
+                                                     * ISR-safe. Deterministic: fixed seed derivation
+                                                     * at zone_reset, fixed all-zero start state. */
+                e->vcnt = (uint16_t)((e->vcnt + 1u) & 0xFFFFu);
+                {
+                    uint16_t d = (uint16_t)(e->vcnt ^ e->vprev);
+                    e->vprev = e->vcnt;
+                    /* Trailing-zero scan as a bounded 16-iteration ascending walk --
+                     * integer-only, no builtin dependency, no division, and the SAME
+                     * ascending refresh order as the gen_tables simulation ((d&-d)
+                     * .bit_length()-1 processes set bits low-to-high), so the engine
+                     * stream is bitwise-identical to the oracle that solved the trims. */
+                    for (uint32_t b = 0u; b < 16u; b++) {
+                        if (!(d & (uint16_t)(1u << b))) continue;
+                        e->vrng ^= e->vrng << 13;
+                        e->vrng ^= e->vrng >> 17;
+                        e->vrng ^= e->vrng << 5;
+                        int32_t nv = (int32_t)((e->vrng >> 16) & 0xFFFFu) - 32768;
+                        e->vtot += nv - (int32_t)(int16_t)e->vsrc[b];
+                        e->vsrc[b] = (uint16_t)(int16_t)nv;
+                        d = (uint16_t)(d & (uint16_t)(uint16_t)~(uint16_t)(1u << b));
+                    }
+                }
+                x = e->vtot >> 4;                    /* the ratified +/-32768 domain */
+            } else {                                 /* ===== ratified white-ish source (OFF:
+                                                     * byte-identical legacy path) ===== */
+                e->rng ^= e->rng << 13;              /* xorshift32: period 2^32-1, fixed seed for
                                                        reproducible renders; NOT cryptographic —
                                                        documented as such in the README */
-            e->rng ^= e->rng >> 17;
-            e->rng ^= e->rng << 5;
-            int32_t x = (int32_t)(e->rng >> 16) - 32768;      /* uniform [-32768, 32767] */
+                e->rng ^= e->rng >> 17;
+                e->rng ^= e->rng << 5;
+                x = (int32_t)(e->rng >> 16) - 32768;         /* uniform [-32768, 32767] */
+            }
             int32_t da = e->na_tgt - e->na;          /* coefficient glides (C5 strict) */
             if (da > -SIL && da < SIL) e->na = e->na_tgt;
             else e->na += slstep(da, COEF_SLEW);
@@ -1388,7 +1473,22 @@ static void app_audio(int32_t *out, uint32_t n)
              * FULL band keeps |ny| <= 32768 x nc <= 200 = 6.5M as before.
              * Post-compensation RMS ~8192 => 3-sigma crests ~24576 stay under
              * full scale: no clipping by construction at 0 dB. */
-            s = (e->ny * e->nc) >> 4;
+            /* A8 crest stage: nc_eff = (nc * T + 128) >> 8 with T = the latched per-anchor
+             * VOSS_TRIM factor (Q8). T = 256 reproduces the ratified formula EXACTLY
+             * ((nc*256+128)>>8 == nc for every nc -- parity by construction), so the white
+             * path stays byte-identical even though this line now runs for both modes.
+             * Bounds: nc <= 251 (banded, proven above) x T <= 527 => nc*T + 128 <= 132,415
+             * (int32 by three orders); nc_eff <= 517; |ny| <= 65535 (banded) x 517 = 33.9M
+             * < INT32_MAX with two orders to spare; FULL band |ny| <= 32768 x 517 = 16.9M.
+             * Landings: gen_tables solves each anchor against THIS EXACT chain over the
+             * cached canonical stream and gates every landing into the 7700..8600 RMS
+             * window the white/banded paths hold (worst deviation 235.9 disclosed). */
+            if (e->pink) {
+                int32_t nc_eff = (int32_t)(((uint32_t)e->nc * e->trim_q8 + 128u) >> 8);
+                s = (e->ny * nc_eff) >> 4;
+            } else {
+                s = (e->ny * e->nc) >> 4;
+            }
         } else if (e->zone == Z_IMD) {
             /* Dual-tone intermodulation disclosure probe (SMPTE-style): f1 = the knob
              * frequency, f2 = 7 kHz fixed, amplitudes 4:1 low:high. Sum-order proof:
@@ -2397,10 +2497,11 @@ enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
                                  main-loop-only; the ISR consumes mailboxes at block rate with
                                  glide mediation (C5), so nothing here touches audio state. */
 enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX,
-       MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE };   /* P1 additions appended (existing values
-                                   unchanged): polarity degrees / noise-band preset name. Adoption
-                                   wave appends MFMT_CEIL (A5 output-ceiling step name) and
-                                   MFMT_PULSE (A2 thump-train state) -- same discipline. */
+       MFMT_INV, MFMT_BAND, MFMT_CEIL, MFMT_PULSE, MFMT_COLOUR };   /* P1 additions appended
+                                   (existing values unchanged): polarity degrees / noise-band
+                                   preset name. Adoption wave appends MFMT_CEIL (A5 output-ceiling
+                                   step name), MFMT_PULSE (A2 thump-train state) and MFMT_COLOUR
+                                   (A8 noise source method) -- same discipline. */
 typedef struct {
     const char *label;
     uint8_t kind;
@@ -2437,6 +2538,10 @@ static const st_row_t ROWS_NOISE[] = {
     {"BAND",      MRK_FLAG, 1, MFMT_BAND, 0},     /* R5: presets weave the researched edges INTO
                                                      the page; BANDWIDTH below stays live to trim */
     {"BANDWIDTH", MRK_KNOB, 3, MFMT_BW, 0},
+    {"COLOUR",    MRK_FLAG, 4, MFMT_COLOUR, 0},   /* A8: white-ish <-> true pink (mailbox flg_pink).
+                                                     Third row => note strip moves down 32 px and
+                                                     the noise glyph was recomposed into the freed
+                                                     band (A5/A2 respace precedent). */
 };
 static const st_row_t ROWS_IMD[] = {
     {"F1 TONE",   MRK_KNOB, 0, MFMT_FQ,  0},
@@ -2589,7 +2694,12 @@ typedef struct {
      * owner's saved setup. New firmware writing flags into the old byte position is equally
      * readable by old firmware (it ignores the byte) — forward-compatible by layout. */
     uint8_t  flags;                  /* bit0 polarity, bits1-2 band, bits3-5 ceiling, bit6 pulse
-                                        (A2), bit7 zero */
+                                        (A2), bit7 true-pink (A8). ADOPTION-WAVE NOTE: with bit 7
+                                        allocated the flags byte is SCHEMA-SATURATED -- every bit
+                                        carries meaning, so further flag extensions require an
+                                        EPOCH bump (or new struct fields within the 16-byte
+                                        alignment); the refusal-on-corruption doctrine is unchanged
+                                        (CRC32+magic+length still gate everything). */
 } st_persist_t;                      /* 14 bytes of fields (16 with struct alignment) << SECTOR_MAX */
 static uint8_t  st_persist_state = ST_P_FACTORY;   /* recall outcome; REFUSED is the loud diagnostic */
 static uint8_t  st_persist_force = 0;             /* SAVE-button request: skip settle, still silence-gated */
@@ -2609,8 +2719,12 @@ static uint8_t st_persist_valid(const st_persist_t *r)
     if (r->ui_vals[0] > 1u) return 0;             /* animation on/off           */
     if (r->ui_vals[1] > 2u) return 0;             /* backdrop SUBTLE/GRID/DUSK  */
     if (r->ui_vals[2] > 3u) return 0;             /* palette HOUSE/GREY/MONO/PAPER */
-    if (r->flags > 0x7Fu) return 0;               /* A2: bit 7 must be zero; band <= 3, pol <= 1,
-                                                     ceiling <= 7 (3 bits by width), pulse <= 1 */
+    /* A8: the flags byte is schema-saturated (all 8 bits carry meaning: pol / band /
+     * ceiling / pulse / pink), so EVERY byte value is a legal combination -- the
+     * structural checks above (epoch, length, CRC) remain the only refusals. The
+     * migration doctrine holds verbatim: a v0.3 record (flags <= 7) reads back as
+     * normal polarity + FULL band + ceiling OFF + traditional burst + WHITE-ISH
+     * noise = exactly its legacy behaviour. */
     return 1;
 }
 /* gather the live setup into a record (main-loop-only callers; never ISR) */
@@ -2626,7 +2740,7 @@ static void st_persist_pack(st_persist_t *r)
      * A5 extends the same byte: bits3-5 carry the ceiling index. st_persist_same compares
      * the whole byte, so a ceiling tweak is a settle-window reset like any other change. */
     r->flags = (uint8_t)((flg_pol & 1u) | ((flg_band & 3u) << 1) | ((flg_ceil & 7u) << 3)
-                       | ((flg_pulse & 1u) << 6));
+                       | ((flg_pulse & 1u) << 6) | ((flg_pink & 1u) << 7));
 }
 /* field-wise equality (no libc dependency assumed beyond what platform.c already pulls) */
 static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
@@ -2709,6 +2823,13 @@ static void st_row_value(const st_row_t *row, char *buf)
         else scat(buf, "ON 1.5 HZ");
         break;
     }
+    case MFMT_COLOUR: {                               /* A8: the honest method label ships
+                                                         on the row (owner law: whichever
+                                                         method wins, label it) */
+        if (!(flg_pink & 1u)) scat(buf, "WHITE-ISH (ONE-POLE)");
+        else scat(buf, "TRUE PINK (VOSS)");
+        break;
+    }
     case MFMT_MOV:
         scat(buf, ui_vals[0] ? "ON" : "OFF");
         break;
@@ -2770,12 +2891,12 @@ static void ui_adjust(int32_t delta)
          * like any knob write (upper-register-anchor precedent), so the preset lands BOTH
          * researched edges; trimming KNOB4 afterwards stays live. Preset FULL leaves the
          * user's corner untouched (no yank back). */
-        /* A5/A2: aux selects the mailbox -- 0 polarity (max 1), 1 band (max 3), 2 ceiling
-         * (max 7), 3 pulse train (max 1). One dispatch, four mailboxes; the engine-side
-         * consumption doctrine is identical for all of them (block-rate consume, glide or
-         * dip mediation, boot-silent landing). */
+        /* A5/A2/A8: aux selects the mailbox -- 0 polarity (max 1), 1 band (max 3), 2 ceiling
+         * (max 7), 3 pulse train (max 1), 4 true pink (max 1). One dispatch, five mailboxes;
+         * the engine-side consumption doctrine is identical for all of them (block-rate
+         * consume, glide or dip mediation, boot-silent landing). */
         uint32_t cur = row->aux == 0 ? flg_pol : row->aux == 1 ? flg_band
-                   : row->aux == 2 ? flg_ceil : flg_pulse;
+                   : row->aux == 2 ? flg_ceil : row->aux == 3 ? flg_pulse : flg_pink;
         uint32_t mx  = row->aux == 0 ? 1u : row->aux == 1 ? 3u
                    : row->aux == 2 ? 7u : 1u;
         int32_t v = (int32_t)cur + delta;
@@ -2789,8 +2910,10 @@ static void ui_adjust(int32_t delta)
                 if (v) { KN[3] = (uint8_t)BAND_SNAP[v - 1u]; P[3] = (uint32_t)BAND_SNAP[v - 1u]; }
             } else if (row->aux == 2) {
                 flg_ceil = (uint32_t)v;
-            } else {
+            } else if (row->aux == 3) {
                 flg_pulse = (uint32_t)v;
+            } else {
+                flg_pink = (uint32_t)v;
             }
             ui_dirty = 1;
         }
@@ -3379,17 +3502,21 @@ static void st_glyph_noise(void)                 /* NOISE: the tilt wedge + corn
 {
     /* P1 respace: the BAND row pushed the note to y104..120, so the old 88-tall wedge at
      * y96 painted over it. Same illustrative maths, compressed span (baseline 78 -> 58),
-     * blitted at y124: clears the note above and the footer ramp (y206) below. */
+     * blitted at y124: clears the note above and the footer ramp (y206) below.
+     * A8 RESPACE: the COLOUR row pushed the note to y136..152, so the wedge was recomposed
+     * into the freed 48 px band at y=156 (canvas 64 -> 48, baseline 58 -> 42, descent span
+     * 46 -> 32) -- same illustrative maths, tighter rhythm, nothing dropped (A5 TONE /
+     * A2 BURST respace precedent). Bottom 204, clear of the footer ramp at 206. */
     uint32_t k4 = KN[3];
     int32_t mx = 30 + (int32_t)k4 * 180 / 127;
-    int32_t my = 12 + (int32_t)(k4 * 46 / 127);          /* the illustrative descent, same maths */
-    cv_begin(240, 64, st_tok(ST_BG));
-    cv_line(30, 58, 210, 58, st_tok(ST_RULE));           /* baseline */
-    cv_line(30, 12, 210, 58, st_tok(ST_CYAN));           /* one-pole tilt, illustrative */
-    cv_rect(mx, my, 2, 58 - my, st_tok(ST_SUN));         /* where the corner sits */
-    st_edge_label("30", 12, 50);
-    st_edge_label("3 kHz", 192, 4);
-    cv_blit(0, 124);
+    int32_t my = 6 + (int32_t)(k4 * 32 / 127);           /* the illustrative descent, same maths */
+    cv_begin(240, 48, st_tok(ST_BG));
+    cv_line(30, 42, 210, 42, st_tok(ST_RULE));           /* baseline */
+    cv_line(30, 6, 210, 42, st_tok(ST_CYAN));            /* one-pole tilt, illustrative */
+    cv_rect(mx, my, 2, 42 - my, st_tok(ST_SUN));         /* where the corner sits */
+    st_edge_label("30", 12, 34);
+    st_edge_label("3 kHz", 192, 0);
+    cv_blit(0, 156);
 }
 static void st_glyph_display(void)               /* DISPLAY: backdrop thumbnails, active framed */
 {
@@ -3671,11 +3798,13 @@ static void app_main(void)
             flg_band = (rec.flags >> 1) & 3u;
             flg_ceil = (rec.flags >> 3) & 7u;
             flg_pulse = (rec.flags >> 6) & 1u;      /* A2 */
+            flg_pink = (rec.flags >> 7) & 1u;       /* A8 */
             st_persist_state = ST_P_RESTORED;
         } else {
             for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];   /* the compiled gentle defaults */
-            flg_pol = 0; flg_band = 0; flg_ceil = 0; flg_pulse = 0; /* factory: normal polarity, FULL band,
-                                      ceiling OFF, traditional burst (A2 byte-transparent default) */
+            flg_pol = 0; flg_band = 0; flg_ceil = 0; flg_pulse = 0; flg_pink = 0; /* factory: normal
+                                      polarity, FULL band, ceiling OFF, traditional burst, white-ish
+                                      noise (A2/A8 byte-transparent defaults) */
             st_persist_state = (rc == 0) ? ST_P_REFUSED : ST_P_FACTORY;
         }
         st_persist_pack(&st_committed);               /* seed the settle baseline: no gratuitous first write */
