@@ -1613,6 +1613,130 @@ frames regenerate). README gains musician-language CTA paragraph + page inventor
 voice-split clean (no mechanism terms on public surfaces).
 
 
+### A3 — THE phase-alignment instrument (ADOPTION WAVE; DONE; owner law satisfied verbatim)
+
+Owner-steer item from §18.6 ("THE BIG ONE"): identical signal BOTH channels, continuous
+relative phase shifter 0–360° in 1° steps via a phase-offset SECOND ACCUMULATOR reading a
+shared generator/envelope — explicitly NOT all-pass guessing — plus sample-accurate
+integer delay 0–50 ms displayed in ms AND metres AND feet (c = 343 m/s stated on-page),
+deepest-null hunt UX, delay-line RAM reported from pool headroom. New page PG_ALIGN
+appended at the tail (append-only law; persisted ui_page 0..15 keep meaning; head chip
+n/16), rows TOOL/OFFSET/DELAY, note "C = 343 M/S - FLAT BAR CANCELS" (convention + hunt
+target ON the page), glyph = conversion strip + live cancellation bar (scale 0/50/100,
+magenta fill shrinking as the legs cancel; flat = target). Session cells st_ph_deg/
+st_ph_dly mirror into volatile mailboxes flg_ph_arm/flg_ph_deg/flg_ph_dly_ms consumed
+dip-gated exactly like band/pulse/pink/sub/tri/cta/rest (RUN -> start_dip; STOPPED+silent
+-> latch; releases/HOME fades DEFER). MRK_CELL namespace EXTENDED (aux >= 3 past the room
+trio; aux 0..2 untouched): OFFSET steps 1 DEGREE per detent (the owner's published quantum,
+one-to-one), DELAY steps 1 ms. Flags byte stays schema-saturated; all three mailboxes are
+SESSION-ONLY (power cycle returns the ratified transparent state).
+
+* Engine core (app_audio, per sample): `xr = v` BEFORE any branch => unarmed (default and
+  EVERY frozen script) renders out[2i+1] == out[2i] EXACTLY -> frozen WAV contract
+  invariant BY CONSTRUCTION. Armed + TONAL zone (Z_SINE/Z_SWEEP/Z_BURST incl. A7 triangle
+  and A4 packets -- same oscillator seat): the R leg reads source(ph + PHASE_Q32[deg]).
+  DESIGN LOCK: one accumulator read at two seats makes relative drift MATHEMATICALLY
+  IMPOSSIBLE (both seats share every inc glide, trim, wrap) -- the strongest form of the
+  shared-generator law; a second free-running accumulator could only DRIFT from the first,
+  so the read-side seat IS the promise perfected. Scope honesty: Z_NOISE (rng-stateful)
+  and Z_IMD (deliberate dual-tone sum) fall back to mono-dual while armed -- offsetting
+  those seats would be theatre; disclosed here and implied by the page. Delay: INTEGER
+  sample ring, power-of-two 4096 entries = 8192 B static .bss (mask indexing keeps the ISR
+  division-free; 4096 > 2205 = the 50 ms ceiling); post-envelope transport delay (a longer
+  PATH, not a different programme); warm-up outputs TRUE SILENCE until filled >= dly_n
+  (never stale audio from before the latch). Overflow audits inline: pr wraps u32 (= phase
+  wrap); nul sums are uint64 accumulators published SATURATED u32 (bound n*65536 disclosed);
+  the single percentage division rides the GLYPH at UI rate behind a bounded halving scan
+  (den >>= 1 until <= 2^24, never more than 8 iterations) -- the pi32v2 link carries NO
+  __udivdi3 (PROVEN: the first A3 build failed on exactly that symbol; house integer law
+  honoured; 32-bit div at control/UI rate is the A4 precedent).
+* Telemetry honesty: amp_max widens across BOTH legs while armed (unarmed x16 == xl so the
+  max is unchanged by construction); pub_ph_null semantics fixed MID-ACT after the raw-sum
+  direction was caught inverted by self-review before any render shipped: cancel =
+  (den-num)*100/den, triangle-inequality-bound, 100 = exact cancellation (flat bar = the
+  hunt target named in the page note), 0 = identical legs (full bar). Unarmed/non-tonal
+  leaves den == 0 -> full bar = honest "nothing cancelling".
+* Three bugs CAUGHT AND FIXED pre-delivery (disclosed per honest-deviation policy, each
+  with its catcher named): (1) glyph ms conversion was written off-by-ten (dmp*10/4410
+  would print "5 MS" for a real 50 ms seat) -- caught by writing the suite mirror FIRST
+  (test_delay_samples_exact round-trips all 51 members through the readback formula);
+  (2) null-bar direction inversion (see above) -- caught by reasoning about the raw-sum
+  ratio before rendering; (3) `(int16_t)xr` bare cast WRAPS at the full-scale edge where
+  sat16 CLAMPS (32768 -> -32768 vs 32767): the frozen-contract audit caught it on
+  z-a4_cta (R leg diverging wherever the envelope chain touches 32768) -- now sat16(xr),
+  twin identity by construction. Plus one UI catch from vision review: the "100" scale
+  label at x=222 clipped the right edge (~22 px wide at FONT_S) -> moved to x=212
+  (ends ~234, inside the 236 px audit limit), verified re-rendered.
+* PROOF SCRIPT incident (house-style loud failure, third time): z-a4_cta.txt's backward
+  wrap hop "page 0 -> 14 (CTA)" silently became "page 0 -> 15 (ALIGN)" when PG_ALIGN was
+  appended -- the append-only law grew the tail under a FROZEN script. The audit's
+  z-a4 baseline check flagged it (delta at frame 502569 = 11396 ms, right after the old
+  single-hop landed wrong). Fix: TWO spaced single detents (8600: 0->15, 8850: 15->14),
+  fold-rule compliant, comment discloses the drift; z-a4 re-rendered BYTE-EQUAL to its
+  recorded baseline feb9def8... afterwards. Lesson recorded: every tail-append must sweep
+  navigation-dependent scripts (z-a3 does its own single-hop-to-tail deliberately and is
+  unaffected).
+
+Proof ladder (verbatim-condensed, final binary sha256 4f8467a436b91f5b8c5e70fa4eeede0d25c072433e1ad9b1fc6541b85c11c461, 612,263 B / 597.9 KiB, FM-1_650):
+- Render z-a3_align.txt (1,146,368 frames): fold-rule compliant throughout (TEN spaced
+  detents walk DELAY 0->10 ms; FIFTEEN spaced detents walk OFFSET 0->15 deg WHILE RUNNING
+  so every press dips-and-lands musical; every btn-3 toggle tracked; KNOB4 backward hop
+  exercises the append-order wrap law LIVE 0->15). Probes `adopt_probes.py --suite a3`
+  **6/6 PASS** on DUAL-CHANNEL physics (new _read_stereo loader -- no mono collapse):
+  boot silence exact on both legs; UNARMED TWIN BIT-IDENTICAL max|L-R| = 0 LSB while a
+  tone runs at RMS 7155 (frozen path audible); HOME fade 1 exact zero both legs; ARMED
+  BITWISE DELAY max|R[n]-L[n-441]| = 0 LSB over [14400,15700) (same programme, pure
+  transport delay -> sample-accuracy proven to the last LSB); CORRELATION AT 15 DEG
+  rho_meas -0.9242 vs rho_pred -0.9246, achieved error 0.0003 against gate 0.02
+  (estimator upgraded mid-wave and DISCLOSED in-code: ZCR undercounted 7 exact-zero
+  samples giving f_hat 59.43 Hz where parabolic-FFT and complex-demodulation estimators
+  agree on 60.39..60.40; the phase model is sensitive at ~3.6 deg per Hz through the
+  w*D term, so estimator quality IS the measurement; bin quantum 0.286 Hz disclosed);
+  final HOME fade exact zero both legs.
+- Frozen-contract audit BEHAVIOURAL on the final binary: hello / walkers / spectrum /
+  polarity / a1 / a2 / a4 / a5 / a6 / a7 / a8 re-rendered -- ALL ELEVEN WAV SHAs IDENTICAL
+  to recorded baselines (z-a4 after the two-hop script fix); frozen hello.wav sha256
+  0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a **INVARIANT**.
+- Determinism double-run of z-a3 byte-equal sha256
+  1ee3dd751a87ddddb29d3ce4c19fa3fa017d2cb387023987e29c997fefb8cc1f (recorded as the new
+  baseline pair).
+- Suites: subtest **203 OK** (+9 A3 tests: exact delay-sample math over all 51 ms members
+  incl. readback round-trip; glyph-strip bounds over every latched seat; transparency
+  identity guards; NO-u64-division-in-ISR pin with the linker evidence quoted; PHASE_Q32
+  gates re-run (361 entries, P[0]=0, strictly ascending, P[180] within 1 LSB of 2^31);
+  mailbox/latch/dispatch/session-doctrine guards; cell-namespace + dispatch pins; script
+  lockstep across BOTH files incl. fold-rule compliance; probe-window phase discipline) /
+  repo **113 OK**; `gen_tables --check` OK (PHASE_Q32 already committed by the table
+  layer -- A3 consumes it, adds nothing hand-written to the generated block).
+- Budgets vs a6fab18 baseline: image **86176 B** of 581564 (A3 delta **+2816** vs post-A4
+  83360: mailboxes + eng_t latches + dual-leg core + glyph + formatter cases + dispatch
+  extension), RAM .data+.bss **27088 B** of 98304 (**+8240**: the 8192 B delay ring +
+  latches/publishes/cells at the struct edge), pool **42240 B** ±0 (static .bss choice
+  disclosed: ag_pool v0.4 ring deliberately NOT adopted this wave per R1 pin deferral).
+- Vision self-assessment (critical, expected deltas described): dinghy-12900 (menu OPEN,
+  engine stopped): chips SUBTEST/MENU/16/16/STOP correct (16 = new tail count), rows
+  TOOL=ARMED/OFFSET=0 deg/DELAY=10 ms with DELAY selected, strip "C = 343 M/S - FLAT BAR
+  CANCELS", conversion "10 MS = 3.43 M = 11.3 FT" VERIFIED arithmetically (441 samples =
+  10.0 ms; 441*343/44100 = 3.43 m; 3.43*3.28084 = 11.25 -> "11.3" ft within the
+  disclosed 0.3% truncation band), bar FULL magenta = honest "no cancellation yet" (tool
+  armed but silent: den==0 -> nul=0 -> full span -- semantics documented in-code), scale
+  labels 0/50/100 present; ONE defect found and fixed (right-edge clip on "100"). 
+  dinghy-19500 (post-walk, menu open WHILE RUNNING): RUN indicator visible (house law made
+  visible), OFFSET=15 deg selected, bar fill ~1/8 magenta consistent with deep partial
+  cancellation at 15 deg + 441-sample delay (rho -0.92 measured on audio), "100" fully
+  visible post-fix, zero overlap/clipping/garbling anywhere. Gallery regeneration deferred
+  to the wave-end pass (only moved frames regenerate; ALIGN frames are NEW pages -- they
+  join the gallery set there, committed tables updated then).
+- Matrix diff: PG_ALIGN gives KNOB1 (cursor), KNOB2 (OFFSET/DELAY adjust), KNOB3/KNOB4
+  (page nav incl. the live backward-wrap exercise) their jobs; the R LEG itself gains a
+  permanent job on every tonal voice while armed (and the L leg keeps the reference bytes
+  untouched). Voice-split: README gains musician-language ALIGN paragraph only ("line your
+  sub up by ear and eye", three-way distance display, flatten-the-bar hunt, session-only
+  honesty); zero mechanism terms on public surfaces (accumulator/Q32/dip-gate vocabulary
+  stays in TECHNICAL/app.c comments); app.json untouched; non-RGB doctrine respected (all
+  cues are LCD palette colours + text, no LED writes anywhere in the act).
+
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

@@ -657,10 +657,11 @@ class A8PinkNoise(unittest.TestCase):
 
     def test_zone_reset_latches_pink_and_reseeds_voss(self):
         i = APPC.index("e->pink = (uint8_t)(flg_pink & 1u);")
-        # window widened +700 -> +1400 (A4 disclosure): the cta/rest latch insertion grew
-        # the comment mass between the pink latch and the Voss reseed lines by ~326 chars,
-        # legitimately pushing them past the old forward window. Pin CONTENT unchanged.
-        window = APPC[max(i - 1200, 0):i + 1400]
+        # window history: +700 -> +1400 (A4: cta/rest latch mass) -> +2600 (A3: the
+        # phase-tool latch block plus its shared-generator disclosure comment landed
+        # between the pink latch and the Voss reseed lines). Pin CONTENT unchanged --
+        # the three assertions below still bind verbatim; only the search radius grew.
+        window = APPC[max(i - 1200, 0):i + 2600]
         self.assertIn("e->vrng = NOISE_SEED ^ 0x5A8C6A37u;", window,
                       "deterministic seed derivation, distinct from the white rng")
         self.assertIn("e->vcnt = 0; e->vprev = 0; e->vtot = 0;", window,
@@ -838,14 +839,18 @@ class A6RoomModes(unittest.TestCase):
 
     # ---- (3) source guards: append-only law, session-only choice, zero audio contact ----
     def test_page_appended_never_inserted(self):
-        # A7 appended PG_SUB, A4 appended PG_CTA -- the append-only law survives all grows
-        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, NPAGES };", APPC,
-                      "PG_ROOM/PG_SUB/PG_CTA sit at the TAIL (persisted ui_page 0..14 keep meaning)")
+        # A7 appended PG_SUB, A4 appended PG_CTA, A3 appended PG_ALIGN -- the append-only
+        # law survives every grow (pin refreshed for the A3 tail, contents unchanged)
+        self.assertIn("PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };", APPC,
+                      "ROOM/SUB/CTA/ALIGN sit at the TAIL (persisted ui_page 0..15 keep meaning)")
         i = APPC.index('{"ROOM",')
         j = APPC.index('{"CRAWL",')
         self.assertGreater(i, j, "ROOM entry physically after CRAWL in the PAGES table")
         k = APPC.index('{"SUB",')
         self.assertGreater(k, i, "SUB entry physically after ROOM (append order kept)")
+        m = APPC.index('{"ALIGN",')
+        l = APPC.index('{"CTA",')
+        self.assertGreater(m, l, "ALIGN entry physically after CTA (append order kept)")
 
     def test_dims_session_only_never_persisted(self):
         # documented choice: dims are session input; flags byte saturated; EPOCH stays 1
@@ -1253,8 +1258,10 @@ class A4CtaBursts(unittest.TestCase):
                              f"{banned} must NOT touch persistence (session-only doctrine)")
 
     def test_dispatch_nine_mailboxes_and_snap(self):
-        self.assertIn("row->aux == 7 ? flg_cta : flg_rest", APPC,
-                      "dispatch chain extended to nine mailboxes (A4)")
+        # A3 EXTENDED the chain nine -> eleven (aux 9 = flg_ph_arm); the guard tracks the
+        # ratified shape -- it asserts the FULL current chain, never a stale prefix
+        self.assertIn("row->aux == 8 ? flg_rest : flg_ph_arm", APPC,
+                      "dispatch chain extended to eleven mailboxes (A4 nine + A3 arm)")
         self.assertIn("row->aux == 7 ? 11u", APPC, "PRESET row mx = 11 members")
         self.assertIn("row->aux == 8 ? 4u", APPC, "REST row mx = 4 ladder rungs")
         self.assertIn('{"PRESET",    MRK_FLAG, 7, MFMT_CTA, 0}', APPC)
@@ -1271,8 +1278,8 @@ class A4CtaBursts(unittest.TestCase):
                       "window widened past the glide-disclosure comment mass)")
 
     def test_page_tail_append_order(self):
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, NPAGES };",
-                      APPC, "PG_CTA appended at the tail (persisted ui_page 0..14 keep meaning)")
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };",
+                      APPC, "PG_ALIGN appended after PG_CTA (persisted ui_page 0..15 keep meaning)")
         self.assertIn('{"CTA",       ROWS_CTA,', APPC)
         self.assertIn('"Study set, not conformance"', APPC,
                       "R10 honesty doctrine rides the page note")
@@ -1284,6 +1291,195 @@ class A4CtaBursts(unittest.TestCase):
         self.assertLessEqual(len(cap), 31, "width audit: caption fits the 240 px strip")
         self.assertIn(cap, APPC, "caption shipped verbatim in the glyph")
         self.assertIn("cv_blit(0, 156);", APPC, "glyph blit clears the footer ramp (A6/A7 geometry)")
+
+# ================================================================= ADOPTION WAVE: A3
+class A3PhaseAlignment(unittest.TestCase):
+    """A3 phase-alignment instrument (THE BIG ONE -- owner law: shared generator, never
+    an all-pass guess). Runtime physics lives in scripts/adopt_probes.py --suite a3 on
+    the INTERLEAVED dual-channel WAV (the host renderer fills both slots from out[];
+    L = reference leg, R = twin). This class pins the contract sides that need no audio:
+    the exact sample math of the delay seat, the transparency identity that keeps the
+    frozen WAV invariant by construction, the committed PHASE_Q32 gate re-run here, the
+    mailbox/latch/dispatch source guards, and the session-only persistence doctrine.
+    The 64-bit-division ban (linker has no __udivdi3 -- proven by the first A3 build
+    failing on exactly that symbol) is pinned too: the ISR publishes RAW saturated sums;
+    only the glyph divides, at UI rate."""
+
+    # ---- (5) timeline lockstep: z-a3_align.txt events vs adopt_probes --suite a3 ----
+    def _events(self, name):
+        ev = []
+        path = HERE.parent / "scripts" / name
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            ev.append((int(parts[0]), parts[1], parts[2:]))
+        return ev
+
+    def test_script_lockstep(self):
+        ev = self._events("z-a3_align.txt")
+        ts = [t for t, _, _ in ev]
+        self.assertEqual(ts, sorted(ts), "script must be monotonic in time")
+        d = {(t, k): tuple(a) for t, k, a in ev}
+        self.assertEqual(d[(5000, "btn")], ("12",), "unarmed reference trigger at 5000")
+        self.assertEqual(d[(6000, "btn")], ("8",), "HOME isolates the stage before arming")
+        # menu toggle bookkeeping: four btn 3 presses = two clean open/close pairs
+        b3 = [t for t, k, args in ev if k == "btn" and tuple(args) == ("3",)]
+        self.assertEqual(len(b3), 4, "menu opened/closed twice (tracked pairs)")
+        self.assertEqual((b3[0], b3[1], b3[2], b3[3]), (7200, 13300, 15000, 19900))
+        self.assertEqual(d[(13700, "btn")], ("12",), "ARMED trigger (delay seat latched 441)")
+        self.assertEqual(d[(24500, "btn")], ("8",), "final HOME from the armed run")
+        self.assertEqual(ev[-1][1], "end")
+        shots = [t for t, k, _ in ev if k == "shot"]
+        self.assertEqual(len(shots), 5, "five gallery frames (A..E story beats)")
+        # FOLD RULE: every multi-step walk is SPACED SINGLE-DETENT events
+        delay_walk = [t for t, k, a in ev if k == "enc" and a == ["3", "1"] and 10000 <= t <= 12600]
+        self.assertEqual(delay_walk, list(range(10200, 12451, 250)),
+                         "DELAY 0->10 ms = ten single detents at 250 ms spacing")
+        offset_walk = [t for t, k, a in ev if k == "enc" and a == ["3", "1"] and 15700 <= t <= 19400]
+        self.assertEqual(len(offset_walk), 15, "OFFSET 0->15 deg = fifteen single detents")
+        gaps = [b - a for a, b in zip(offset_walk[:-1], offset_walk[1:])]
+        self.assertTrue(all(g >= 200 for g in gaps), f"detents spaced >=200 ms: {gaps}")
+        # cursor choreography: two downs (TOOL->OFFSET->DELAY), one up back to OFFSET
+        self.assertEqual([d[(t, "enc")] for t in (9400, 9800, 15400)],
+                         [("2", "1"), ("2", "1"), ("2", "-1")])
+
+    def test_probe_windows_inside_phases(self):
+        pr = (HERE.parent / "scripts" / "adopt_probes.py").read_text(encoding="utf-8")
+        # (1) boot silence ends before the first trigger
+        self.assertIn("seg(L, 0, 4900)", pr)
+        self.assertTrue(4900 < 5000)
+        # (2) unarmed twin window: inside the attack-settled run, before HOME
+        self.assertIn("seg(L, 5400, 5900)", pr)
+        self.assertTrue(5000 + 300 < 5400 and 5900 < 6000)
+        # (3) fade-1 tail: after HM_LEN (~800 ms) past the 6000 fade start
+        self.assertIn("seg(L, 6900, 7100)", pr)
+        self.assertTrue(6000 + 800 < 6900)
+        # (4) BITWISE delay window: settles after the 13700 trigger (+ warm-up 441 samples
+        #     = 10 ms, + attack ~320 ms) and ENDS STRICTLY BEFORE the first offset detent
+        #     15800 -- otherwise the seat re-locks mid-window and the identity breaks
+        self.assertIn("seg(L, 14400, 15700)", pr)
+        self.assertTrue(13700 + 700 <= 14400 and 15700 < 15800)
+        # (5) correlation window: after the LAST offset detent (19300) + dip settling
+        #     (DIPO/DIPI ~16 ms each + g_pat recovery, disclosed margin 1200 ms), and
+        #     strictly before the 24500 HOME fade
+        self.assertIn("seg(L, 20500, 24000)", pr)
+        self.assertTrue(19300 + 1200 <= 20500 and 24000 < 24500 - 300)
+        # (6) fade-2 tail after the final HOME
+        self.assertIn("seg(L, 25400, 25900)", pr)
+        self.assertTrue(24500 + 800 < 25400 and 25900 < 26000)
+
+    # ---- (1) delay-sample math: EXACT for every member of the 0..50 ms range ----
+    def test_delay_samples_exact(self):
+        # engine formula (mirrored verbatim): n = (ms*44100 + 500) / 1000, clamp 2205
+        for ms in range(0, 51):
+            n = (ms * 44100 + 500) // 1000
+            self.assertLessEqual(n, 2205, f"{ms} ms exceeds the ceiling guard")
+            # half-up rounding honesty: n is the NEAREST integer sample count
+            exact = ms * 44100 / 1000
+            self.assertLessEqual(abs(n - exact), 0.5 + 1e-9)
+            # glyph readback round-trips EVERY member: |n - ms*44.1| <= 0.5 =>
+            # |n/44.1 - ms| <= 0.0114 => nearest-int readback returns ms exactly
+            back = (n * 100 + 2205) // 4410
+            self.assertEqual(back, ms, f"{ms} ms -> {n} samples -> readback {back}")
+        # spot lattice: whole-ms values are exact multiples of 44.1 samples; the engine
+        # never claims sub-sample resolution it does not have (disclosed in TECHNICAL)
+        self.assertEqual((10 * 44100 + 500) // 1000, 441)
+        self.assertEqual((50 * 44100 + 500) // 1000, 2205)
+
+    def test_glyph_strip_math_bounds(self):
+        # st_glyph_align integer conversions must stay inside their disclosed bands for
+        # EVERY latched seat: ms<=50, m_h<=1715 hundredths, ft10<=563 tenths, buffer 32
+        for dmp in list(range(0, 2206, 37)) + [2205]:
+            ms = (dmp * 100 + 2205) // 4410
+            m_h = (dmp * 343 * 100 + 22050) // 44100
+            ft10 = (m_h * 328 + 500) // 1000
+            self.assertLessEqual(ms, 50)
+            self.assertLessEqual(m_h, 1715)          # 17.15 m ceiling (c=343 stated)
+            self.assertLessEqual(ft10, 563)          # 56.3 ft ceiling
+            worst = len(f"{ms} MS = {m_h // 100}.{m_h % 100:02d} M = {ft10 // 10}.{ft10 % 10} FT")
+            self.assertLessEqual(worst + 1, 32, "buf[32] bounds hold by construction")
+
+    # ---- (2) transparency identity: frozen contract BY CONSTRUCTION ----
+    def test_unarmed_path_is_the_frozen_path(self):
+        # the engine sets xr = v BEFORE any tool branch; the branch fires only when
+        # ph_on latched 1 AND a tonal zone. Unarmed => out[2i+1] == out[2i] exactly.
+        i_pol = APPC.index("v = m15(v, e->pol_g);")
+        i_xr = APPC.index("xr = v;", i_pol)
+        self.assertLess(i_xr - i_pol, 200,
+                        "transparent default rides IMMEDIATELY after the polarity compose "
+                        "(gap = the trailing comment on that line, nothing else)")
+        i_gate = APPC.index("if (e->ph_on && (e->zone == Z_SINE || e->zone == Z_SWEEP || e->zone == Z_BURST))", i_xr)
+        self.assertGreater(i_gate, i_xr, "the scope gate comes AFTER the transparent default")
+        seg = APPC[i_gate:i_gate + 3000]
+        self.assertIn("TRIA[pr >> 23]", seg, "tonal seat reads through the committed tables")
+        self.assertIn("sst_sin(pr)", seg)
+        self.assertIn("out[2u * i + 1u] = x16;", APPC, "R leg written from the twin variable")
+        # boot default: ph_on latches from flg_ph_arm & 1, whose boot value is 0
+        self.assertIn("e->ph_on = (uint8_t)(flg_ph_arm & 1u);", APPC)
+
+    def test_no_u64_division_in_isr(self):
+        # the pi32v2 link carries NO __udivdi3 (first A3 build failed on exactly that
+        # symbol -- real evidence, recorded). Pin the ratified shape: raw saturated
+        # u32 sums published from app_audio; the single division rides the glyph, with
+        # an overflow-safe bounded halving scan first (house integer law).
+        self.assertNotIn("/ nul_ref", APPC, "no 64-bit division left in the engine path")
+        self.assertIn("pub_nul_num = (nul_acc > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)nul_acc;", APPC)
+        self.assertIn("pub_nul_den = (nul_ref > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)nul_ref;", APPC)
+        self.assertIn("while (den > (1u << 24)) { den >>= 1; num >>= 1; }", APPC,
+                      "bounded halving scan keeps the ratio math inside u32")
+        self.assertIn("uint32_t nul = den ? ((den - num) * 100u + den / 2u) / den : 0u;", APPC,
+                      "guarded UI-rate CANCELLATION percent (triangle-inequality bound) + sat clip")
+
+    # ---- (3) committed table gates re-run here ----
+    def test_phase_q32_gate_rerun(self):
+        P = T["PHASE_Q32"]
+        self.assertEqual(len(P), 361, "one entry per degree 0..360 inclusive")
+        self.assertEqual(P[0], 0, "zero degrees = transparent seat")
+        # monotone increasing across the circle (mod 2^32 handled by the engine's u32 wrap;
+        # the TABLE itself is strictly ascending in Q32 units)
+        self.assertTrue(all(P[k] < P[k + 1] for k in range(360)), "strictly ascending seats")
+        # 180 degrees must land within one LSB of the true half-circle (2^31)
+        self.assertLessEqual(abs(P[180] - 2147483648), 1)
+        # generation quantum: ~2^32/360 = 11930465 +- rounding
+        self.assertAlmostEqual(P[1] / 11930465.0, 1.0, delta=0.01)
+
+    # ---- (4) engine source guards ----
+    def test_mailboxes_latches_and_session_doctrine(self):
+        for name in ("flg_ph_deg", "flg_ph_arm", "flg_ph_dly_ms"):
+            self.assertIn(f"static volatile uint32_t {name};", APPC,
+                          f"{name} declared (main-loop writer, dip-gated consumer)")
+        self.assertIn("e->ph_deg_l = (uint16_t)(flg_ph_deg > 360u ? 360u : flg_ph_deg & 511u);", APPC)
+        self.assertIn("e->dly_n = (uint16_t)((flg_ph_dly_ms * 44100u + 500u) / 1000u);", APPC)
+        self.assertIn("if ((flg_ph_arm & 1u) != (uint32_t)e->ph_on) {", APPC,
+                      "dip-gated consumption identical to band/pulse/pink/sub/tri/cta/rest")
+        # SESSION-ONLY: none of the three may ride the persisted record
+        p0 = APPC.index("} st_persist_t;")
+        region = APPC[max(p0 - 1600, 0):p0 + 2600]
+        for banned in ("flg_ph_deg", "flg_ph_arm", "flg_ph_dly_ms"):
+            self.assertNotIn(banned, region,
+                             f"{banned} must NOT touch persistence (session-only doctrine)")
+        # ring geometry: power-of-two, mask-indexed (division-free ISR path)
+        self.assertIn("#define A3_DLINE_N 4096u", APPC)
+        self.assertIn("& A3_DLINE_M", APPC)
+        self.assertEqual(APPC.count("static int16_t a3_dline[A3_DLINE_N];"), 1)
+
+    def test_cell_namespace_extension_and_dispatch(self):
+        # MRK_CELL aux>=3 extends past the room trio WITHOUT touching aux 0..2
+        self.assertIn("row->kind == MRK_CELL && row->aux >= 3u", APPC)
+        self.assertIn('{"TOOL",      MRK_FLAG, 9, MFMT_ARM, 0}', APPC)
+        self.assertIn('{"OFFSET",    MRK_CELL, 3, MFMT_PHDEG, 0}', APPC)
+        self.assertIn('{"DELAY",     MRK_CELL, 4, MFMT_PHDLY, 0}', APPC)
+        self.assertIn("row->aux == 8 ? flg_rest : flg_ph_arm", APPC,
+                      "dispatch chain now eleven mailboxes")
+        self.assertIn("PG_ALIGN, NPAGES };", APPC, "page appended at the tail")
+        self.assertIn('"C = 343 M/S - FLAT BAR CANCELS"', APPC,
+                      "convention + hunt target ON the page note (mission text verbatim)")
+        self.assertIn("case PG_ALIGN:", APPC, "glyph dispatch wired")
+        # the glyph shows ENGINE truth (latched seats), never mailbox wishes
+        self.assertIn("uint32_t dmp = pub_ph_dmp;", APPC)
+        self.assertIn("pub_ph_deg = e->ph_deg_l;", APPC)
 
 # ============================================================ acceptance-render pick law
 class AcceptanceRenderPick(unittest.TestCase):

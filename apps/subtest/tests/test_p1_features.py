@@ -291,9 +291,11 @@ class TourNavigation(unittest.TestCase):
     }
 
     def test_enum_tail_is_fifteen_pages(self):
-        # A6 appended PG_ROOM, A7 appended PG_SUB, A4 appended PG_CTA (append-only law:
-        # persisted ui_page 0..14 keep meaning -- the tail grew, nothing was inserted)
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, NPAGES };", APPC)
+        # A6 appended PG_ROOM, A7 appended PG_SUB, A4 appended PG_CTA, A3 appended PG_ALIGN
+        # (append-only law: persisted ui_page 0..15 keep meaning -- the tail grew, nothing
+        # was inserted). Name kept historical ("fifteen" was the count when written; the
+        # guard below binds the CURRENT ratified sixteen-page tail).
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, NPAGES };", APPC)
 
     def test_every_shot_lands_on_its_intended_page(self):
         page, cur, menu_on = 0, 0, False

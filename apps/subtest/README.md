@@ -93,15 +93,15 @@ set should: no surprises, no menus in the way):
 |---|---|
 | **KNOB 1** | Move the cursor between rows |
 | **KNOB 2** | Change the selected row — every tiny turn moves it one step |
-| **KNOB 3 / KNOB 4** | Page forward / page back through the fifteen pages |
+| **KNOB 3 / KNOB 4** | Page forward / page back through the sixteen pages |
 | **PLAY / HOME / keys** | Keep working exactly as above — the menu is a layer, not a cage |
 
 The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, **SWEEP**,
 **BURST**, **NOISE**, **IMD** (one editing page per voice, with the numbers spelled out),
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
 the identity string to quote when you ask for help) — plus the working guides **POLARITY**,
-**PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, and the **CTA** packet bench
-(both below).
+**PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, the **CTA** packet bench, and the
+**ALIGN** phase tool (all below).
 
 **ROOM — what does my room want?** Dial your listening room's length, width and height
 (one detent = five centimetres, two to ten metres) and the page answers with the three
@@ -125,6 +125,19 @@ carries its own safety text: cone straight at rest with no rubbing, listen for l
 the slowest speeds, and port chuff should fade as you climb past 10 Hz. If anything
 rides or rubs — stop. The instrument's note strip says exactly that, because the first
 instruction of any mechanical test is knowing when to quit.
+
+**ALIGN — line your sub up with the mains by ear and eye.** Two voices leave the
+instrument: one stays put, the other is the same sound shifted in time and nudged in
+phase against it. Turn OFFSET to slide that nudge through a full circle, one degree at
+a time; turn DELAY to push the moving voice out by whole samples, up to fifty
+milliseconds, and the page shows the same distance three ways — milliseconds, metres,
+feet — because sound travels 343 metres a second and you may know your furniture better
+than you know time. Below them runs a bar: it starts full when the two voices agree and
+flattens as they cancel. Hunt the flattest spot — that is where the bass disappears at
+your listening seat, and wherever the sound comes back strongest after you move the bar
+is where your sub belongs. Both dials return to zero when the power goes off, so the
+instrument always wakes up honest. The two voices never fight over level or tone: it is
+the same programme twice, one of them simply arriving later.
 
 **CTA — eleven short bursts at the classic test frequencies.** Pick one of the eleven
 familiar low-frequency tones (20 through 200 Hz) and the instrument plays it as a short

@@ -38,6 +38,32 @@ GAIN = T["GAIN"]
 FS = 44100
 
 
+def _read_stereo(path):
+    """A3 loader: returns (L, R, rate) WITHOUT the mono collapse -- the phase-alignment
+    instrument renders two INDEPENDENT legs and every probe below measures their RELATION.
+    Same RIFF parsing discipline as _read (single source of truth for chunk walking)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise SystemExit(f"{path}: not RIFF/WAVE")
+    pos, ch, bits, rate, raw = 12, None, None, None, None
+    while pos + 8 <= len(data):
+        cid = data[pos:pos + 4]
+        sz = struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        body = data[pos + 8:pos + 8 + sz]
+        if cid == b"fmt ":
+            f2 = struct.unpack("<HHIIHH", body[:16])
+            ch, rate, bits = f2[1], f2[2], f2[5]
+        elif cid == b"data":
+            raw = np.frombuffer(body, dtype="<i2").reshape(-1, ch).astype(np.float64)
+        pos += 8 + sz + (sz & 1)
+    if raw is None or bits != 16:
+        raise SystemExit(f"{path}: need 16-bit data chunk")
+    if ch != 2:
+        raise SystemExit(f"{path}: A3 needs stereo, got {ch} channel(s)")
+    return raw[:, 0].copy(), raw[:, 1].copy(), rate
+
+
 def _read(path):
     with open(path, "rb") as f:
         data = f.read()
@@ -831,12 +857,114 @@ def probes_a4(P, x):
     return P
 
 
+def probes_a3(P, L, R):
+    """A3 phase-alignment instrument on REAL dual-channel renders (z-a3_align.txt).
+
+    Measured quantities and their calibrated estimators (p1_probes methodology; external
+    glitch_detect STEP classes remain INADMISSIBLE on clean tonal content):
+      * TWIN IDENTITY (unarmed): max|L-R| must be EXACTLY 0.0 while a tone runs unarmed --
+        the frozen-contract path audible (out[2i+1] == out[2i] by construction).
+      * BITWISE DELAY (armed, offset 0): xr[n] == xl[n-D] EXACTLY, D=441 samples (10 ms,
+        half-up exact: 10*44100/1000 = 441). Same programme, pure transport delay =>
+        sample-accurate integer delay proven to the LAST LSB, tolerance 0.
+      * CORRELATION (armed, offset 15 deg): rho(L,R) = cos(theta - 2*pi*f*D/FS) where
+        theta = PHASE_Q32[15]/2^32*2pi and f is ESTIMATED from the render itself by
+        zero-crossing rate over the measurement window (quantum = FS/(2N), disclosed per
+        run); the delay term dominates at 60 Hz-class tones, so a naive cos(15 deg) gate
+        would be physics-free guessing. Gate: |rho_meas - rho_pred| <= 0.02.
+      * FADES: every HOME fade ends in EXACT zero on BOTH legs (musical stop law).
+    Timeline constants pinned by tests/test_adopt_features.A3PhaseAlignment::test_script_lockstep.
+    """
+    def seg(x, t0_ms, t1_ms):
+        i0, i1 = int(t0_ms * FS / 1000), int(t1_ms * FS / 1000)
+        return x[i0:i1]
+
+    # (1) boot silence, BOTH legs: the safe-boot policy predates A3 and must survive it
+    lead = max(float(np.max(np.abs(seg(L, 0, 4900)))), float(np.max(np.abs(seg(R, 0, 4900)))))
+    P.check("A3.boot_silence_both_legs", lead == 0.0,
+            f"max|sample| over [0,4900) ms: L/R combined {lead:.0f} (tol 0 -- engine starts STOPPED)")
+
+    # (2) UNARMED TWIN IDENTITY on real audio: trigger 5000, unarmed baseline run
+    # Window starts 5400: the attack ramp (~ATK_STEP per 32-sample block => ~320 ms
+    #     to full scale) must be DONE before the loudness gate means anything; the twin
+    #     identity itself holds at every ramp sample (same bytes either way).
+    bl, br = seg(L, 5400, 5900), seg(R, 5400, 5900)
+    twin = float(np.max(np.abs(bl - br)))
+    loud = float(np.sqrt(np.mean(bl * bl)))
+    P.check("A3.unarmed_twin_bit_identical", twin == 0.0 and loud > 1000.0,
+            f"max|L-R| unarmed: {twin:.0f} (tol 0); baseline RMS {loud:.0f} LSB (sound really runs)")
+
+    # (3) first HOME fade -> exact zero BOTH legs (fade 6000, HM_LEN ~800 ms)
+    h1 = max(float(np.max(np.abs(seg(L, 6900, 7100)))), float(np.max(np.abs(seg(R, 6900, 7100)))))
+    P.check("A3.home_fade1_exact_zero_both", h1 == 0.0,
+            f"max|sample| after fade 1: {h1:.0f} (tol 0)")
+
+    # (4) ARMED BITWISE DELAY: trigger 13700 with D=441 samples, offset still 0 deg.
+    #     Window [14400,15700): after warm-up (441 samples = 10 ms) + attack settle, and
+    #     STRICTLY BEFORE the first offset detent (15800) which would re-lock the seat.
+    wl, wr_ = seg(L, 14400, 15700), seg(R, 14400, 15700)
+    D = 441
+    cmp_l, cmp_r = wl[:-D], wr_[D:]                      # align: R[n] vs L[n-D]
+    ident = float(np.max(np.abs(cmp_l - cmp_r))) if len(cmp_l) else 999999.0
+    rms_a = float(np.sqrt(np.mean(cmp_l * cmp_l)))
+    P.check("A3.delay_bitwise_exact", ident == 0.0 and rms_a > 1000.0,
+            f"max|R[n]-L[n-441]| armed@0deg: {ident:.0f} LSB (tol 0 = sample-accurate); "
+            f"window RMS {rms_a:.0f} LSB (tone really sounding)")
+
+    # (5) ARMED CORRELATION at 15 deg: fifteen single-detent presses 15800..19300 (250 ms
+    #     apart, fold-rule compliant), dips landing at envelope zeros; measure AFTER the
+    #     last dip settles: [20500, 24000).
+    ml, mr = seg(L, 20500, 24000), seg(R, 20500, 24000)
+    n = len(ml)
+    # FREQUENCY ESTIMATOR (upgraded mid-wave, disclosed): the first cut used zero-crossing
+    # rate; on THIS render ZCR undercounted (exact-zero samples at steep slopes break the
+    # sign-change tally -- 7 such samples measured) giving f_hat 59.43 Hz where two
+    # independent sub-bin estimators (parabolic-interpolated FFT peak AND complex
+    # demodulation + least-squares phase fit) agree on 60.39..60.40 Hz. The phase model is
+    # sensitive at ~3.6 deg per Hz through the w*D term, so estimator quality IS the
+    # measurement. Ratified estimator: parabolic interpolation on the Hann-windowed
+    # magnitude spectrum around the peak (classical sub-bin refinement; quantum << ZCR's).
+    win = np.hanning(n)
+    spec = np.abs(np.fft.rfft(ml * win))
+    freqs = np.fft.rfftfreq(n, 1.0 / FS)
+    ip = int(np.argmax(spec))
+    a_, b_, c_ = spec[ip - 1], spec[ip], spec[ip + 1]
+    den_ = a_ - 2.0 * b_ + c_
+    delta_ = 0.5 * (a_ - c_) / den_ if den_ != 0.0 else 0.0
+    f_hat = freqs[ip] + delta_ * (FS / n)                # parabolic-interpolated peak
+    q_zc = FS / n                                        # disclosed bin quantum
+    # predicted correlation: phase diff = theta - 2*pi*f*D/FS (R reads seat ph+theta AND
+    # arrives D samples late; the delay term dominates at this frequency class)
+    theta = T["PHASE_Q32"][15] / 2.0**32 * 2.0 * math.pi
+    rho_pred = math.cos(theta - 2.0 * math.pi * f_hat * D / FS)
+    ml_c = ml - ml.mean()
+    mr_c = mr - mr.mean()
+    denom = math.sqrt(float(np.sum(ml_c * ml_c)) * float(np.sum(mr_c * mr_c)))
+    rho_meas = float(np.sum(ml_c * mr_c)) / denom if denom > 0 else 0.0
+    err = abs(rho_meas - rho_pred)
+    P.check("A3.correlation_at_15deg", err <= 0.02 and n > 100000,
+            f"rho_meas {rho_meas:+.4f} vs rho_pred {rho_pred:+.4f} (theta=15deg, f_hat "
+            f"{f_hat:.3f} Hz, parabolic-FFT estimator, bin quantum {q_zc:.3f} Hz, D=441; "
+            f"gate |err| <= 0.02, achieved {err:.4f}, n={n})")
+
+    # (6) final HOME fade (24500) -> exact zero BOTH legs
+    h2 = max(float(np.max(np.abs(seg(L, 25400, 25900)))), float(np.max(np.abs(seg(R, 25400, 25900)))))
+    P.check("A3.home_fade2_exact_zero_both", h2 == 0.0,
+            f"max|sample| after final fade: {h2:.0f} (tol 0 -- musical stop, both legs)")
+    return P
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
     ap.add_argument("--suite", required=True,
-                    choices=("a5", "a1", "a2", "a8", "a6", "a7", "a4"))
+                    choices=("a5", "a1", "a2", "a8", "a6", "a7", "a4", "a3"))
     args = ap.parse_args()
+    if args.suite == "a3":
+        Lc, Rc, rate = _read_stereo(args.wav)
+        if rate != FS:
+            raise SystemExit(f"{args.wav}: expected {FS} Hz, got {rate}")
+        sys.exit(probes_a3(Probes(), Lc, Rc).summary())
     x, rate = _read(args.wav)
     if rate != FS:
         raise SystemExit(f"{args.wav}: expected {FS} Hz, got {rate}")
