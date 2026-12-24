@@ -113,6 +113,12 @@ static volatile uint32_t midi_inc_ovr, midi_lvl_ovr;  /* experimental MIDI mailb
  * (C5), the band preset swaps filter state at envelope zero via EV_BAND (P2 taste). */
 static volatile uint32_t flg_pol;                     /* polarity invert: 0 = normal, 1 = inverted   */
 static volatile uint32_t flg_band;                    /* noise band preset: 0 FULL .. 3 XOVER        */
+static volatile uint32_t flg_ceil;                     /* A5 MAX OUTPUT CEILING: 0 = OFF (no clamp,
+                                       frozen-path neutral) .. 7 = tightest step. Main-loop-owned;
+                                       the ISR consumes it at block rate and clamps the ONE level
+                                       glide target (g_lvl_tgt) -- every amplitude path (knob, MIDI
+                                       CC7, noise crest comp, future A7 subsonic cap) rides the same
+                                       per-sample g_lvl glide, so a clamp change is never a step (C5). */
 
 #define Z_SINE 0u
 #define Z_SWEEP 1u
@@ -1019,6 +1025,19 @@ static void block_update(eng_t *e)
     lv = k2;
     if (e->ml_act && midi_lvl_ovr <= 127u) lv = midi_lvl_ovr;
     e->g_lvl_tgt = GAIN[lv];
+    /* A5 MAX OUTPUT CEILING: the ONE chokepoint every amplitude glide target passes through.
+     * flg_ceil 0 = OFF leaves GAIN[lv] untouched (byte-identical frozen path by construction);
+     * 1..7 clamp the target DOWN to the simulated-and-invariant-gated CEIL_Q15 step, and the
+     * existing per-sample g_lvl glide carries the transition (C5 strict -- the clamp lands on
+     * the TARGET, never on the moving value). The ceiling can only lower, never raise: every
+     * CEIL_Q15 step <= GAIN[127] is asserted at generation time. A7's subsonic hard cap will
+     * compose here as an additional min(), so the owner-set ceiling always wins over anything
+     * a mode asks for. */
+    {
+        uint32_t ci = flg_ceil & 7u;
+        if (ci && (uint32_t)e->g_lvl_tgt > (uint32_t)CEIL_Q15[ci])
+            e->g_lvl_tgt = (int32_t)CEIL_Q15[ci];
+    }
     /* Sweep period recomputed EVERY block, ungated (measured: gating it on
      * zone==Z_SWEEP && st==ST_RUN left sw_den at its boot-zero through the first
      * dip-completion samples, and the catch-up loop below spun forever on den==0 —
@@ -2261,8 +2280,9 @@ enum { MRK_KNOB = 0, MRK_UI = 1, MRK_FIX = 2,
                                  main-loop-only; the ISR consumes mailboxes at block rate with
                                  glide mediation (C5), so nothing here touches audio state. */
 enum { MFMT_DB = 0, MFMT_CTS, MFMT_DUR, MFMT_CYC, MFMT_BW, MFMT_FQ, MFMT_MOV, MFMT_BDP, MFMT_PAL, MFMT_FIX,
-       MFMT_INV, MFMT_BAND };   /* P1 additions appended (existing values unchanged): polarity
-                                   degrees / noise-band preset name */
+       MFMT_INV, MFMT_BAND, MFMT_CEIL };   /* P1 additions appended (existing values unchanged):
+                                   polarity degrees / noise-band preset name. Adoption wave appends
+                                   MFMT_CEIL (A5 output-ceiling step name) -- same discipline. */
 typedef struct {
     const char *label;
     uint8_t kind;
@@ -2280,6 +2300,10 @@ typedef struct {
 static const st_row_t ROWS_TONE[] = {
     {"LEVEL",     MRK_KNOB, 1, MFMT_DB,  0},
     {"FINE TRIM", MRK_KNOB, 3, MFMT_CTS, 0},
+    {"CEILING",   MRK_FLAG, 2, MFMT_CEIL, 0},   /* A5: max-output protection step (mailbox
+                                                   flg_ceil 0=OFF..7). Third row => the fader
+                                                   glyph below was recomposed to the freed band
+                                                   (P1 noise-glyph respace precedent). */
 };
 static const st_row_t ROWS_SWEEP[] = {
     {"DURATION", MRK_KNOB, 3, MFMT_DUR, 0},
@@ -2436,12 +2460,13 @@ typedef struct {
     uint8_t  ui_cur;                 /* cursor row within that page */
     uint8_t  ui_vals[3];             /* animation / backdrop / palette */
     /* P1 wave setup: bit0 = polarity invert (R1), bits1-2 = noise band preset (R3/R5,
-     * 0=FULL..3=XOVER), bits3-7 = zero (future). The field was 'reserved' (zero-filled);
+     * 0=FULL..3=XOVER). ADOPTION WAVE (A5): bits3-5 = output-ceiling index (0=OFF..7),
+     * bits6-7 = zero (future). The field was 'reserved' (zero-filled);
      * EPOCH stays 1 on purpose: a v0.3 record reads back as flags=0 = normal polarity +
-     * FULL band = exactly its legacy behaviour, so upgrading never wipes an owner's
-     * saved setup. New firmware writing flags into the old byte position is equally
+     * FULL band + ceiling OFF = exactly its legacy behaviour, so upgrading never wipes an
+     * owner's saved setup. New firmware writing flags into the old byte position is equally
      * readable by old firmware (it ignores the byte) — forward-compatible by layout. */
-    uint8_t  flags;                  /* bit0 polarity invert, bits1-2 band preset, rest zero */
+    uint8_t  flags;                  /* bit0 polarity, bits1-2 band, bits3-5 ceiling, 6-7 zero */
 } st_persist_t;                      /* 14 bytes of fields (16 with struct alignment) << SECTOR_MAX */
 static uint8_t  st_persist_state = ST_P_FACTORY;   /* recall outcome; REFUSED is the loud diagnostic */
 static uint8_t  st_persist_force = 0;             /* SAVE-button request: skip settle, still silence-gated */
@@ -2461,7 +2486,8 @@ static uint8_t st_persist_valid(const st_persist_t *r)
     if (r->ui_vals[0] > 1u) return 0;             /* animation on/off           */
     if (r->ui_vals[1] > 2u) return 0;             /* backdrop SUBTLE/GRID/DUSK  */
     if (r->ui_vals[2] > 3u) return 0;             /* palette HOUSE/GREY/MONO/PAPER */
-    if (r->flags > 0x07u) return 0;               /* P1: bits 3-7 must be zero; band <= 3, pol <= 1 */
+    if (r->flags > 0x3Fu) return 0;               /* A5: bits 6-7 must be zero; band <= 3, pol <= 1,
+                                                     ceiling index is 3 bits (always <= 7 by width) */
     return 1;
 }
 /* gather the live setup into a record (main-loop-only callers; never ISR) */
@@ -2473,8 +2499,10 @@ static void st_persist_pack(st_persist_t *r)
     r->ui_page = ui_page;
     r->ui_cur  = ui_cur;
     for (j = 0; j < 3; j++) r->ui_vals[j] = ui_vals[j];
-    /* P1: pack the live wave setup into the flags byte (mailboxes are main-loop-owned) */
-    r->flags = (uint8_t)((flg_pol & 1u) | ((flg_band & 3u) << 1));
+    /* P1: pack the live wave setup into the flags byte (mailboxes are main-loop-owned).
+     * A5 extends the same byte: bits3-5 carry the ceiling index. st_persist_same compares
+     * the whole byte, so a ceiling tweak is a settle-window reset like any other change. */
+    r->flags = (uint8_t)((flg_pol & 1u) | ((flg_band & 3u) << 1) | ((flg_ceil & 7u) << 3));
 }
 /* field-wise equality (no libc dependency assumed beyond what platform.c already pulls) */
 static uint8_t st_persist_same(const st_persist_t *a, const st_persist_t *b)
@@ -2542,6 +2570,16 @@ static void st_row_value(const st_row_t *row, char *buf)
         scat(buf, band_names[flg_band & 3u]);
         break;
     }
+    case MFMT_CEIL: {                                 /* A5: OFF or the dB step name (-30.0 .. -3.0) */
+        uint32_t ci = flg_ceil & 7u;
+        if (!ci) {
+            scat(buf, "OFF");
+        } else {
+            fmt_dbx10(buf, CEIL_DBX10[ci]);
+            scat(buf, " dB");
+        }
+        break;
+    }
     case MFMT_MOV:
         scat(buf, ui_vals[0] ? "ON" : "OFF");
         break;
@@ -2603,17 +2641,22 @@ static void ui_adjust(int32_t delta)
          * like any knob write (upper-register-anchor precedent), so the preset lands BOTH
          * researched edges; trimming KNOB4 afterwards stays live. Preset FULL leaves the
          * user's corner untouched (no yank back). */
-        uint32_t cur = row->aux == 0 ? flg_pol : flg_band;
-        uint32_t mx  = row->aux == 0 ? 1u : 3u;
+        /* A5: aux selects the mailbox -- 0 polarity (max 1), 1 band (max 3), 2 ceiling (max 7).
+         * One dispatch, three mailboxes; the engine-side consumption doctrine is identical for
+         * all three (block-rate consume, glide mediation, boot-silent landing). */
+        uint32_t cur = row->aux == 0 ? flg_pol : row->aux == 1 ? flg_band : flg_ceil;
+        uint32_t mx  = row->aux == 0 ? 1u : row->aux == 1 ? 3u : 7u;
         int32_t v = (int32_t)cur + delta;
         if (v < 0) v = 0;
         if (v > (int32_t)mx) v = (int32_t)mx;
         if ((uint32_t)v != cur) {
             if (row->aux == 0) {
                 flg_pol = (uint32_t)v;
-            } else {
+            } else if (row->aux == 1) {
                 flg_band = (uint32_t)v;
                 if (v) { KN[3] = (uint8_t)BAND_SNAP[v - 1u]; P[3] = (uint32_t)BAND_SNAP[v - 1u]; }
+            } else {
+                flg_ceil = (uint32_t)v;
             }
             ui_dirty = 1;
         }
@@ -3086,31 +3129,36 @@ static const char *st_advice_for(uint32_t fx)      /* fx in 0.1 Hz units */
     if (fx < 1400u) return "Check your seat distance";
     return "Localizable: blend it in";
 }
-static void st_glyph_tone(void)                  /* TONE: fader mirror + the band-keyed advice */
+static void st_glyph_tone(void)                  /* TONE: fader mirror + the band-keyed advice.
+                                                    A5 RESPACE: the page grew a third row (CEILING),
+                                                    so the note strip moved down 32 px and this glyph
+                                                    was recomposed into the freed 48 px band at y=156
+                                                    (P1 noise-glyph respace precedent: same canvas,
+                                                    same elements, tighter rhythm — nothing dropped). */
 {
     uint32_t fw = KN[1] * 168u / 127u;
     char db[12];
     uint32_t dw;
-    cv_begin(240, 80, st_tok(ST_BG));            /* P1: +12 px band under the dB line for R6 */
-    st_edge_label("-48", 10, 24);                            /* the track's own scale ends */
-    st_edge_label("0 dB", 196, 24);
-    cv_rect(36, 26, 168, 8, st_tok(ST_BG_DEEP));
-    st_box(36, 26, 168, 8, st_tok(ST_RULE));
+    cv_begin(240, 48, st_tok(ST_BG));
+    st_edge_label("-48", 10, 2);                             /* the track's own scale ends */
+    st_edge_label("0 dB", 196, 2);
+    cv_rect(36, 4, 168, 8, st_tok(ST_BG_DEEP));
+    st_box(36, 4, 168, 8, st_tok(ST_RULE));
     if (fw > 1u) {
-        cv_rect(37, 27, (int32_t)fw - 1, 6, st_tok(ST_SEL));
-        cv_rect(36 + (int32_t)fw - 2, 26, 2, 8, st_tok(ST_TEXT));
+        cv_rect(37, 5, (int32_t)fw - 1, 6, st_tok(ST_SEL));
+        cv_rect(36 + (int32_t)fw - 2, 4, 2, 8, st_tok(ST_TEXT));
     }
     fmt_dbx10(db, DBX10[KN[1]]);
     scat(db, " dB");
     dw = (uint32_t)text_w(&FONT_S, db);
-    cv_text((int32_t)((240 - (int32_t)dw) / 2), 44, &FONT_S, db, st_tok(ST_MID));
+    cv_text((int32_t)((240 - (int32_t)dw) / 2), 18, &FONT_S, db, st_tok(ST_MID));
     {
         const char *adv = st_advice_for(st_fx_now());
         uint32_t aw = (uint32_t)text_w(&FONT_S, adv);
-        cv_text((int32_t)((240 - (int32_t)aw) / 2), 60, &FONT_S, adv, st_tok(ST_MID));
+        cv_text((int32_t)((240 - (int32_t)aw) / 2), 32, &FONT_S, adv, st_tok(ST_MID));
     }
-    cv_blit(0, 124);                                          /* tucked under the note (r2: close
-                                                                 the gaps — sparse-band review) */
+    cv_blit(0, 156);                                          /* A5: under the 3-row note strip,
+                                                                 clear of the footer ramp at 206 */
 }
 static void st_glyph_sweep(void)                 /* SWEEP: the log-trajectory curve + live dot */
 {
@@ -3459,15 +3507,29 @@ static void app_main(void)
             ui_cur  = rec.ui_cur;
             for (j = 0; j < 3; j++) ui_vals[j] = rec.ui_vals[j];
             /* P1 wave setup recall: mailboxes are main-loop-owned; landing them here means
-             * the engine's first block_update sees the recalled polarity/band before any
-             * sound exists (boot stays silent regardless — A5 doctrine, ratified core side).
-             * A v0.3 record reads flags=0 => normal polarity + FULL band => legacy behaviour. */
+             * the engine's first block_update sees the recalled polarity/band/ceiling before
+             * any sound exists. A v0.3 record reads flags=0 => normal polarity + FULL band +
+             * ceiling OFF => legacy behaviour.
+             *
+             * ===== A5 SAFE-BOOT-SILENT CONTRACT (formalised this wave) =====
+             * This recall path writes PARAMETERS ONLY. It must NEVER post EV_PLAY, call
+             * begin_run(), start_home(), or touch eng_t: the engine zero-initialises to
+             * ST_STOP with g_run = 0, so power-on is silent whatever the saved setup was,
+             * and sound exists only after an explicit owner action (PLAY, or a walker arm
+             * from STOP). Contractualised three ways: (1) this comment + the README
+             * musician-language sentence; (2) a source-guard test scanning this region for
+             * forbidden calls (tests/test_adopt_features.py); (3) runtime proof -- every
+             * host render begins with exact-zero samples until the script's first trigger
+             * (the z-a5 probe asserts leading silence on a fresh render). Downgrade story:
+             * an older firmware refusing flags>0x07 lands on factory defaults -- loud,
+             * never silently wrong (house culture). */
             flg_pol  = rec.flags & 1u;
             flg_band = (rec.flags >> 1) & 3u;
+            flg_ceil = (rec.flags >> 3) & 7u;
             st_persist_state = ST_P_RESTORED;
         } else {
             for (k = 0; k < NP; k++) KN[k] = (uint8_t)P[k];   /* the compiled gentle defaults */
-            flg_pol = 0; flg_band = 0;                          /* factory: normal polarity, FULL band */
+            flg_pol = 0; flg_band = 0; flg_ceil = 0;            /* factory: normal polarity, FULL band, ceiling OFF */
             st_persist_state = (rc == 0) ? ST_P_REFUSED : ST_P_FACTORY;
         }
         st_persist_pack(&st_committed);               /* seed the settle baseline: no gratuitous first write */

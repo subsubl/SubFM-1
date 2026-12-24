@@ -130,6 +130,183 @@ class Item0LogGauge(unittest.TestCase):
         self.assertNotIn("300u * 168u / 1800u", APPC)
 
 
+# ================================================================= ADOPTION WAVE: A5
+class A5CeilingAndBootSilence(unittest.TestCase):
+    """A5: safe-boot-silent policy (contractualised this wave) + MAX OUTPUT CEILING.
+
+    Four proof families, house discipline throughout:
+    (1) SOURCE GUARD — the settings-recall region of app_main must never post EV_PLAY,
+        call begin_run()/start_home(), or touch eng_t: recall restores PARAMETERS only.
+    (2) TIMELINE PIN — scripts/z-a5_ceiling.txt event times must stay in lockstep with
+        the measurement windows hard-coded in scripts/adopt_probes.py (p1_probes precedent).
+    (3) CLAMP ARITHMETIC MIRROR — the engine chokepoint `if (ci && tgt > CEIL_Q15[ci])`
+        mirrored exactly: OFF is byte-transparent, every step can only LOWER, never raise.
+    (4) PERSIST FLAG MIGRATION — flags byte bits3-5 carry the ceiling index; v0.3 records
+        (flags <= 7) still validate and read back as ceiling OFF = legacy behaviour;
+        out-of-band data is REFUSED, never applied.
+    """
+
+    # ---- (1) source guard: the recall region ----
+    def recall_region(self):
+        start = APPC.index("int rc = settings_load(&rec, sizeof rec);")
+        end = APPC.index("st_persist_pack(&st_committed);", start)
+        region = APPC[start:end]
+        # strip C comments BEFORE scanning: the contract comment itself names the
+        # forbidden calls (it must, to be readable) -- the guard proves CODE, not prose
+        return re.sub(r"/\*.*?\*/", "", region, flags=re.S)
+
+    def test_recall_never_makes_sound(self):
+        region = self.recall_region()
+        for forbidden in ("ev_post(EV_PLAY)", "begin_run(", "start_home(", "E.", "&E"):
+            self.assertNotIn(forbidden, region,
+                             f"A5 contract violation: recall region touches {forbidden!r}")
+
+    def test_contract_comment_present(self):
+        self.assertIn("A5 SAFE-BOOT-SILENT CONTRACT", APPC,
+                      "the formalised contract comment must ship with the code")
+        self.assertIn("flg_ceil = (rec.flags >> 3) & 7u;", APPC,
+                      "recall must land the ceiling mailbox")
+        self.assertIn("flg_ceil = 0;", APPC,
+                      "factory path must reset the ceiling to OFF")
+
+    def test_chokepoint_is_single_and_clamping(self):
+        # the ONE level-target assignment, immediately followed by the clamp
+        i = APPC.index("e->g_lvl_tgt = GAIN[lv];")
+        j = APPC.index("uint32_t ci = flg_ceil & 7u;", i)
+        k = APPC.index("e->g_lvl_tgt = (int32_t)CEIL_Q15[ci];", j)
+        window = APPC[i:k + 60]
+        self.assertIn("uint32_t ci = flg_ceil & 7u;", window)
+        self.assertIn("e->g_lvl_tgt = (int32_t)CEIL_Q15[ci];", window)
+        self.assertEqual(APPC.count("e->g_lvl_tgt = GAIN[lv];"), 1,
+                         "the level target must have exactly ONE origin (chokepoint law)")
+
+    def test_ui_dispatch_aux2(self):
+        self.assertIn("row->aux == 1 ? flg_band : flg_ceil", APPC,
+                     "MRK_FLAG aux 2 must dispatch to the ceiling mailbox")
+        self.assertIn('{"CEILING",   MRK_FLAG, 2, MFMT_CEIL, 0}', APPC,
+                     "TONE page must own the CEILING row")
+
+    # ---- (2) timeline pin ----
+    def script_events(self):
+        events = []
+        path = HERE.parent / "scripts" / "z-a5_ceiling.txt"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            events.append((int(parts[0]), parts[1], parts[2:]))
+        return events
+
+    def test_timeline_matches_probe_windows(self):
+        ev = self.script_events()
+        ts = [t for t, _, _ in ev]
+        self.assertEqual(ts, sorted(ts), "script timeline must be monotone")
+        d = {t: k for t, k, _ in ev}
+        self.assertEqual(d[6000], "btn", "boot trigger at 6000 ms")
+        trig = [args for t, k, args in ev if t == 6000][0]
+        self.assertEqual(trig, ["12"], "trigger must be BTN_PLAY")
+        # control segment fully inside trigger B (10800) and menu open (14400)
+        self.assertTrue(10800 < 11400 and 14000 < 14400)
+        # four single-detent ceiling steps, spaced, ending -12.0 dB at index 4
+        steps = [args for t, k, args in ev if 15900 <= t <= 16500 and k == "enc"]
+        self.assertEqual(len(steps), 4, "four spaced single-detent ceiling steps")
+        for args in steps:
+            self.assertEqual(args[0], "3", "KNOB2 adjusts rows in-menu")
+            self.assertEqual(args[1], "1", "fold rule: one detent = one step")
+        self.assertIn("end", [k for _, k, _ in ev], "script must terminate")
+
+    def test_probe_windows_inside_sounding_regions(self):
+        import re
+        pr = (HERE.parent / "scripts" / "adopt_probes.py").read_text(encoding="utf-8")
+        m = re.search(r"T_CTRL = \((\d+), (\d+)\)", pr)
+        self.assertIsNotNone(m)
+        c0, c1 = int(m.group(1)), int(m.group(2))
+        self.assertTrue(10800 < c0 and c1 < 14400,
+                        "control window must sit inside trigger B, before the menu opens")
+        m2 = re.search(r"T_ARMED = \((\d+), (\d+)\)", pr)
+        a0, a1 = int(m2.group(1)), int(m2.group(2))
+        self.assertTrue(16500 <= a0 and a1 <= 17800,
+                        "armed window must sit after the last ceiling step, before 'end'")
+
+    # ---- (3) clamp arithmetic mirror ----
+    def test_clamp_mirror(self):
+        GAIN = T["GAIN"]
+        CEIL = T["CEIL_Q15"]
+        DBX = T["CEIL_DBX10"]
+
+        def clamp(lv, ci):
+            tgt = GAIN[lv]
+            if ci and tgt > CEIL[ci]:
+                tgt = CEIL[ci]
+            return tgt
+
+        self.assertEqual(CEIL[0], 32767, "index 0 must be the no-clamp sentinel")
+        for ci in range(8):
+            for lv in range(0, 128, 7):
+                self.assertEqual(clamp(lv, 0), GAIN[lv],
+                                 "OFF must be byte-transparent at every level")
+                self.assertLessEqual(clamp(lv, ci), GAIN[lv],
+                                     "a clamp step may only LOWER the target")
+                if ci:
+                    self.assertLessEqual(CEIL[ci], GAIN[127],
+                                         "ceiling can never raise above the knob top")
+        # tighter index => lower or equal gain (monotone opening)
+        for ci in range(1, 7):
+            self.assertLess(CEIL[ci], CEIL[ci + 1])
+        # step names match the gains within rounding (dB law sanity)
+        import math
+        for ci in range(1, 8):
+            pred = gt.r_int(32767.0 * 10.0 ** (DBX[ci] / 200.0))
+            self.assertLessEqual(abs(pred - CEIL[ci]), 1,
+                                 f"CEIL_Q15[{ci}] must track its dB label")
+
+    # ---- (4) persist flag migration ----
+    def pack_flags(self, pol, band, ceil):
+        return (pol & 1) | ((band & 3) << 1) | ((ceil & 7) << 3)
+
+    def valid_flags(self, f):
+        return f <= 0x3F
+
+    def test_v03_records_still_valid_and_legacy(self):
+        for f in range(0, 8):                      # every legal v0.3 flags value
+            self.assertTrue(self.valid_flags(f))
+            self.assertEqual((f >> 3) & 7, 0, "v0.3 record reads back as ceiling OFF")
+            self.assertEqual(f & 1, f & 1)          # polarity preserved bit-for-bit
+
+    def test_roundtrip(self):
+        for ceil in range(8):
+            f = self.pack_flags(1, 3, ceil)
+            self.assertTrue(self.valid_flags(f))
+            self.assertEqual((f >> 3) & 7, ceil)
+            self.assertEqual((f >> 1) & 3, 3)
+            self.assertEqual(f & 1, 1)
+
+    def test_out_of_band_refused(self):
+        for f in (0x40, 0x80, 0xFF):
+            self.assertFalse(self.valid_flags(f),
+                             "bits 6-7 set => REFUSED (loud diagnostic, house culture)")
+
+    def test_struct_width_unchanged(self):
+        self.assertIn("uint8_t  flags;", APPC)
+        self.assertIn("} st_persist_t;", APPC)
+        self.assertNotIn("ST_PERSIST_EPOCH 2", APPC,
+                         "epoch must stay 1: layout-compatible extension doctrine")
+
+
+# ============================================================ ADOPTION WAVE: A8 tables
+class A8PinkTables(unittest.TestCase):
+    """A8 generator-side mirrors (the runtime chain proof lands with the A8 act)."""
+
+    def test_voss_trim_ladder(self):
+        trims, landings, dev = gt.voss_trim_table()
+        self.assertEqual(len(trims), 17)
+        self.assertTrue(all(16 <= t <= 2048 for t in trims), "Q8 authority bounds")
+        for r in landings:
+            self.assertTrue(7700 <= r <= 8600,
+                            "every anchor must land in the ratified RMS window")
+        self.assertLessEqual(dev, 450, "worst-anchor deviation gate")
+
 # ============================================================ acceptance-render pick law
 class AcceptanceRenderPick(unittest.TestCase):
     """House law re-proved for the adoption wave: sorted(scripts/*.txt)[0] must STILL

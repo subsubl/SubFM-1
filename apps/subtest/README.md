@@ -128,7 +128,13 @@ Two things worth knowing about the menu:
   time you power on. Press **SAVE** any time to write your current setup to memory by hand.
   And if a saved setup ever can't be read, the instrument tells you so plainly on the INFO page
   and starts from its gentle defaults rather than guessing — it never pretends to remember
-  something it didn't.
+  something it didn't. Power-on is always silent: what comes back is your setup, never sound —
+  the engine waits for your PLAY, every single boot.
+- **A ceiling you set once protects your driver.** The TONE page now carries a CEILING row:
+  pick the loudest you ever want out of this instrument (OFF, or a step anywhere between
+  −3 and −30 dB under full scale) and no knob twist, preset, or mode can push past it — the
+  level eases down to meet the limit, never snaps. It's the guard for fragile drivers: set it
+  low while you're learning a new sub, raise it when you trust the box.
 - **Some rows refuse to move, on purpose.** On the IMD page, RATIO and F2 wear a "(FIXED)"
   badge. The probe is only a probe if its balance never changes — a variable ratio would
   hide exactly the strain you came to hear.

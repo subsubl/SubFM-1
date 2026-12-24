@@ -1,0 +1,36 @@
+# SUBTEST A5 adoption-wave proof — safe-boot silence + MAX OUTPUT CEILING clamp.
+# Grammar: SubCore tests/host.c read_script(). Panels only (the experimental MIDI path is
+# never exercised here, same guard as hello.txt). Audio precedence law holds: the ceiling
+# clamp lands on the glide TARGET (g_lvl_tgt), so every transition is carried by the existing
+# per-sample g_lvl glide (C5) — the discontinuity audit sees glide-mediated motion, never steps.
+# Timeline facts: boot-silent until the FIRST trigger at 6000 ms (A5 contract: recall restores
+# parameters, never sound). Control segment 11400-14000 ms sounds at FULL level with ceiling
+# OFF; between 15900 and 16500 ms the ceiling walks OFF -> index 4 (-12.0 dB) in FOUR single
+# detents WHILE THE ENGINE RUNS (menu stays open — sound keeps running, house law; the encoder
+# fold rule means one detent = one step, so four spaced events are four steps). The armed
+# segment 17000-17700 ms is the SAME tone under the clamp. Physics: control RMS ~= -3.0 dBFS
+# (peak GAIN[127]/sqrt2), armed RMS ~= -15.0 dBFS (peak CEIL_Q15[4] ~= 8231/sqrt2), delta ~=
+# 12.0 dB == the step name EXACTLY.
+# Buttons: BTN_SEL = 3, BTN_PLAY = 12. Encoders: ENC_KNOB1 = 2 (play layer: freq; in-menu:
+# cursor), ENC_KNOB2 = 3 (play layer: level; in-menu: adjust selected row), ENC_KNOB3 = 4
+# (play layer: pattern; in-menu: page forward).
+6000 btn 12          # trigger A from cold boot: the render's leading samples MUST be exact
+                     # zeros up to here (safe-boot-silent contract, probe-asserted)
+7200 shot            # A1: running state at gentle defaults (60.5 Hz, -10.2 dB)
+8400 btn 12          # stop (release ramp, P4 — nothing is ever cut)
+9600 enc 3 27        # play-layer KNOB2: level 100 -> 127 (full-scale glide target; engine
+                     # stopped, so this primes silently)
+10800 btn 12         # trigger B: CONTROL — full-scale tone, ceiling still OFF
+13800 shot           # A2: control frame (running, menu closed)
+14400 btn 3          # open menu — sound keeps running (house law: SEL never stops audio)
+14800 enc 4 1        # KNOB3: page forward MAIN -> TONE (fold rule: one hop)
+15200 enc 2 1        # KNOB1: cursor row 0 -> row 1 (FINE TRIM)
+15500 enc 2 1        # KNOB1: cursor row 1 -> row 2 (CEILING)
+15900 enc 3 1        # KNOB2: ceiling OFF -> 1 (-30.0 dB); engine RUNNING: clamp lands on
+                     # the target, the glide carries the level down (C5)
+16100 enc 3 1        # ceiling 1 -> 2 (-24.0 dB)
+16300 enc 3 1        # ceiling 2 -> 3 (-18.0 dB)
+16500 enc 3 1        # ceiling 3 -> 4 (-12.0 dB) — the measured step
+17000 shot           # A3: TONE page with CEILING = -12.0 dB (gallery candidate)
+17400 btn 3          # close menu — the armed tone keeps sounding under the clamp
+17800 end
