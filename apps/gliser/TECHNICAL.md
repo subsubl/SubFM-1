@@ -149,10 +149,30 @@ platform layer, unused under `boards=[fm1]`.
 
 ## 8. Identity + builder relay
 
-- Dev placeholder identity per repo convention (twoop precedent): product
-  `FM-1_650`, board_prefix `FM-1_65`, data_family `GLSR`, screen_name
-  `GLISER`, store_magic `0x474C5352` ("GLSR"). **No identity reservation, no
-  `tools/caps_registry.json` touch** — assignment is a release-time owner act.
+- **Identity ASSIGNED 2026-12-25** (owner hub-post directive; the old dev
+  placeholder is retired): family **FM-1_17x** — dev product `FM-1_170`,
+  board_prefix `FM-1_17`, release-0.1 identity `FM-1_171` (mechanical
+  board_prefix+minor rule, `build_app.expected_identity`). data_family `GLSR`,
+  screen_name `GLISER`, store_magic `0x474C5352` ("GLSR") unchanged.
+  Selection reasoning: the inherited shared root `FM-1_65` was unusable for a
+  0.1 release (it would stamp `FM-1_651` = TWOOP's shipped identity), and
+  bending the first version upward would consume `FM-1_654`, which stays
+  staged for a possible SUBTEST v0.4. A 98-root sweep against the LIVE hub
+  catalog left exactly two fully-clean roots (`FM-1_09x`, `FM-1_17x`); 17x
+  taken, 09x declined for adjacency hygiene vs the base's owner-chosen 07x.
+  Ledger rows: `docs/IDENTITIES.md`. `tools/caps_registry.json` untouched.
+  Probe evidence (verbatim-condensed, `tools/make_catalog.py --check-identities`,
+  hub catalog fetched 2026-12-25 / hub-updated 2026-12-24 21:04 UTC, 1146
+  specific claims, 7 reserved; rc=0):
+
+      FM-1_170..FM-1_179: all FREE — 10 candidates -> 0 blocked, 0 soft-flagged
+
+  **The RELEASE/TAG act (tag `gliser-v0.1`) was NOT performed and remains
+  owner-gated**: the catalog pipeline admits entries only from published
+  releases (`make_catalog.py` requires the `<appid>-v<X.Y>` tag, the
+  `<appid>-<ver>.fwsc` asset and the CI-generated `SHA256SUMS`; AC-18 forbids
+  guessed hashes), so posting GLISER on the production hub page is one
+  owner-authorized tag away, not zero.
 - **Relay = documented env invocation, zero builder code change**:
   `build_app.py` passes `os.environ` through to the copied tree's build, so
   `FM1_OVERLAY=gliser python3 tools/build_app.py gliser` reaches the overlay
@@ -195,8 +215,10 @@ residency.list}` — profile name `gliser` == app id == this directory name ==
 the `FM1_OVERLAY` value above, enforced on both sides by tests. Residency set
 extracted from the REAL device build's placed symbols (audit procedure,
 slot-fixture precedent): engine AG marks ∪ kit_clock marks ∪ spine pair.
-This wave ships DRAFTS ONLY; identity assignment and hub registry rows are
-release-time owner acts.
+This wave shipped DRAFTS ONLY. **(Update 2026-12-25, owner hub-post
+directive: the deferred identity act has now been discharged — family
+FM-1_17x assigned, ledger rows landed in `docs/IDENTITIES.md`, see section 8;
+the tag/release act itself remains owner-gated and was not performed.)**
 
 ## 13. Licence + lineage
 
