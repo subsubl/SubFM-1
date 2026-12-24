@@ -2154,6 +2154,127 @@ features list preserved; no tag/release acts. Frozen hello.wav contract re-verif
 INVARIANT on the FINAL tree: sha256
 0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a (1,993,216 frames).
 
+### 20.5 B3 — REW: R-leg measurement chirp, bitwise-identity witness, differential-control proof
+
+**Design decision (builder's call, ratified here).** B3 appends ONE page at the enum
+tail (`PG_REW`, NPAGES 18→19; persisted ui_page 0..18 keep their meaning — every
+frozen-nav surface re-derived IN THIS SAME COMMIT: z-b2's wrap law gained hop #2 at
+7650 ms (its ONE-hop beat now lands REW first), z-b4 went TWO hops (7400/7650) with
+shot B re-timed 7900→8150 (shots are counted, not keyed by stamp), z-a3 FOUR spaced
+hops (7300/7500/7700/7900), z-a4 FIVE (8300/8500/8700/8900/9100, shot B kept at 9300
+= fifth hop 200 ms clear), menu_tour's wrap section became the nineteen-page edition
+("18 + 1 = 19 = 0 (mod 19)", landings mod the LIVE enum). Navigation is audio-neutral:
+proven, not assumed — the four regression goldens re-rendered BYTE-IDENTICAL after the
+re-derivations (z-b1 f0694933…c54 / z-b2 446a9d19…99f6 / z-b4 f27eae9e…46d / z-b5
+a5074121…bf5, each sha-compared against its registered golden).
+
+**Schedule (committed offline; gen_tables family, single computation two views).**
+`chirp_schedule(200 segments, 882-sample dwell)` walks a geometric decade 20.0→200.0 Hz:
+per-segment Q32 phase increments `inc = (fx_c * INC_X10_Q7) >> 7` at log-space midpoint
+centres (equalises relative stair error at both segment edges). Gates (all asserted in
+gen_tables, `--check` enforced): 200×882 = 176,400 samples = 4.0000 s × FS EXACTLY;
+fx AND inc strictly monotone; band bracketed by FMIN/FMAX; stair error bounded 0.577%
+(ratified < 0.6%); u32-safe increments (max-phase audit). The engine walks `CHIRP_INC`;
+the probe oracle reads `CHIRP_FX` (same centres, x10 Hz) — never two schedules to drift
+apart. Emission marks `CHIRP_FX __attribute__((unused))` (oracle view only; disclosed).
+
+**Sample path (R leg ONLY; L leg structurally untouched).** At full engagement
+(xf == REW_XFADE = 1024) the convex blend `xr = v + ((cv − v) * xf >> 10)` is
+ENDPOINT-EXACT: weight 1024/1024 ⇒ xr == cv bitwise; overflow audited
+(|cv − v| ≤ 65,536 × xf ≤ 1,024 ⇒ product ≤ 2^26, int-safe). Release fade keeps the
+source singing at the frozen segment's increment (decaying tone, not decaying offset);
+idle-STOP silent-drain converges a stranded xf so the frozen contract (out[2i+1] ==
+out[2i]) holds BY CONSTRUCTION for every non-chirp render, at zero cost when xf == 0.
+
+**DISCLOSED DEVIATION (arm latch NOT dip-gated).** Every other mailbox rides the shared
+start_dip envelope excursion because a parameter change is audible on BOTH legs. The
+chirp's edges are owned ENTIRELY by the R-leg crossfade, which never touches the shared
+envelopes — dipping would shake the L leg at the arm edge and DESTROY the mission's
+bitwise-identity witness. The latch is therefore instant (fresh schedule from sample 0,
+deterministic; works from ANY state including STOPPED). This is a deliberate, documented
+exception to the consume doctrine, not an oversight.
+
+**Arbitration (ONE source at a time; six closures mirrored).** Arming the chirp yields
+walkers AND soak (`wk_disarm(); soak_disarm();` at the aux-11 write branch — a timing
+reference deconvolves against the SILENCE of every other source); arming either machine
+yields the chirp (`rew_release()` at wk_arm and the soak-arm site); BTN_HOME releases
+all three (global-stop census: rew_release call sites = 3, guard-pinned). Mailbox namespace
+appended aux 11 = flg_rew_arm (LAST fallback in the read chain; unlisted aux beyond 11
+REFUSES — stranger-controller law). ARM state and progress counters are SESSION-ONLY:
+power loss returns the tool OFF (ARM-exclusion doctrine extended; structural scan-test
+family covers the new statics). Publish stores `pub_rew_st` (OFF/RUNNING/DONE — sounding
+truth: an armed tool parked in pure idle reads OFF, never a lying RUNNING) and
+`pub_rew_prog` (seg×100/NSEG; DONE pinned to 100, never 99 beside a finished schedule).
+
+**THE MISSION WITNESS (proven bitwise, never assumed).** `scripts/z-b3rw_ctrl.txt` is
+`z-b3_rew.txt` with EXACTLY THREE events removed (the ARM detents at 8400/13100/13600 —
+structural diff pinned by tests::B3RewLockstep reading BOTH files). Rendered unarmed,
+its decoded LEFT channel compares against the armed render's via
+`np.array_equal(L_armed, L_ctrl)` over the full 1,027,328-sample span: **True**. The
+witness is non-vacuous by paired checks: R channels bitwise-EQUAL before the arm edge
+(nothing fired early), R channels bitwise-DIFFER inside the first sweep (the stimulus
+really fired), control spread max|L−R| == 0.0 EXACTLY over its whole span (the identical
+audio stream never splits without an arm). Determinism chains: armed ×2 =
+96c43ec29c688d4385e7c4283886f1c4d7808218f6e8dc0ee45655a82e72b2e2; control ×2 =
+b68f6718260fc280d3e78814f579cdfce0a08e178af34ed6fcad48d7831029b5. Note the forensic
+detail: the CONTROL render was byte-stable across the armed script's one revision (the
+clamp-increment disarm fix below changed no control event), while the armed render moved
+exactly once — the differential is surgical.
+
+**PROBE-CAUGHT FINDING (fixed in the same ladder, culture intact).** The first probe run
+failed re-arm: FLAG rows CLAMP-INCREMENT (`v = cur + delta`, mx = 1), so the scripted
+"+1" disarm was a silent NO-OP at cur == mx — the way back down is a NEGATIVE detent
+(`enc 3 -1`). Script fixed, lockstep pins the DIRECTION permanently (arm UP / disarm
+DOWN / re-arm UP), finding recorded here so the next child doesn't rediscover it.
+
+**Two-pillar spectral proof (honest methodology; limits stated ON THE PROBE).** A
+single 882-sample segment holds LESS THAN ONE CYCLE below ~105 Hz (20.6 Hz × 19 ms =
+0.41 cycles) — no windowed-DFT estimator resolves sub-cycle content, and pretending
+otherwise would be fabricated precision. PILLAR A: per-segment DFT tracking at the four
+HIGH-band centres where ≥ 2 cycles fit (segs 145/160/175/190; windows anchored in SAMPLE
+space to the sample-exact arm edge, inset 20 samples from boundaries): tracks CHIRP_FX
+within 0.54% worst (budget 0.6% = estimator selftest share < 0.3% measured 0.180% +
+window-edge leakage). PILLAR B: EXACT CYCLE INTEGRAL — rising zero-crossings over the
+fully-engaged span ARE the phase-walk's cycles (endpoint-exact blend), compared against
+OVERLAP-WEIGHTED table expectation Σ cinc[i]×overlap/2³²: measured 307 vs expected 307.3
+(0.3 off; tolerance ±4 models the structural ±1-per-edge floor, disclosed). Quarter-
+monotonic rise with the same overlap weighting: 27.3 → 48.6 → 85.0 → 149.8 Hz measured
+vs 27.3/48.2/85.2/150.4 table — strictly rising, |cycles off| ≤ 2 per quarter. Estimator
+selftests run on EVERY invocation (house discipline) at 1 kHz AND the four measured
+centre frequencies through identical window shapes. One-shot completion: spread returns
+to EXACT 0.0 at 12,425.6 ms vs nominal 12,399.8 (gate ±300 ms for the ~23 ms release
+fade); re-arm replays the SAME committed schedule (seg-160 freq delta 0.00% between
+sweeps); STOP lands on EXACT zeros on BOTH channels (P4); boot silence exact. Suite b3:
+15/15 PASS on the real renders. Latency gates carry the block-quantisation law honestly:
+mailbox consumption sits at audio-block boundaries which can PRECEDE the event stamp
+(measured −0.2 ms and −4.7 ms; gate −16..+400 ms).
+
+**Screens (vision-self-assessed, critically).** Seven named shots A..G per render.
+Arm-vs-control SCREEN PARITY proven by sha: splash ×2, A-play-baseline, B-rew-idle,
+G-play-postclose BITWISE IDENTICAL armed-vs-control (navigation/menu frames never touch
+the sound story); the four mid-sweep frames DIFF exactly where designed. Self-scores:
+B-rew-idle 5/5 (ARM OFF / STATE OFF / PROG IDLE / SPAN 20 TO 200 HZ; note "FOR YOUR
+ROOM SOFTWARE" — the honest niche framing lives ON the page; page counter 19/19 confirms
+LIVE NPAGES parsing; footer legend intact; zero clipping), C-rew-running 5/5 (ARM ARMED /
+STATE RUNNING / PROG 10% / note strip switched to "SWEEPING RIGHT CHANNEL" — the on-page
+disclosure of WHICH side is working), D-rew-done 5/5 (STATE DONE / PROG 100% pinned),
+D-control counterpart 5/5 (OFF/OFF/IDLE — never armed, exactly the differential). All
+frames: highlight on ARM row, values right-aligned, no overlaps/clipping/missing elements.
+Expected deltas described, not assumed: running→done flips STATE and pins PROG; control
+counterparts stay at the factory triple in every mid-sweep frame.
+
+**Budget attribution** vs the 87,312-B part-1 baseline: image **91,120 B (+3,808 total;
++1,584 over the B2-era 89,536 — engine fields + consume latch + blend + publish stores +
+page/rows/formatters + mailbox tail + hooks)**, RAM .data+.bss **27,152 B** (+16 vs the
+B2-era 27,136 — the eng_t B3 fields; stated as-measured), pool **42,240 B unchanged**.
+Package 612,263 B identity FM-1_650 (sha 31a807b2…7b11 moved with content, as any code
+change does); version stays 0.3; app.json description 263 ≤ 280 preserved verbatim;
+features list preserved; no tag/release acts. Frozen hello.wav contract re-verified
+INVARIANT on the FINAL tree (--host-tests): sha256
+0c3bee8e99e87fefcc309f62f15b5372157ba288f526f64ce2da911857c41a0a (1,993,216 frames).
+Suites: subtest **289 OK** (285 + 4 B3 lockstep/wiring tests) · repo **113 OK** ·
+gen_tables `--check` OK · regression probe suites b1/b2/b4/b5 ALL PASS on fresh renders.
+
 ## Identity-probe archive
 
 ### FM-1_653 (subtest v0.3 release act, 2026-12-23T20:38:26Z)

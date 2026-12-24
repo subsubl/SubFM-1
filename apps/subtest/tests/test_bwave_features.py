@@ -984,13 +984,20 @@ class VoltsPageGuards(unittest.TestCase):
     def test_page_appended_at_tail_with_rows_and_note(self):
         # AUTHORIZED DRIFT 2026-12-24 (B2): PG_SOAK appended after PG_VOLTS in the same
         # commit as this literal refresh; VOLTS keeps its ratified slot and rows/note.
-        self.assertIn("PG_ALIGN, PG_VOLTS, PG_SOAK, NPAGES };", APPC)
+        # AUTHORIZED DRIFT 2026-12-24 (B3): PG_REW appended after PG_SOAK in the same
+        # commit; VOLTS/SOAK keep their ratified slots and rows/notes; pages 0..18 unchanged.
+        self.assertIn("PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, NPAGES };", APPC)
         self.assertIn('{"VOLTS",     ROWS_VOLTS,', APPC)
         self.assertIn('"EST FROM ONE CAL AT 50HZ"', APPC,
                       "procedure note on-page (musician language, width-audited)")
         i_volts = APPC.index('{"VOLTS",')
         i_align = APPC.index('{"ALIGN",')
         self.assertGreater(i_volts, i_align, "PAGES table order mirrors the enum")
+        # B3: the REW entry sits at the NEW tail, physically after SOAK (append-only law)
+        self.assertIn('{"REW",       ROWS_REW,', APPC)
+        i_rew = APPC.index('{"REW",')
+        i_soak = APPC.index('{"SOAK",')
+        self.assertGreater(i_rew, i_soak, "REW entry physically after SOAK in the PAGES table")
 
     def test_row_literals_and_seat_registry_binding(self):
         self.assertIn('{"ESTIMATE", MRK_READ,  255, MFMT_VRMSEST, 0}', APPC)
@@ -1026,15 +1033,17 @@ class VoltsPageGuards(unittest.TestCase):
         body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
         names = [tok.strip() for tok in body.split(",") if tok.strip()]
         names = [re.sub(r"\s*=.*$", "", n).strip() for n in names]
-        self.assertEqual(names[-8], "MFMT_KEYMAP", "part-1 tail intact (KEYMAP last of part 1)")
-        self.assertEqual(names[-7:-4], ["MFMT_VRMSEST", "MFMT_CALDV", "MFMT_ACTRM"],
+        # B3 AUDIT (AUTHORIZED DRIFT): the tail GREW AGAIN -- three REW formatters appended
+        # AFTER the B2 quartet (append-only law: every earlier slot keeps its meaning).
+        # The guard binds the FULL current tail, never a stale prefix.
+        self.assertEqual(names[-11], "MFMT_KEYMAP", "part-1 tail intact (KEYMAP last of part 1)")
+        self.assertEqual(names[-10:-7], ["MFMT_VRMSEST", "MFMT_CALDV", "MFMT_ACTRM"],
                          "B4 formatters appended after the part-1 tail")
-        # B2 AUDIT (AUTHORIZED DRIFT): the guard binds the FULL current tail, never a stale
-        # prefix -- B2 appended four more formatters AFTER the B4 trio (append-only law:
-        # the B4 slots keep their meanings, the tail grew).
-        self.assertEqual(names[-4:], ["MFMT_SOAKPROG", "MFMT_SOAKARM", "MFMT_SOAKLEFT",
-                                      "MFMT_SOAKCYC"],
+        self.assertEqual(names[-7:-3], ["MFMT_SOAKPROG", "MFMT_SOAKARM", "MFMT_SOAKLEFT",
+                                        "MFMT_SOAKCYC"],
                          "B2 formatters appended after the B4 trio (APPEND-ONLY)")
+        self.assertEqual(names[-3:], ["MFMT_REWARM", "MFMT_REWST", "MFMT_REWPRG"],
+                         "B3 formatters appended after the B2 quartet (APPEND-ONLY)")
         self.assertIn('"UNCAL"', APPC)
         self.assertIn('"SUB-20HZ TRIM IS A MODEL"', APPC,
                       "approximation disclosure rides the note strip while engaged")
@@ -1123,6 +1132,13 @@ class B4VoltsLockstep(unittest.TestCase):
             "T4_WRAP_HOP": ("enc", ("5", "-1")),
             "T4_WRAP_HOP2": ("enc", ("5", "-1")),   # B2 AUDIT: hop #2 SOAK(17)->VOLTS(16);
                                                     #   the one-hop law re-derived one grow later
+            "T4_WRAP_HOP3": ("enc", ("5", "-1")),   # B3 AUDIT: hop #3 SOAK(17)->VOLTS(16) --
+                                                    #   PG_REW(18) appended, the backward wrap
+                                                    #   from MAIN now lands REW first; THREE
+                                                    #   spaced single detents carry the story to
+                                                    #   VOLTS (0 -> 18 -> 17 -> 16). Navigation
+                                                    #   is AUDIO-NEUTRAL: the WAV golden is
+                                                    #   invariant across this re-derivation.
             "T4_CAL_START": ("enc", ("3", "1")),
             "T4_CAL_END": ("enc", ("3", "1")),
             "T4_LVL_START": ("enc", ("3", "-1")),
@@ -1161,19 +1177,21 @@ class B4VoltsLockstep(unittest.TestCase):
         # monotonic timeline
         self.assertEqual(sorted(self.events), list(self.events), "script monotonic in time")
         # the wrap hops land ONE detent per hop before the tail's page enum grows again:
-        # MAIN(0) backwards == PG_SOAK == NPAGES-1 under the LIVE enum (NPAGES-trap law).
-        # B2 AUDIT: z-b4's navigation was re-derived in the SAME commit as this grow --
-        # TWO backward hops now carry it to VOLTS(16); navigation is audio-neutral, so the
-        # recorded WAV golden is invariant across the re-derivation (verified at delivery).
+        # MAIN(0) backwards == PG_REW == NPAGES-1 under the LIVE enum (NPAGES-trap law).
+        # B2 AUDIT: z-b4's navigation was re-derived in the SAME commit as that grow --
+        # TWO backward hops carried it to VOLTS(16). B3 AUDIT (AUTHORIZED DRIFT): PG_REW(18)
+        # appended -> THREE backward hops now (0 -> 18 -> 17 -> 16), re-derived in the SAME
+        # commit; navigation is audio-neutral, so the recorded WAV golden is invariant
+        # across the re-derivation (verified by re-render + sha compare at delivery).
         m = re.search(r"enum \{ PG_MAIN = 0,(.*?)NPAGES \}", APPC, re.S)
         if m is None:
             self.fail("page enum not found")
         npages = len([tok for tok in re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S).split(",")
                       if tok.strip()]) + 1
         self.assertIn("PG_VOLTS", APPC)
-        self.assertEqual(npages, 18, "B2 made the table EIGHTEEN pages (live parse; "
-                         "AUTHORIZED DRIFT: the B4-era literal said SEVENTEEN -- refreshed in "
-                         "the same commit as the PG_SOAK append, per the drift-guard culture)")
+        self.assertEqual(npages, 19, "B3 made the table NINETEEN pages (live parse; "
+                         "AUTHORIZED DRIFT: the B2-era literal said EIGHTEEN -- refreshed in "
+                         "the same commit as the PG_REW append, per the drift-guard culture)")
         # probe windows must sit inside their phases (no window may straddle an event)
         self.assertLess(self.want("T4_CAL_START"), self.want("T4_CAL_END"))
         self.assertLess(self.want("T4_LVL_START"), self.want("T4_LVL_END"))
@@ -1371,13 +1389,22 @@ class SoakPageGuards(unittest.TestCase):
         self.assertIn('"PAUSES PROTECT THE SUB"', APPC)
 
     def test_mailbox_chain_append_only(self):
-        self.assertIn("row->aux == 10 ? flg_soak_arm : flg_ph_arm;", APPC,
-                      "read chain: aux 10 appended as the LAST fallback (aux 0..9 mappings untouched)")
+        # B3 AUDIT (AUTHORIZED DRIFT): the chain tail GREW AGAIN -- aux 11 (flg_rew_arm)
+        # appended AFTER aux 10; the guard binds the FULL current chain, never a stale
+        # prefix. The aux 0..10 mappings are textually unchanged (append-only law).
+        self.assertIn("row->aux == 10 ? flg_soak_arm", APPC,
+                      "read chain: aux 10 mapping intact (flg_soak_arm)")
         i9 = APPC.index("row->aux == 9 ? flg_ph_arm")
         i10 = APPC.index("row->aux == 10 ? flg_soak_arm")
+        i11 = APPC.index("row->aux == 11 ? flg_rew_arm")
         self.assertLess(i9, i10, "append-only ORDER: aux 9 precedes aux 10 in the chain")
+        self.assertLess(i10, i11, "append-only ORDER: aux 10 precedes aux 11 (B3 tail)")
+        self.assertIn("row->aux == 11 ? flg_rew_arm : flg_ph_arm;", APPC,
+                      "read chain: aux 11 appended as the LAST fallback (unlisted aux beyond 11 refuses)")
         self.assertIn("} else if (row->aux == 10) {", APPC,
-                      "write branch appended; unlisted aux beyond 10 REFUSES (stranger-controller law)")
+                      "write branch appended (B2)")
+        self.assertIn("} else if (row->aux == 11) {", APPC,
+                      "write branch appended (B3); unlisted aux beyond 11 REFUSES (stranger-controller law)")
 
     def test_formatters_bodies(self):
         self.assertIn('scat(buf, st_soak_prog == 0 ? "LADDER" : st_soak_prog == 1 ? "NOISE" : "MIXED");', APPC)
@@ -1391,8 +1418,12 @@ class SoakPageGuards(unittest.TestCase):
         self.assertLessEqual(len("PAUSES PROTECT THE SUB"), 26)
 
     def test_poll_gate_includes_soak_armed(self):
-        self.assertIn("(ui_page == PG_SOAK && (flg_soak_arm & 1u))) &&", APPC,
+        # B3 AUDIT (AUTHORIZED DRIFT): the gate grew a second clause -- the REW page's
+        # STATE/PROG rows key to engine publishes that do not dirty the UI themselves.
+        self.assertIn("(ui_page == PG_SOAK && (flg_soak_arm & 1u)) ||", APPC,
                       "100 ms poll gate must cover the armed countdown row (deadlines do not dirty the UI)")
+        self.assertIn("(ui_page == PG_REW && pub_rew_st != 0u)) &&", APPC,
+                      "...and the REW state/progress rows while RUNNING or DONE (B3)")
 
     def test_watchdog_structure_no_blocking_in_machine(self):
         body = APPC[APPC.index("static void soak_tick(uint32_t keys)"):APPC.index("/* ---- STATE RECORDING")]
@@ -1413,8 +1444,12 @@ class SoakPageGuards(unittest.TestCase):
         self.assertLess(i_poll, i_tick, "BEFORE the machine runs -- soak state can never gate it")
 
     def test_arbitration_hooks_present(self):
-        # hand beats machine, at EVERY owner channel (each hook carries its law-comment)
-        for lit in ("if (b & (1u << BTN_HOME)) { ev_post(EV_HOME); wk_disarm(); soak_disarm(); }",
+        # hand beats machine, at EVERY owner channel (each hook carries its law-comment).
+        # B3 AUDIT (AUTHORIZED DRIFT): the HOME literal GREW -- rew_release() joined the
+        # global-stop yield (an explicit owner stop must never leave a measurement burst
+        # alive); the hook census below counts the B3 yields at the walker-arm and
+        # soak-arm sites plus the REW arm site's own yield of both machines.
+        for lit in ("if (b & (1u << BTN_HOME)) { ev_post(EV_HOME); wk_disarm(); soak_disarm(); rew_release(); }",
                     "if (row->aux == 0 && (flg_soak_arm & 1u)) soak_disarm();",
                     "if (v && (flg_soak_arm & 1u) && soak_noise_seg()) soak_disarm();",
                     "if (k == 0 && (flg_soak_arm & 1u)) soak_disarm();",
@@ -1424,6 +1459,14 @@ class SoakPageGuards(unittest.TestCase):
             self.assertIn(lit, APPC, f"arbitration hook missing/drifted: {lit}")
         # ARP/SEQ arming yields the soak FIRST (one automation master)
         self.assertGreater(APPC.count("soak_disarm()"), 6, "hook census grew -- recount the arbitration matrix")
+        # B3: ONE SOURCE AT A TIME -- the REW arm site yields both machines, and both
+        # machine-arm sites yield the REW stimulus (symmetric doctrine, guard-pinned)
+        self.assertIn("if (v) { wk_disarm(); soak_disarm(); }", APPC,
+                      "REW arm site yields walkers/soak (measurement stimulus is the only sound source)")
+        self.assertEqual(APPC.count("rew_release();"), 3,
+                         "rew_release CALL-site census: HOME (global stop) + wk_arm + soak-arm -- "
+                         "every machine-arm and global-stop site yields the stimulus (the helper DEF "
+                         "line carries no parens-call and is not counted)")
 
     def test_arm_exclusion_scan_extension(self):
         # part-1 structural law extended to the B2 statics: ARM state and ALL progress
@@ -1494,9 +1537,114 @@ class B2SoakLockstep(unittest.TestCase):
         self.assertEqual(self.events[self.want("T2_TAKEOVER")][1][-1], "1")
 
     def test_probe_suite_wired(self):
-        self.assertIn('choices=("b1", "b2", "b4", "b5")', self.probe_src)
+        # B3 AUDIT (AUTHORIZED DRIFT): the choices tuple GREW -- "b3" joined the suites.
+        self.assertIn('choices=("b1", "b2", "b3", "b4", "b5")', self.probe_src)
         self.assertIn("rc = probes_b2(p, x, spread)", self.probe_src)
         self.assertIn("def probes_b2(", self.probe_src)
+
+    def test_b3_suite_wired(self):
+        """B3 additions to the same wiring contract: the b3 dispatch, the probes_b3
+        definition, the --ctl differential argument, and the L-leg witness call."""
+        self.assertIn("rc = probes_b3(p, x, spread, args.ctl, args.wav)", self.probe_src)
+        self.assertIn("def probes_b3(", self.probe_src)
+        self.assertIn('--ctl", default=None', self.probe_src.replace("ap.add_argument(", ""))
+        self.assertIn("L-leg-bitwise-identity", self.probe_src,
+                      "the mission witness check must exist in the probe source")
+        self.assertIn("np.array_equal(L, LC)", self.probe_src,
+                      "the witness must be array_equal on DECODED channels, never assumed")
+
+
+class B3RewLockstep(unittest.TestCase):
+    """TIMELINE LOCKSTEP: z-b3_rew.txt + z-b3rw_ctrl.txt <-> scripts/bwave_probes.py
+    --suite b3 (BOTH files read; edit together, always). The CONTROL script's structural
+    diff vs the ARMED story is pinned event-by-event: identical audio stream minus the
+    three ARM detents -- that is the premise of the bitwise-identity witness."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.script = (SCRIPTS / "z-b3_rew.txt").read_text(encoding="utf-8")
+        cls.ctrl = (SCRIPTS / "z-b3rw_ctrl.txt").read_text(encoding="utf-8")
+        cls.probe_src = (SCRIPTS / "bwave_probes.py").read_text(encoding="utf-8")
+        cls.events = {}
+        for line in cls.script.splitlines():
+            if line.strip().startswith("#") or not line.strip():
+                continue
+            m = re.match(r"^(\d+)\s+(\w+)\s*(.*?)\s*(?:#.*)?$", line)
+            if m:
+                cls.events[int(m.group(1))] = (m.group(2), m.group(3).split())
+        cls.consts = dict(re.findall(r"^(T3_\w+|B3_END_MS)\s*=\s*(\d+)", cls.probe_src, re.M))
+        cls.consts = {k: int(v) for k, v in cls.consts.items()}
+
+    def want(self, name):
+        self.assertIn(name, self.consts, f"probe constant {name} missing")
+        return self.consts[name]
+
+    def test_constants_match_script_events(self):
+        self.assertEqual(self.events[self.want("T3_TRIGGER")], ("btn", ["12"]))
+        self.assertEqual(self.events[self.want("T3_MENU_OPEN")], ("btn", ["3"]))
+        self.assertEqual(self.events[self.want("T3_WRAP_HOP")], ("enc", ["5", "-1"]),
+                         "ONE hop reaches REW: it IS the newest neighbour now")
+        self.assertEqual(self.events[self.want("T3_ARM_TOG")], ("enc", ["3", "1"]))
+        # B3 FINDING (probe-caught, script-fixed in the SAME ladder): FLAG rows are
+        # CLAMP-INCREMENT (v = cur + delta, mx = 1) -- the way BACK to disarmed is a
+        # NEGATIVE detent. An "+1" disarm would be a silent NO-OP at cur==mx.
+        self.assertEqual(self.events[self.want("T3_DISARM")], ("enc", ["3", "-1"]),
+                         "disarm is a NEGATIVE single detent (clamp-increment law)")
+        self.assertEqual(self.events[self.want("T3_REARM")], ("enc", ["3", "1"]))
+        self.assertEqual(self.events[self.want("T3_MENU_CLOSE")], ("btn", ["3"]))
+        self.assertEqual(self.events[self.want("T3_STOP")], ("btn", ["12"]))
+
+    def test_control_script_is_armed_story_minus_three_detents(self):
+        """The witness premise, pinned: every AUDIO-bearing timestamp exists in BOTH
+        scripts with the SAME kind/payload; the armed script's ONLY extra events are the
+        three ARM detents (8400/13100/13600 enc 3 1). Anything else diverging would make
+        array_equal(L_armed, L_ctrl) a vacuous comparison."""
+        ctrl_events = {}
+        for line in self.ctrl.splitlines():
+            if line.strip().startswith("#") or not line.strip():
+                continue
+            m = re.match(r"^(\d+)\s+(\w+)\s*(.*?)\s*(?:#.*)?$", line)
+            if m:
+                ctrl_events[int(m.group(1))] = (m.group(2), m.group(3).split())
+        arm_togs = {self.want("T3_ARM_TOG"), self.want("T3_DISARM"), self.want("T3_REARM")}
+        extra = set(self.events) - set(ctrl_events)
+        self.assertEqual(extra, arm_togs,
+                         "the armed story's EXTRA events over the control are EXACTLY the "
+                         "three ARM detents (no stray audio-bearing event may ride along)")
+        missing = set(ctrl_events) - set(self.events)
+        self.assertFalse(missing, f"control has events the armed story lacks: {sorted(missing)}")
+        for t in sorted(set(ctrl_events) & set(self.events)):
+            self.assertEqual(self.events[t], ctrl_events[t],
+                             f"shared event @{t} ms differs between armed story and control")
+        # the control must NEVER carry an ARM detent payload under any other stamp
+        for t, (kind, args) in ctrl_events.items():
+            if kind == "enc":
+                self.assertNotIn(("3", "1"), (args[0], args[-1]) if len(args) >= 2 else (),
+                                 f"control enc event @{t} looks like an adjust detent")
+
+    def test_monotonic_and_bookkeeping(self):
+        ts = sorted(self.events)
+        self.assertEqual(ts, sorted(set(ts)))
+        opens = sum(1 for t, (k, a) in self.events.items() if k == "btn" and a == ["3"])
+        self.assertEqual(opens, 2, "menu toggles tracked: open + close (even bookkeeping)")
+        shots = [t for t, (k, _) in self.events.items() if k == "shot"]
+        self.assertEqual(len(shots), 7, "seven screen frames: A..G (B3 evidence ladder)")
+        self.assertGreaterEqual(self.want("B3_END_MS") - self.want("T3_STOP"), 4000,
+                                "silent tail >= 4 s for the settle+silenGed writer")
+        # fold rule: the three ARM toggles are SINGLE detents; the direction pin is
+        # part of the clamp-increment finding above (arm UP, disarm DOWN, re-arm UP)
+        self.assertEqual(self.events[self.want("T3_ARM_TOG")][1][-1], "1",
+                         "T3_ARM_TOG: single-detent discipline (UP)")
+        self.assertEqual(self.events[self.want("T3_DISARM")][1][-1], "-1",
+                         "T3_DISARM: single-detent discipline (DOWN -- clamp-increment law)")
+        self.assertEqual(self.events[self.want("T3_REARM")][1][-1], "1",
+                         "T3_REARM: single-detent discipline (UP)")
+        # single-source-of-truth binding: the probe reads the schedule geometry from
+        # the gen_tables SCALARS, never from frozen literals
+        self.assertIn('SC["chirp_nseg"]', self.probe_src)
+        self.assertIn('SC["chirp_dwell"]', self.probe_src)
+        gt_src = (SCRIPTS / "gen_tables.py").read_text(encoding="utf-8")
+        self.assertIn("chirp_total", gt_src, "gen_tables must emit the chirp scalars")
 
 
 def cents_oob(band_idx, cents):

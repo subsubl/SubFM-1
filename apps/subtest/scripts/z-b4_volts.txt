@@ -42,13 +42,10 @@
 6000 btn 12                   # PLAY: trigger the ratified SINE at the default seats (reference tone running)
 6600 shot A-play-baseline     # A: play layer, tone running -- baseline window for the probe's frequency/RMS references
 7000 btn 3                    # menu OPEN (toggle 1: closed->open) -- sound keeps running (house law)
-7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 0 -> 17 (SOAK, the B2-appended tail) -- ONE hop, the newest-neighbour law
-7650 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #2: page 17 -> 16 (VOLTS) -- the B2 AUDIT: when B4 wrote this script the SAME
-                              #   single hop landed on VOLTS because VOLTS WAS the tail; appending PG_SOAK(17) re-derived the wrap so
-                              #   reaching VOLTS now takes TWO spaced single detents (the z-a3/z-a4 hop-grows-with-the-tail precedent,
-                              #   one grow later). Navigation is AUDIO-NEUTRAL: the recorded WAV golden is invariant across this
-                              #   re-derivation (verified by re-render + sha compare at delivery). Fold rule: 250 ms spacing.
-7900 shot B-volts-uncal       # B: VOLTS factory state -- ESTIMATE "UNCAL" (refusal), LEVEL exact dBFS, CAL "UNCAL", AC TRIM "OFF"
+7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 0 -> 18 (REW, the B3-appended tail) -- ONE detent, the newest-neighbour law
+7650 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #2: page 18 -> 17 (SOAK)
+7900 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #3: page 17 -> 16 (VOLTS) -- B3 AUDIT: B4's two-hop law grew AGAIN when PG_REW(18) appended (0 -> 18 -> 17 -> 16); THREE spaced single detents, fold rule 250 ms. Navigation is AUDIO-NEUTRAL: the recorded WAV golden is invariant across this re-derivation (verified by re-render + sha compare at delivery).
+8150 shot B-volts-uncal       # B: VOLTS factory state -- ESTIMATE "UNCAL" (refusal), LEVEL exact dBFS, CAL "UNCAL", AC TRIM "OFF" (B3 re-time: 7900 -> 8150 so it captures the page AFTER the third hop lands; shots are counted, not timed, and no probe window keys this stamp)
 8400 enc 2 1                  # cursor row 0 (ESTIMATE) -> row 1 (LEVEL)
 8800 enc 2 1                  # cursor row 1 (LEVEL) -> row 2 (CAL 50HZ)
 9200 enc 3 1                  # CAL entry walk begins: 25 spaced single detents, +1 dV each (fold rule) -> st_cal_dv = 25 (2.5 V)

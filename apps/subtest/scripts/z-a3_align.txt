@@ -14,15 +14,17 @@
 #    5600 shot A   MAIN page, tone running (unarmed baseline for the suite)
 #    6000 btn 8    HOME -- linear fade to exact zero (isolation; probe checks tails)
 #    7200 btn 3    menu OPEN   (toggle 1: closed->open)
-#    7400 enc 5 -1 BACKWARD WRAP hop #1: page 0 -> 17 (SOAK, the B2-appended tail)
-#    7600 enc 5 -1 BACKWARD WRAP hop #2: page 17 -> 16 (VOLTS)
-#    7850 enc 5 -1 BACKWARD WRAP hop #3: page 16 -> 15 (ALIGN) -- the append-only law
-#                  exercised LIVE thrice: MAIN's backwards neighbour IS the newest tail
-#                  slot, so reaching ALIGN now takes THREE spaced single detents (B2 AUDIT
-#                  2026-12-24: two hops carried it when VOLTS was the tail; the hop count
-#                  grows with the tail -- the z-a4 precedent, one grow later). Every audio
-#                  timestamp below is UNCHANGED: navigation is audio-neutral, so the recorded
-#                  WAV golden is invariant across this re-derivation (verified at delivery).
+#    7300 enc 5 -1 BACKWARD WRAP hop #1: page 0 -> 18 (REW, the B3-appended tail)
+#    7500 enc 5 -1 BACKWARD WRAP hop #2: page 18 -> 17 (SOAK)
+#    7700 enc 5 -1 BACKWARD WRAP hop #3: page 17 -> 16 (VOLTS)
+#    7900 enc 5 -1 BACKWARD WRAP hop #4: page 16 -> 15 (ALIGN) -- the append-only law
+#                  exercised LIVE four times: MAIN's backwards neighbour IS the newest tail
+#                  slot, so reaching ALIGN now takes FOUR spaced single detents (B3 AUDIT
+#                  2026-12-24: THREE hops carried it when SOAK was the tail; two when VOLTS
+#                  was; the hop count grows with the tail -- the z-a4 precedent, one grow
+#                  later). Every audio timestamp below is UNCHANGED: navigation is
+#                  audio-neutral, so the recorded WAV golden is invariant across this
+#                  re-derivation (verified at delivery).
 #    8000 shot B   ALIGN defaults: TOOL OFF / OFFSET 0 deg / DELAY 0 ms; bar FULL (honest
 #                  "identical legs, nothing cancelling"); strip "0 MS = 0.00 M = 0.0 FT"
 #    8600 enc 3 1  arm TOOL (row 0 flag) while STOPPED -> silent latch, flg_ph_arm=1
@@ -51,9 +53,10 @@
 5600 shot A-main-unarmed
 6000 btn 8
 7200 btn 3
-7400 enc 5 -1
-7600 enc 5 -1
-7850 enc 5 -1
+7300 enc 5 -1
+7500 enc 5 -1
+7700 enc 5 -1
+7900 enc 5 -1
 8000 shot B-align-defaults
 8600 enc 3 1
 9000 shot C-tool-armed

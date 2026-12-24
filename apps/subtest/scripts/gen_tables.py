@@ -611,6 +611,30 @@ def voss_trim_table():
     return v
 
 
+def chirp_schedule(n_seg: int = 200, dwell: int = 882):
+    """B3 REW-style exponential-sine-sweep schedule, COMMITTED offline.
+
+    One decade (20.0 -> 200.0 Hz) split into n_seg equal-DWELL segments; each
+    segment's phase increment is the Q32 value of its GEOMETRIC-CENTRE frequency
+    in x10 Hz units: inc = (fx_c * INC_X10_Q7) >> 7. Geometric centre is the
+    log-space midpoint: it equalises the relative stair error at both segment
+    edges (<= sqrt(rho)-1, rho = 10^(1/n_seg) ~= 0.58% at 200 segments) -- the
+    integer-honest approximation of the continuous log law (no runtime pow/log,
+    house law), disclosed on-page and gated against the float oracle here.
+
+    Exactness: n_seg*dwell = 200*882 = 176400 = 4.0000 s * FS EXACTLY (no
+    remainder to disclose); scalars carry the committed totals so the probe,
+    the page and the firmware quote ONE truth."""
+    exact = 2.0 ** 32 / (10.0 * FS)
+    iq7 = r_int(exact * 128.0)
+    fx, incs = [], []
+    for i in range(n_seg):
+        c = r_int(FMIN_X10 * 10.0 ** ((i + 0.5) / n_seg))   # geometric centre, x10 Hz
+        fx.append(c)
+        incs.append(int((max(0, min(FMAX_X10, c)) * iq7) // 128))
+    return fx, incs
+
+
 def scalars(inc_x10_q7: int):
     s = {}
     # band endpoints (0.1 Hz units) — the engine clamps the frequency pipeline to these
@@ -722,6 +746,11 @@ def build():
     nbw, compn, fchz = noise_tables()
     inc_q7 = r_int((2.0 ** 32 / (10.0 * FS)) * 128.0)
     km = keymap_tables()
+    _CHIRP = chirp_schedule()          # B3: ONE schedule, two committed views below
+    _sc = scalars(inc_q7)
+    _sc["chirp_nseg"] = len(_CHIRP[0])            # B3: committed segment count
+    _sc["chirp_dwell"] = 882                      # B3: samples per segment
+    _sc["chirp_total"] = len(_CHIRP[0]) * 882     # B3: 176400 = 4.0000 s * FS EXACTLY
     return {
         "SIN": sine_table(512),
         "LADDER": ladder_table(128),
@@ -760,7 +789,12 @@ def build():
         "KM_CHR_FX": km[3],                        # B5/B6: chromatic target x10 Hz values
         "KM_GRP_LO": km[4],                        # B5/B6: octave-group thresholds (LED glow)
         "ACTRIM_Q8": actrim_shelf_table(),         # B4: <20 Hz AC shelf compensation Q8
-        "SCALARS": scalars(inc_q7),
+        # ---- B3 REW timing chirp (feat/subtest-bwave part 2) --------------------
+        # ONE computation, two views: the engine walks CHIRP_INC; the probe oracle
+        # reads CHIRP_FX (same centres, x10 Hz) -- never two schedules to drift apart.
+        "CHIRP_INC": _CHIRP[1],                   # B3: Q32 phase inc per segment centre
+        "CHIRP_FX": _CHIRP[0],                    # B3: centre freqs x10 Hz (probe oracle)
+        "SCALARS": _sc,
     }
 
 
@@ -970,6 +1004,21 @@ def invariants(t):
     inv["actrim_top_reachable_sane"] = 170 <= ac[14] <= 210
     inv["actrim_deep_bucket_sane"] = ac[0] <= 16                  # strongest modeled sag near DC
     inv["actrim_reserve_approaches_unity"] = ac[19] >= ac[14]     # monotone reserves toward 256
+    # ---- B3 CHIRP schedule gates (committed offline; the engine walks THIS table) ----
+    ch_fx, ch_inc = t["CHIRP_FX"], t["CHIRP_INC"]
+    inv["chirp_nseg_200"] = len(ch_fx) == 200 == len(ch_inc)
+    inv["chirp_total_exact_4s"] = 200 * 882 == 4 * FS             # 176400 samples EXACTLY
+    inv["chirp_fx_monotone_strict"] = all(ch_fx[i] < ch_fx[i + 1] for i in range(199))
+    inv["chirp_inc_monotone_strict"] = all(ch_inc[i] < ch_inc[i + 1] for i in range(199))
+    inv["chirp_band_bracketed"] = FMIN_X10 <= ch_fx[0] and ch_fx[-1] <= FMAX_X10
+    inv["chirp_inc_u32_safe"] = all(0 < v < 2 ** 32 for v in ch_inc)
+    # float oracle: centre frequency must track the exact log law within 0.51 (rounding)
+    inv["chirp_tracks_log_oracle"] = all(
+        abs(c - FMIN_X10 * 10.0 ** ((i + 0.5) / 200.0)) <= 0.51 for i, c in enumerate(ch_fx))
+    # stair-error bound: half-segment ratio at the geometric centre <= sqrt(rho)-1
+    rho = 10.0 ** (1.0 / 200.0)
+    inv["chirp_stair_err_pct_x100"] = round((rho ** 0.5 - 1.0) * 100.0, 3)   # evidence ~0.577%
+    inv["chirp_stair_err_bounded"] = (rho ** 0.5 - 1.0) < 0.006
     return inv
 
 
@@ -1166,6 +1215,25 @@ def emit_c(t):
         " * The owner's real chain may differ: the row is a TOGGLE and the page says ESTIMATE,",
         " * never measurement. Approximation honesty per mission; mirror-proved in-suite. */",
         "",
+        fmt_array("CHIRP_INC", "uint32_t", t["CHIRP_INC"], per_line=4),
+        "/* B3 REW-style exponential-sine-sweep schedule (feat/subtest-bwave part 2):",
+        " * ONE decade 20.0 -> 200.0 Hz in CHIRP_NSEG equal-dwell segments; each entry is the",
+        " * Q32 phase increment of the segment's GEOMETRIC-CENTRE frequency (x10 Hz units via",
+        " * INC_X10_Q7). Piecewise-constant-per-segment is the integer-honest approximation of",
+        " * the continuous log law -- no runtime pow/log (house law). Stair error bounded by",
+        " * sqrt(rho)-1 = 0.577% at the centre choice (gated in invariants(); disclosed on-",
+        " * page and to the probe). Total length CHIRP_TOTAL samples = exactly 4.0000 s at FS.",
+        " * The engine walks this table on the R leg ONLY while the tool is armed; the L leg",
+        " * is untouched BY CONSTRUCTION (probe proves bitwise identity, never assumes it).",
+        " * CHIRP_FX carries the same centres in x10 Hz as the PROBE's float-oracle witness",
+        " * (single source of truth lives here); unused-on-device is DISCLOSED, not silent. */",
+        "",
+        fmt_array("CHIRP_FX", "uint16_t", t["CHIRP_FX"], per_line=8,
+                  suffix="__attribute__((unused))"),
+        "",
+        f"#define CHIRP_NSEG {sc['chirp_nseg']}u       /* B3: committed segment count */",
+        f"#define CHIRP_DWELL {sc['chirp_dwell']}u     /* B3: samples per segment */",
+        f"#define CHIRP_TOTAL {sc['chirp_total']}u     /* B3: = 4.0000 s * FS EXACTLY (no remainder) */",
         f"#define FX_LO {sc['fx_lo']}u            /* band floor: 20.0 Hz in 0.1 Hz units */",
         f"#define FX_HI {sc['fx_hi']}u            /* band ceiling: 200.0 Hz */",
         f"#define INC_X10_Q7 {sc['inc_x10_q7']}u    /* f_x10 * 2^32/(10*FS); rel. err {sc['inc_rel_err']:.2e} */",

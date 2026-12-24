@@ -101,8 +101,8 @@ The pages: **MAIN** (the monitoring screen — readout and speakers), **TONE**, 
 **DISPLAY** (animation, backdrop, colours), **INFO** (who made this, which licence, and
 the identity string to quote when you ask for help) — plus the working guides **POLARITY**,
 **PHASE**, **CALIB**, **CRAWL**, the **ROOM** calculator, the **CTA** packet bench, the
-**ALIGN** phase tool, the **VOLTS** estimate readout, and the **SOAK** endurance runner
-(all below).
+**ALIGN** phase tool, the **VOLTS** estimate readout, the **SOAK** endurance runner, and
+the **REW** measurement-sweep bench (all below).
 
 **ROOM — what does my room want?** Dial your listening room's length, width and height
 (one detent = five centimetres, two to ten metres) and the page answers with the three
@@ -187,6 +187,25 @@ sessions are fine, but the honest number depends on your level and your speaker'
 so treat any figure you hear elsewhere as an estimate until your own meter says
 otherwise. ([E] marks planning estimates, not measurements — same honesty rule as the
 VOLTS page.)
+
+**REW — hand the timing to the software you trust.** Some jobs want a real analyzer:
+walk the band from low to high and let your room-correction software draw the curve.
+Arm the REW page and the instrument plays one smooth logarithmic sweep, 20 to 200 Hz
+over four seconds, exactly once — through the right channel only. Your left channel
+keeps sounding whatever you had running, completely untouched: we didn't just promise
+that, we proved it by recording the same performance twice — once with the sweep armed,
+once never armed — and showing the two left channels match sample for sample, every
+sample. An honest word about this page's niche: without an external analysis workflow
+(a calibrated microphone and room software beside you), it's a fancy tone exercise —
+it earns its keep exactly when you have that workflow, and stays quiet about anything
+else. The screen answers while it works: the ARM row takes the command (turn the adjust
+knob up to arm it, back down to stop — any hand beats the machine, instantly), STATE
+moves RUNNING → DONE on its own, PROG counts up and never lies (it settles at 100% the
+moment the sweep finishes), and SPAN prints the band. While sound sweeps, the note
+strip says plainly *SWEEPING RIGHT CHANNEL* — you always know which side is working.
+Power loss comes back OFF: a one-shot measurement burst is something you ask for, every
+time. And the panel lamps stay their honest monochrome selves — brightness and motion
+only, never a colour they can't make.
 
 Under the speaker pair on the MAIN screen sits a small live gauge that changes meaning
 with the voice you're playing: where you are in the 20–200 Hz band (SINE), how far the

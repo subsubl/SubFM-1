@@ -306,20 +306,26 @@ class TourNavigation(unittest.TestCase):
         # "36150: None" entry is DELETED, not left to pass by absence (shots.get would
         # coincide with None -- the false-green class named in the B4 refresh above).
         35900: 17,  # AA: SOAK page (B2 append) -- menu open on the newest tail slot
-        36500: None,# U: play layer (menu closed)
+        # B3 re-derivation: the tour tail gained the REW beat (millisecond identity, AA
+        # precedent) and U moved again with the re-timed close. The old "36500: None"
+        # entry is DELETED, not left to pass by absence (same false-green class).
+        36250: 18,  # REW page (B3 append) -- menu open on the newest tail slot
+        36850: None,# U: play layer (menu closed)
     }
 
     def test_enum_tail_is_fifteen_pages(self):
         # A6 appended PG_ROOM, A7 appended PG_SUB, A4 appended PG_CTA, A3 appended PG_ALIGN,
-        # B4 appended PG_VOLTS, B2 appended PG_SOAK (append-only law: persisted ui_page
-        # 0..17 keep meaning -- the tail grew, nothing was inserted). Name kept historical
-        # ("fifteen" was the count when written; the guard below binds the CURRENT ratified
-        # eighteen-page tail).
+        # B4 appended PG_VOLTS, B2 appended PG_SOAK, B3 appended PG_REW (append-only law:
+        # persisted ui_page 0..18 keep meaning -- the tail grew, nothing was inserted). Name
+        # kept historical ("fifteen" was the count when written; the guard below binds the
+        # CURRENT ratified nineteen-page tail).
         # AUTHORIZED DRIFT 2026-12-24 (B4 page append): literal refreshed in the same
         # commit as the enum grow, per the drift-guard culture.
         # AUTHORIZED DRIFT 2026-12-24 (B2 page append): PG_SOAK appended at the tail in the
         # same commit as this literal refresh; pages 0..16 keep their ratified meanings.
-        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, NPAGES };", APPC)
+        # AUTHORIZED DRIFT 2026-12-24 (B3 page append): PG_REW appended at the tail in the
+        # same commit as this literal refresh; pages 0..17 keep their ratified meanings.
+        self.assertIn("PG_POLARITY, PG_PHASE, PG_CALIB, PG_CRAWL, PG_ROOM, PG_SUB, PG_CTA, PG_ALIGN, PG_VOLTS, PG_SOAK, PG_REW, NPAGES };", APPC)
 
     def test_every_shot_lands_on_its_intended_page(self):
         page, cur, menu_on = 0, 0, False

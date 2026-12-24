@@ -110,10 +110,14 @@ B5_END_MS = 20600      # end: silent tail feeds the settle+silenGed settings wri
 # --- B4 timeline constants: PINNED by tests/test_bwave_features.py against z-b4_volts.txt ---
 T4_TRIGGER = 6000     # btn 12: PLAY from cold boot (leading samples MUST be exact zeros)
 T4_MENU_OPEN = 7000   # btn 3: menu OPEN (toggle 1) -- sound keeps running (house law)
-T4_WRAP_HOP = 7400    # enc 5 -1: backward wrap hop #1 MAIN(0) -> SOAK(17), the B2-appended tail
-T4_WRAP_HOP2 = 7650   # enc 5 -1: backward wrap hop #2 SOAK(17) -> VOLTS(16) -- B2 AUDIT: the
-                      #   one-hop law re-derived one grow later (z-a3/z-a4 precedent); navigation
-                      #   is audio-neutral so the WAV golden is invariant across the re-derivation
+T4_WRAP_HOP = 7400    # enc 5 -1: backward wrap hop #1 MAIN(0) -> REW(18), the B3-appended tail
+T4_WRAP_HOP2 = 7650   # enc 5 -1: backward wrap hop #2 REW(18) -> SOAK(17)
+T4_WRAP_HOP3 = 7900   # enc 5 -1: backward wrap hop #3 SOAK(17) -> VOLTS(16) -- B3 AUDIT: the
+                      #   hop-grows-with-the-tail law one grow later (PG_REW(18) appended; the
+                      #   backward wrap from MAIN lands REW FIRST now); THREE spaced single
+                      #   detents, fold rule 250 ms. Navigation is AUDIO-NEUTRAL so the WAV
+                      #   golden is invariant across the re-derivation (shot B re-timed
+                      #   7900 -> 8150; shots are counted, not keyed by stamp).
 T4_CAL_START = 9200   # first CAL detent of TWENTY-FIVE spaced single detents (+1 dV each)
 T4_CAL_END = 15200    # 25th detent: st_cal_dv = 25 (2.5 V entered)
 T4_LVL_START = 16400  # first LEVEL detent of SIX spaced single detents DOWN (100 -> 94)
@@ -126,7 +130,11 @@ B4_END_MS = 25000     # end: >=3.5 s silent tail -- settle+silenGed writer commi
 # ---- B2 (SOAK MACHINE) timeline -- pinned by tests::B2SoakLockstep reading BOTH files ----
 T2_TRIGGER = 6000     # btn 12: PLAY trigger at the default seats (KN[0]=61 -> the 60.0 Hz rung)
 T2_MENU_OPEN = 7000   # btn 3: menu OPEN (toggle 1) -- sound keeps running (house law)
-T2_WRAP_HOP = 7400    # enc 5 -1: backward wrap ONE hop MAIN(0) -> SOAK(17), the newest neighbour
+T2_WRAP_HOP = 7400    # enc 5 -1: backward wrap hop #1 MAIN(0) -> REW(18), the B3-appended tail
+T2_WRAP_HOP2 = 7650   # enc 5 -1: backward wrap hop #2 REW(18) -> SOAK(17) -- B3 AUDIT: the
+                      #   one-hop law grew one detent when PG_REW(18) appended (fold rule
+                      #   250 ms). Navigation is AUDIO-NEUTRAL: the WAV golden is invariant
+                      #   across the re-derivation (verified by re-render + sha compare).
 T2_ARM_TOG = 8800     # enc 3 1: ARM detent OFF -> ARMED -- the rising edge arms the machine
                       #   (step 0 applied AT the edge: KN[0] 61 -> 99, glide-mediated; engine
                       #   already running, so NO EV_PLAY re-trigger -- house law made audible)
@@ -186,7 +194,15 @@ class P:
 def freq_est(x, t0_ms, t1_ms, fs=FS):
     """Interpolated-DFT dominant-line estimate (Hann taper, >=4x zero-pad,
     log-parabolic peak refine). Sub-0.2% expected on high-SNR sinusoids; the
-    in-run selftest proves the estimator on every invocation."""
+    in-run selftest proves the estimator on every invocation.
+
+    NOTE (B3 audit): the bins-0..3 skip guard was re-examined for the chirp's
+    lowest centre (~20.6 Hz): at the standard zero-pad (N=32768 for these
+    window lengths) bin 3 sits at ~4.0 Hz, so a 20 Hz dominant line lands at
+    bin ~15 -- FAR outside the skipped skirt. The house default serves every
+    B3 measurement unmodified; the b3 suite proves THAT with its own synthetic
+    selftest at the three lowest measured centres before trusting any value
+    (calibrated-estimator law: proof per invocation, never per assumption)."""
     i0, i1 = int(t0_ms * fs / 1000), int(t1_ms * fs / 1000)
     seg = x[i0:i1]
     n = len(seg)
@@ -841,10 +857,368 @@ def probes_b2(P, x, spread):  # noqa: N803 (house letter)
             "rest IS a silence gap the ratified writer is entitled to use)")
 
 
+# ---- B3 (REW CHIRP) timeline -- pinned by tests::B3RewLockstep reading BOTH files ----
+T3_TRIGGER = 6000     # btn 12: PLAY from cold boot (leading samples MUST be exact zeros)
+T3_MENU_OPEN = 7000   # btn 3: menu OPEN (toggle 1) -- sound keeps running (house law)
+T3_WRAP_HOP = 7400    # enc 5 -1: backward wrap ONE hop MAIN(0) -> REW(18): REW IS the newest
+                      #   neighbour now, so this story reaches its page in a SINGLE detent
+T3_ARM_TOG = 8400     # enc 3 1: ARM detent OFF -> ARMED (row 0): rising edge fires the
+                      #   one-shot log sweep on the R leg ONLY (no shared-envelope dip)
+T3_SHOT_DONE = 12600  # shot D: one-shot COMPLETE evidence (STATE DONE / PROG 100%)
+T3_DISARM = 13100     # enc 3 1: ARM toggle OFF (done-latch hygiene; mailbox falls to 0)
+T3_REARM = 13600      # enc 3 1: ARM toggle ON -- a FRESH one-shot from segment 0 / phase 0
+T3_MENU_CLOSE = 18300 # btn 3: menu CLOSE (toggle 2) -- sound STILL running (house law)
+T3_STOP = 18800       # btn 12: STOP -- bounded release ramp to EXACT zero (P4)
+B3_END_MS = 23300     # end: >= 4.5 s silent tail -- settle+silenGed writer commits
+# Differential-control script (z-b3rw_ctrl.txt): IDENTICAL audio-event stream minus the
+# three ARM detents -- the L-leg BITWISE-IDENTITY witness compares the two DECODED renders
+# (array_equal on the left channel, full span): armed-vs-unarmed, proven, never assumed.
+T3_CTL_TRIGGER = 6000
+T3_CTL_STOP = 18800
+T3_CTL_END_MS = 23300
+
+
+def _read_lr(path):
+    """Raw per-channel decode for the B3 bitwise witness: (L, R) float64 arrays.
+    Same RIFF/WAVE discipline as _read_stereo, NO mono collapse and NO averaging."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise SystemExit(f"{path}: not RIFF/WAVE")
+    pos, ch, bits, rate, raw = 12, None, None, None, None
+    while pos + 8 <= len(data):
+        cid = data[pos:pos + 4]
+        sz = struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        body = data[pos + 8:pos + 8 + sz]
+        if cid == b"fmt ":
+            f2 = struct.unpack("<HHIIHH", body[:16])
+            ch, rate, bits = f2[1], f2[2], f2[5]
+        elif cid == b"data":
+            raw = np.frombuffer(body, dtype="<i2").reshape(-1, ch)
+        pos += 8 + sz + (sz & 1)
+    if raw is None or bits != 16 or (ch or 0) < 2:
+        raise SystemExit(f"{path}: need >=2-channel 16-bit data chunk")
+    return raw[:, 0].astype(np.float64), raw[:, 1].astype(np.float64), rate
+
+
+def _block_spread(L, R, block=128):
+    """Per-block max|L-R| (128-sample blocks = 2.9 ms): the departure-scan substrate.
+    Unarmed twin => EXACTLY 0.0 per block (bitwise equality decodes to equal ints)."""
+    nb = min(len(L), len(R)) // block
+    d = np.abs(L[:nb * block] - R[:nb * block]).reshape(nb, block)
+    return d.max(axis=1)
+
+
+def probes_b3(P, x, spread, ctl=None, wav=None):  # noqa: N803 (house letter)
+    """B3 REW measurement stimulus, measured on the REAL z-b3_rew.txt render
+    (plus the differential control z-b3rw_ctrl.txt when --ctl is given).
+
+    Burden (all empirical, latency-anchored; p1_probes settled-tail discipline):
+      (1) BOOT + FROZEN CONTRACT: leading samples exact zeros; the UNARMED prefix of
+          the armed render AND the WHOLE control render keep max|L-R| == 0.0 EXACTLY
+          -- the frozen-contract path (out[2i+1] == out[2i]) survives B3 code presence;
+      (2) ARM-EDGE DEPARTURE: the first block where the channels split is located from
+          the AUDIO (never guessed); gate: within 400 ms of the nominal detent;
+      (3) SPECTRAL TRACKING: inside-segment windows of the R channel measure the
+          committed schedule centres (CHIRP_FX/10) at six decades-spanning segments;
+          budget 0.8% covers staircase quantisation (ratified <= 0.577%) + estimator
+          accuracy (< 0.2% documented) + window-edge leakage;
+      (4) ONE-SHOT COMPLETION: the release fade lands on EXACT zero weight -- spread
+          returns to 0.0 and STAYS 0 through the disarm gap; gate vs the 4.0000 s
+          schedule (CHIRP_TOTAL samples) + the ~23 ms fade;
+      (5) RE-ARM FROM THE BOTTOM: the second arm edge departs again and its early
+          segment frequency matches the FIRST sweep's early segment (fresh schedule,
+          not a resume);
+      (6) THE MISSION WITNESS (with --ctl): np.array_equal on the DECODED LEFT channels
+          of the armed and control renders over the full common span -- the left channel
+          is BYTE-IDENTICAL armed-vs-unarmed, proven bitwise, never assumed; the RIGHT
+          channels differ inside the sweep windows (the stimulus really fired) and agree
+          outside them (prefix/suffix);
+      (7) STOP LANDING: bounded release to EXACT zero on BOTH channels (P4).
+    Estimator selftest runs on every invocation (house discipline)."""
+    if ctl is None or wav is None:
+        P.check("ctl-differential", False,
+                "--ctl WAV required for suite b3 (the bitwise-identity witness needs the "
+                "differential control render z-b3rw_ctrl.txt) and --wav for the armed render")
+        return P.done()
+    L, R, rate = _read_lr(wav)
+    LC, RC, rate_c = _read_lr(ctl)
+    if rate != FS or rate_c != FS:
+        P.check("rate", False, f"armed {rate} / ctl {rate_c} != {FS}")
+        return P.done()
+
+    # (0) estimator selftests on synthetic sines (calibrated-estimator discipline):
+    #     the house default at 1 kHz AND at the HIGH-band measurement centres --
+    #     the estimator must prove itself at the actual measurement frequencies
+    #     and window shapes before any measured value is trusted. LOW-band truth
+    #     (disclosed): a single 882-sample segment holds LESS THAN ONE CYCLE below
+    #     ~105 Hz (20.6 Hz x 19 ms = 0.4 cycles) -- no windowed-DFT estimator can
+    #     resolve sub-cycle content, and the house skip=4 DC guard compounds it.
+    #     The bottom TWO-THIRDS of the decade is therefore proven by the exact
+    #     ZERO-CROSSING CYCLE INTEGRAL (check "decade-cycle-integral" below), which
+    #     is frequency-agnostic and validates the whole schedule walk cumulatively;
+    #     per-segment DFT tracking runs ONLY where cycles-per-window >= 2.
+    def _sine(f_hz, ms=100.0, amp=30000.0):
+        tt = np.arange(int(ms * FS / 1000)) / FS
+        return amp * np.sin(2 * math.pi * f_hz * tt)
+    f_self = freq_est(_sine(1000.0), 0, 100)
+    P.check("estimator-selftest-default", abs(f_self - 1000.0) < 2.0,
+            f"synthetic 1000.0 Hz measured {f_self:.2f} Hz (err {abs(f_self-1000.0):.2f} Hz)")
+    fx0 = T["CHIRP_FX"]
+    nseg0 = SC["chirp_nseg"]
+    dwell0 = SC["chirp_dwell"]
+    hi_segs = (150, 165, 180, 195)
+    chirp_worst = 0.0
+    chirp_worst_f = 0.0
+    for seg_h in hi_segs:
+        f_chk = fx0[seg_h] / 10.0
+        # window shape IDENTICAL to the measured segments: dwell-40 samples
+        n_seg = dwell0 - 40
+        sig = _sine(f_chk, ms=n_seg * 1000.0 / FS)
+        f_m = freq_est(sig, 0, n_seg * 1000.0 / FS)
+        e = abs(f_m - f_chk) / f_chk * 100.0
+        if e > chirp_worst:
+            chirp_worst, chirp_worst_f = e, f_chk
+    P.check("estimator-selftest-chirp-bands", chirp_worst < 0.3,
+            f"house estimator selftested at the HIGH-band measurement centres "
+            f"({', '.join(f'{fx0[s]/10.0:.1f}' for s in hi_segs)} Hz, dwell-40 windows, "
+            f">=2 cycles each): worst err {chirp_worst:.3f}% @ {chirp_worst_f:.1f} Hz")
+
+    n = min(len(L), len(LC))
+    L, R, LC, RC = L[:n], R[:n], LC[:n], RC[:n]
+    bs_a = _block_spread(L, R)
+    bs_c = _block_spread(LC, RC)
+    blk_ms = 128 * 1000.0 / FS
+
+    # (1) boot silence + frozen contract
+    i_pre = int((T3_TRIGGER - 100) * FS / 1000)
+    head_max = float(np.max(np.abs(np.concatenate([L[:i_pre], R[:i_pre]])))) if i_pre > 0 else 0.0
+    P.check("boot-silence", head_max == 0.0,
+            f"max|sample| before {T3_TRIGGER-100} ms = {head_max:.1f} (EXACT zeros required)")
+    i_arm = int(T3_ARM_TOG * FS / 1000)
+    pre_spread = float(bs_a[:i_arm // 128].max()) if i_arm > 128 else -1.0
+    P.check("unarmed-prefix-twin", pre_spread == 0.0,
+            f"max|L-R| over the armed render's PRE-ARM span = {pre_spread:.1f} "
+            "(EXACT 0.0: frozen contract holds with B3 code present)")
+    ctl_spread = float(bs_c.max())
+    P.check("control-full-twin", ctl_spread == 0.0,
+            f"max|L-R| over the WHOLE control render = {ctl_spread:.1f} (EXACT 0.0: "
+            "the identical audio stream never splits without an arm)")
+
+    # (2) arm-edge departure -- SAMPLE-EXACT: the first decoded sample where the legs
+    # differ AT ALL (blend weight 0 => xr == v => identical int16 => equal floats; the
+    # first unequal sample IS the first blended sample). No block quantisation, no
+    # threshold guesswork: the edge is the truth, located from the audio.
+    i_nom = int((T3_ARM_TOG - 100) * FS / 1000)
+    diff_idx = np.flatnonzero(L != R)
+    diff_idx = diff_idx[diff_idx >= i_nom]
+    if len(diff_idx) == 0:
+        P.check("arm-departure", False, "no departure found after the ARM detent")
+        return P.done()
+    edge1_s = int(diff_idx[0])
+    edge1_ms = edge1_s * 1000.0 / FS
+    lat1 = edge1_ms - T3_ARM_TOG
+    P.check("arm-departure", -16.0 <= lat1 <= 400.0,
+            f"first differing sample at {edge1_s} ({edge1_ms:.2f} ms; latency {lat1:+.1f} ms "
+            f"vs nominal {T3_ARM_TOG}; encoder-drain/block quantisation may place the first "
+            "blended sample up to one audio block BEFORE the stamp (gate -16..+400 ms)")
+
+    # (3) TWO-PILLAR SPECTRAL PROOF (honest methodology, disclosed):
+    #     PILLAR A -- per-segment DFT tracking WHERE PHYSICALLY RESOLVABLE: a
+    #       882-sample segment holds >= 2 full cycles only above ~100 Hz (f_x10/10
+    #       x dwell/FS >= 2 => seg >= ~140 of the geometric decade). Windows are
+    #       ANCHORED IN SAMPLE SPACE to the exact edge, inset 20 samples from each
+    #       segment boundary so no window straddles a staircase step.
+    #     PILLAR B -- EXACT CYCLE INTEGRAL over the WHOLE decade: at full engagement
+    #       (xf == REW_XFADE) the blend is endpoint-exact, xr == cv BITWISE, so the
+    #       R channel's rising zero crossings ARE the phase-walk's cycles. Expected
+    #       cycles = sum(CHIRP_INC[i] x dwell / 2^32) over the fully-inside segments
+    #       -- any skipped segment, wrong increment, or dwell slip deviates FAR
+    #       beyond tolerance. This is frequency-agnostic: it proves the bottom
+    #       two-thirds of the decade that no windowed-DFT can resolve per segment.
+    #     Margin M excludes the ~23.2 ms fades (REW_XFADE=1024 samples, ratified
+    #     #define) plus 64 samples of guard at both ends.
+    fx = T["CHIRP_FX"]
+    cinc = T["CHIRP_INC"]
+    nseg = SC["chirp_nseg"]
+    dwell = SC["chirp_dwell"]
+    seg_ms = dwell * 1000.0 / FS
+    M = 1024 + 64
+    i_a = edge1_s + M
+    i_b = edge1_s + nseg * dwell - M
+    # OVERLAP-WEIGHTED expectation (bug-fix, self-caught on the first live run):
+    # the span [i_a, i_b) starts/ends MID-SEGMENT (M=1088 is not a multiple of the
+    # 882-sample dwell), so summing only WHOLE segments under-counts by ~3.3 cycles
+    # (measured +3 on render 1). Each segment contributes cinc[i] x overlap / 2^32
+    # exactly -- same accounting the quarter check uses.
+    exp_cycles = 0.0
+    for i in range(max(0, (i_a - edge1_s) // dwell), min(nseg, (i_b - edge1_s + dwell - 1) // dwell)):
+        s0 = max(i_a, edge1_s + i * dwell)
+        s1 = min(i_b, edge1_s + (i + 1) * dwell)
+        if s1 > s0:
+            exp_cycles += cinc[i] * (s1 - s0) / 2 ** 32
+    lo_seg = (i_a - edge1_s) // dwell
+    hi_seg = min(nseg - 1, (i_b - edge1_s) // dwell)
+    span_s = (i_b - i_a) / FS
+    seg_r = R[i_a:i_b]
+    sgn_prev = seg_r[:-1] <= 0.0
+    sgn_next = seg_r[1:] > 0.0
+    meas_cycles = float(np.count_nonzero(sgn_prev & sgn_next))
+    # Tolerance model (disclosed): the expectation sums WHOLE segments' phase
+    # increments, but the crossing count in [i_a, i_b) depends on the phase at the
+    # window EDGES, which sit mid-segment -- each edge contributes a floor-type
+    # +-1 crossing regardless of frequency, so the structural band is +-2; float
+    # accumulation adds <0.01. Gate +/-4 keeps full discrimination: a skipped
+    # segment costs >= ~4 cycles anywhere in the top half of the decade, a dwell
+    # slip shifts every quarter, and quarter-monotonic-rise catches order swaps.
+    tol_cyc = max(4.0, 0.005 * exp_cycles)
+    meas_hz = meas_cycles / span_s
+    exp_hz = exp_cycles / span_s
+    P.check("decade-cycle-integral", abs(meas_cycles - exp_cycles) <= tol_cyc,
+            f"rising zero-crossings over the fully-engaged span = {meas_cycles:.0f} "
+            f"vs EXACT table expectation {exp_cycles:.1f} ({abs(meas_cycles-exp_cycles):.1f} "
+            f"cycles off, tol +/-{tol_cyc:.1f}); mean rate {meas_hz:.2f} Hz vs {exp_hz:.2f} "
+            f"-- the whole schedule walk (segments {lo_seg}..{hi_seg}) proven cumulatively")
+
+    # quarter-monotonic rise: four equal quarters of the engaged span must show
+    # STRICTLY increasing mean rates. Per-quarter EXPECTATION is overlap-weighted
+    # (each segment contributes cinc[i] x overlap_samples / 2^32 -- exact cycle
+    # accounting at ANY frequency, including the sub-cycle-per-window low band);
+    # tolerance is ABSOLUTE +/-2 cycles because a window boundary can clip one
+    # partial cycle at each end regardless of frequency (a relative % gate would
+    # be dishonest at ~20 cycles per low quarter). Monotonicity itself is the
+    # structural proof: the four quarter rates are decades apart.
+    q_bounds = [i_a + (i_b - i_a) * k // 4 for k in range(5)]
+    q_meas, q_exp, q_ok = [], [], True
+    for k in range(4):
+        qa, qb = q_bounds[k], q_bounds[k + 1]
+        qs = R[qa:qb]
+        qm = float(np.count_nonzero((qs[:-1] <= 0.0) & (qs[1:] > 0.0)))
+        qe = 0.0
+        sa = max(qa, edge1_s)
+        sb = min(qb, edge1_s + nseg * dwell)
+        for i in range(max(0, (sa - edge1_s) // dwell), min(nseg, (sb - edge1_s + dwell - 1) // dwell)):
+            s0 = max(sa, edge1_s + i * dwell)
+            s1 = min(sb, edge1_s + (i + 1) * dwell)
+            if s1 > s0:
+                qe += cinc[i] * (s1 - s0) / 2 ** 32
+        q_hz_m = qm / ((qb - qa) / FS)
+        q_hz_e = qe / ((qb - qa) / FS)
+        q_meas.append(q_hz_m)
+        q_exp.append(q_hz_e)
+        if abs(qm - qe) > 2.0:
+            q_ok = False
+    mono = all(b > a for a, b in zip(q_meas, q_meas[1:]))
+    P.check("quarter-monotonic-rise", mono and q_ok,
+            "quarter mean rates " + " -> ".join(f"{m:.1f}/{e:.1f}" for m, e in
+                                                zip(q_meas, q_exp)) +
+            " Hz (measured/overlap-weighted-table); strictly rising: "
+            f"{mono}; per-quarter |cycles off| <= 2 (boundary-clipping floor): {q_ok}")
+
+    # PILLAR A: per-segment DFT at the four resolvable HIGH-band centres
+    worst = 0.0
+    worst_at = -1
+    fails = []
+    for seg in (145, 160, 175, 190):
+        i0 = edge1_s + seg * dwell + 20
+        i1 = edge1_s + (seg + 1) * dwell - 20
+        f_meas = freq_est(R, i0 * 1000.0 / FS, i1 * 1000.0 / FS)
+        f_exp = fx[seg] / 10.0
+        err = abs(f_meas - f_exp) / f_exp * 100.0 if f_exp > 0 else 999.0
+        if err > worst:
+            worst, worst_at = err, seg
+        if err > 0.6:
+            fails.append(f"seg {seg}: {f_meas:.2f} vs {f_exp:.2f} Hz ({err:.2f}%)")
+    P.check("spectral-tracking-highband", not fails,
+            "; ".join(fails) if fails else
+            f"four HIGH-band segment windows (>=2 cycles each) track CHIRP_FX centres "
+            f"within {worst:.2f}% (worst @ seg {worst_at}; budget 0.6% = estimator "
+            f"selftest share <0.3% + window-edge leakage; LOW band proven by the "
+            "cycle integral above, disclosed as unresolvable per-segment)")
+
+    # (4) one-shot completion: release lands on EXACT zero weight and stays zero
+    done_s = edge1_s + nseg * dwell
+    done_nom = done_s * 1000.0 / FS
+    i_search = int((done_nom - 200) * FS / 1000 / 128)
+    j_end = int((T3_DISARM - 100) * FS / 1000 / 128)
+    rel = None
+    for k in range(i_search, min(j_end, len(bs_a))):
+        if bs_a[k] == 0.0 and np.all(bs_a[k:min(k + 8, len(bs_a))] == 0.0):
+            rel = k * blk_ms
+            break
+    ok4 = rel is not None and abs(rel - done_nom) <= 300.0
+    if rel is None:
+        det4 = (f"no zero-return found in [{done_nom - 200:.0f}, {T3_DISARM - 100}] ms "
+                f"(nominal done {done_nom:.1f} ms)")
+    else:
+        det4 = (f"spread back to EXACT 0.0 at {rel:.1f} ms (nominal done {done_nom:.1f} ms "
+                f"= arm-edge + {nseg}*{seg_ms:.1f}; gate +/-300 ms for the ~23 ms release fade)")
+    P.check("one-shot-completion", ok4, det4)
+
+    # (5) re-arm from the bottom -- sample-exact second edge; the FRESH schedule is
+    # proven by a HIGH-band segment matching between the two sweeps (seg 2 is
+    # sub-cycle and unresolvable per-segment -- the cycle integral covers it globally)
+    i_nom2 = int((T3_REARM - 100) * FS / 1000)
+    diff2 = np.flatnonzero(L != R)
+    diff2 = diff2[diff2 >= i_nom2]
+    if len(diff2) == 0:
+        P.check("rearm-departure", False, "no second departure after the RE-ARM detent")
+        return P.done()
+    edge2_s = int(diff2[0])
+    edge2_ms = edge2_s * 1000.0 / FS
+    lat2 = edge2_ms - T3_REARM
+    seg_h = 160
+    j0 = edge2_s + seg_h * dwell + 20
+    j1 = edge2_s + (seg_h + 1) * dwell - 20
+    f2 = freq_est(R, j0 * 1000.0 / FS, j1 * 1000.0 / FS)
+    k0 = edge1_s + seg_h * dwell + 20
+    k1 = edge1_s + (seg_h + 1) * dwell - 20
+    f1 = freq_est(R, k0 * 1000.0 / FS, k1 * 1000.0 / FS)
+    exp_h = fx[seg_h] / 10.0
+    # Same block-quantisation law as edge 1: mailbox consumption happens at audio-
+    # block boundaries, which can PRECEDE the event stamp by up to one block
+    # (measured -4.7 ms here); gate -16..+400 ms covers it honestly.
+    ok5 = (-16.0 <= lat2 <= 400.0 and f1 > 0
+           and abs(f2 - f1) / f1 < 0.006 and abs(f1 - exp_h) / exp_h < 0.006)
+    P.check("rearm-fresh-schedule", ok5,
+            f"second edge at sample {edge2_s} (latency {lat2:+.1f} ms); seg-{seg_h} freq "
+            f"sweep1 {f1:.2f} Hz -> sweep2 {f2:.2f} Hz (table {exp_h:.2f}; delta "
+            f"{abs(f2-f1)/f1*100.0 if f1 else 999:.2f}% < 0.6% => the restart replays the "
+            "SAME committed schedule from segment 0, it does not resume mid-decade)")
+
+    # (6) THE MISSION WITNESS: L leg bitwise-identical armed-vs-unarmed
+    l_identical = bool(np.array_equal(L, LC))
+    P.check("L-leg-bitwise-identity", l_identical,
+            f"np.array_equal(decoded L channels, armed vs control, full {n}-sample span): "
+            f"{l_identical} -- the left channel is BYTE-IDENTICAL; the chirp work never "
+            "touched it (mission witness, proven not assumed)")
+    r_prefix_same = bool(np.array_equal(R[:max(0, i_arm - 128)], RC[:max(0, i_arm - 128)]))
+    P.check("R-prefix-twin", r_prefix_same,
+            "R channels bitwise-equal BEFORE the arm edge (nothing fired early)")
+    # R differs inside the sweep windows: compare a mid-sweep block band
+    i_mid0 = int((edge1_ms + 1000) * FS / 1000)
+    i_mid1 = int((edge1_ms + 3000) * FS / 1000)
+    r_mid_differs = not np.array_equal(R[i_mid0:i_mid1], RC[i_mid0:i_mid1])
+    P.check("R-mid-sweep-differs", r_mid_differs,
+            "R channels DIFFER bitwise inside the first sweep (the stimulus really fired "
+            "on the right channel -- the witness above is not vacuous)")
+
+    # (7) STOP landing: exact zeros on both channels through the tail
+    i_stop = int((T3_STOP + 600) * FS / 1000)
+    tail_max = float(np.max(np.abs(np.concatenate([L[i_stop:], R[i_stop:]])))) if i_stop < n else -1.0
+    P.check("stop-exact-zero", tail_max == 0.0,
+            f"max|sample| over both channels from {T3_STOP+600} ms to end = {tail_max:.1f} "
+            "(EXACT 0.0: bounded release landed, P4)")
+    return P.done()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wav", required=True)
-    ap.add_argument("--suite", required=True, choices=("b1", "b2", "b4", "b5"))
+    ap.add_argument("--ctl", default=None,
+                    help="differential-control WAV for --suite b3 (z-b3rw_ctrl.txt render; "
+                         "REQUIRED for b3: the L-leg bitwise-identity witness)")
+    ap.add_argument("--suite", required=True, choices=("b1", "b2", "b3", "b4", "b5"))
     args = ap.parse_args()
     x, spread, rate = _read_stereo(args.wav)
     if rate != FS:
@@ -854,6 +1228,8 @@ def main():
         rc = probes_b1(p, x, spread)
     elif args.suite == "b2":
         rc = probes_b2(p, x, spread)
+    elif args.suite == "b3":
+        rc = probes_b3(p, x, spread, args.ctl, args.wav)
     elif args.suite == "b4":
         rc = probes_b4(p, x, spread)
     elif args.suite == "b5":

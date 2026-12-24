@@ -49,7 +49,8 @@
 6000 btn 12                   # PLAY: trigger the ratified SINE at the default seats (reference tone running; KN[0]=61 -> 60.0 Hz rung)
 6600 shot A-play-baseline     # A: play layer, tone running -- baseline reference for the probe's frequency gates
 7000 btn 3                    # menu OPEN (toggle 1: closed->open) -- sound keeps running (house law)
-7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop: page 0 -> 17 (SOAK, the B2-appended tail) -- ONE hop, the newest-neighbour law (this script's own page IS the reason the hop count grew for z-a3/z-a4/z-b4)
+7400 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #1: page 0 -> 18 (REW, the B3-appended tail) -- ONE detent, the newest-neighbour law (B3 AUDIT: when B2 wrote this the SAME single hop landed on SOAK because SOAK WAS the tail; appending PG_REW(18) re-derived the wrap so reaching SOAK now takes TWO spaced single detents -- the z-a3/z-a4/z-b4 hop-grows-with-the-tail precedent, one grow later)
+7650 enc 5 -1                 # KNOB4 BACKWARD WRAP hop #2: page 18 -> 17 (SOAK) -- fold rule: 250 ms spacing. Navigation is AUDIO-NEUTRAL: the recorded WAV golden is invariant across this re-derivation (verified by re-render + sha compare at delivery).
 7900 shot B-soak-idle         # B: SOAK factory state -- PROGRAM "LADDER" / ARM "OFF" / LEFT "IDLE" / CYCLES "0"
 8400 enc 2 1                  # cursor row 0 (PROGRAM) -> row 1 (ARM)
 8800 enc 3 1                  # ARM detent OFF -> ARMED: the rising edge latches st_soak_prog (% 3), yields any walker, posts EV_CLRF, applies step 0 AT the edge (KN[0]=LAD_RUNG[0]=99 -> glide toward 120.0 Hz; engine already running, so no EV_PLAY re-trigger)
