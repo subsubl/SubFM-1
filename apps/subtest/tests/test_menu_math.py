@@ -6,8 +6,10 @@ Pure-python mirrors of the integer contracts the firmware's menu layer, speaker
 envelope, rolling readout and house-palette tables carry — the same house pattern
 as test_engine_math.py (each measured bug becomes a regression test for the next
 child). Run:  python3 -m unittest discover -s apps/subtest/tests -v
-Stdlib only; numpy NOT required. Site-palette sync reads ../../site/css/site.css
-(read-only) so phone-and-synth palette drift fails loudly here.
+Stdlib only; numpy NOT required. Site-palette sync reads the hub design-system
+SSOT (web/app/assets/css/main.css :root — moved there by the Nuxt 4 migration;
+the ratified tokens are carried verbatim) so phone-and-synth palette drift
+fails loudly here.
 """
 import math
 import re
@@ -22,7 +24,9 @@ sys.path.insert(0, str(APP / "scripts"))
 import gen_tables as gt                    # noqa: E402  (single source of truth for the tables)
 
 APPC = (APP / "src" / "app.c").read_text(encoding="utf-8")
-SITE_CSS = (ROOT / "site" / "css" / "site.css").read_text(encoding="utf-8")
+# Palette SSOT moved with the Nuxt 4 hub migration (web/app/assets/css/main.css
+# :root carries the ratified tokens verbatim — drift fails loudly either way).
+SITE_CSS = (ROOT / "web" / "app" / "assets" / "css" / "main.css").read_text(encoding="utf-8")
 
 
 def c_div(n, d):

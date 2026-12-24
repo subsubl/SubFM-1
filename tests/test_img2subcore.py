@@ -48,7 +48,9 @@ except ImportError:
 import img2subcore as i2s  # noqa: E402  (path juggling above must come first)
 
 TOOL = REPO_ROOT / "tools" / "img2subcore.py"
-SITE_CSS = REPO_ROOT / "site" / "css" / "site.css"
+# Palette SSOT moved with the Nuxt 4 hub migration (web/app/assets/css/main.css
+# :root carries the ratified tokens verbatim — drift fails loudly either way).
+SITE_CSS = REPO_ROOT / "web" / "app" / "assets" / "css" / "main.css"
 
 # Ratified 565 values, design-language draft section 5a.1 (token -> hex -> 565).
 DRAFT_VECTORS = {

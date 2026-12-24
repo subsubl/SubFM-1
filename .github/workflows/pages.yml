@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# pages.yml (SPEC §7.1/§8): deploy site/ to GitHub Pages (canonical URL
+# pages.yml (SPEC §7.1/§8): deploy the hub to GitHub Pages (canonical URL
 # https://subsubl.github.io/SubFM-1/, owner decision 2026-12-23 -- no custom domain
 # yet). Before upload, mirror every catalog-listed package into site/fw/ with
 # sha256 re-verification against the catalog entry (abort on mismatch: the mirror
-# must be byte-identical to the attested release artifact). Triggers: push to main
-# touching site/**, completion of the Catalog workflow (so catalog regenerations
-# redeploy even under [skip ci]), manual dispatch. Requires Pages source =
-# GitHub Actions on the repo (configure-pages sets what it can; if the owner must
-# flip it manually: Settings -> Pages -> Build and deployment -> GitHub Actions).
+# must be byte-identical to the attested release artifact). Since the Nuxt 4 hub
+# migration the uploaded artifact is web/dist-site/: `pnpm generate` exports the
+# static app, `pnpm assemble` merges it with the byte-intact vendored mounts
+# (site/emu -> emu/, site/flasher -> flasher-core/), catalog.json (STABLE URL
+# /SubFM-1/catalog.json), the data fixtures and the fw mirror, then re-hashes
+# every vendored byte against its source and fails closed on any mismatch.
+# Triggers: push to main touching site/** or web/**, completion of the Catalog
+# workflow (so catalog regenerations redeploy even under [skip ci]), manual
+# dispatch. Requires Pages source = GitHub Actions on the repo (configure-pages
+# sets what it can; if the owner must flip it manually: Settings -> Pages ->
+# Build and deployment -> GitHub Actions).
 name: Pages
 
 on:
@@ -15,6 +21,8 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'web/**'
+      - '.github/workflows/pages.yml'
   workflow_run:
     workflows: ['Catalog']
     types: [completed]
@@ -99,9 +107,28 @@ jobs:
                   f.write(data)
               print(f'mirrored + verified: {fn} ({len(data)} B, sha256 {got[:16]}...)')
           PY
-          # Pages must not Jekyll-process the mirror dir; frontend ships .nojekyll,
-          # defend in depth until it lands on this branch.
-          [ -f site/.nojekyll ] || { touch site/.nojekyll; echo "::notice::created site/.nojekyll"; }
+          # .nojekyll for the deployed artifact is written by web/scripts/
+          # assemble-site.mjs (Nuxt export ships _nuxt/ underscore dirs);
+          # nothing else in this workflow needs site/.nojekyll any more.
+      # --- Nuxt 4 hub build (migration 2026-12-24): static export + assembly ---
+      - name: Set up pnpm (per web/package.json packageManager pin)
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - name: Set up Node (pinned by .node-version)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install hub dependencies (frozen lockfile)
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: Static export (nuxt generate) + assemble artifact
+        working-directory: web
+        run: |
+          pnpm generate
+          pnpm assemble
       - name: Check Pages availability (owner must enable once)
         id: pages-check
         env:
@@ -120,7 +147,9 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         if: steps.pages-check.outputs.enabled == 'true'
         with:
-          path: site
+          # Nuxt 4 migration: the assembled artifact (static export + byte-intact
+          # vendored mounts + catalog.json + fw mirror + .nojekyll), NOT raw site/.
+          path: web/dist-site
       - id: deployment
         if: steps.pages-check.outputs.enabled == 'true'
         uses: actions/deploy-pages@v4

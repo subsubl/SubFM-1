@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Unit tests for site/js/play.js — the /play/ chassis glue that resolves a
+// Unit tests for web/shared/player-core.mjs — the /play/ chassis glue that resolves a
 // catalog entry into a vendored-fm1-emu embed src. Run with:
 //   node --test tests/test_play.mjs
 //
@@ -15,14 +15,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+// Module moved to web/shared/player-core.mjs in the Nuxt 4 migration (the
+// hand-made site/js/ was retired with it). Every assertion below is carried
+// over UNCHANGED except the two runtime-location pins, which now test the
+// project-path-aware resolver (resolveEmuPageBase) instead of the old
+// document-relative constant. The security property is identical: the vendored
+// runtime must be reached at <root>/emu/index.html, never <root>/play/emu/...
 import {
-  EMU_PAGE_ROOT_RELATIVE,
+  resolveEmuPageBase,
   isAbsoluteHttpsUrl,
   pickPackageUrl,
   resolvePlayTarget,
   buildEmbedSrc,
   playerFeatures,
-} from "../site/js/play.js";
+} from "../web/shared/player-core.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -130,24 +136,26 @@ test("buildEmbedSrc handles a pageBase that already carries a query", () => {
   assert.ok(src.includes("embed=1"));
 });
 
-test("module imports cleanly under node (DOM boot stays inert)", () => {
-  // import above already proved it; assert the exported constants exist:
-  assert.equal(EMU_PAGE_ROOT_RELATIVE, "../emu/index.html");
+test("module imports cleanly under node (framework-free pure helpers)", () => {
+  // import above already proved it; assert the exported resolvers exist:
+  assert.equal(typeof resolveEmuPageBase, "function");
 });
 
-test("EMU_PAGE_ROOT_RELATIVE resolves to the site-root runtime FROM the /play/ route", () => {
-  // Regression pin for the first headless E2E finding: the document base is
-  // <root>/play/, so the runtime must be reached one level UP. Resolving the
-  // bare "emu/index.html" here produced /play/emu/index.html → 404.
-  const base = "https://subsubl.github.io/SubFM-1/play/";
+test("resolveEmuPageBase pins the runtime to the PROJECT-PATH root, not the route", () => {
+  // Regression pin carried from the first headless E2E finding: the document
+  // lives at <root>/play/, and resolving a document-relative "emu/index.html"
+  // there produced /play/emu/index.html → 404. The Nuxt tree resolves against
+  // the root-absolute app.baseURL instead, so the mistake cannot recur; these
+  // pins lock the resolved shape for both live and local roots.
+  assert.equal(resolveEmuPageBase("/SubFM-1/"), "/SubFM-1/emu/index.html");
+  // trailing-slash-less bases normalise to the same target:
+  assert.equal(resolveEmuPageBase("/SubFM-1"), "/SubFM-1/emu/index.html");
+  assert.equal(resolveEmuPageBase(""), "/emu/index.html");
+  // …and against a live document base the iframe src lands on the root runtime:
+  const docBase = "https://subsubl.github.io/SubFM-1/play/";
   assert.equal(
-    new URL(EMU_PAGE_ROOT_RELATIVE, base).href,
+    new URL(resolveEmuPageBase("/SubFM-1/"), docBase).href,
     "https://subsubl.github.io/SubFM-1/emu/index.html",
-  );
-  // …and the same shape works for a locally-served root (E2E parity):
-  assert.equal(
-    new URL(EMU_PAGE_ROOT_RELATIVE, "http://127.0.0.1:8801/play/").href,
-    "http://127.0.0.1:8801/emu/index.html",
   );
 });
 
