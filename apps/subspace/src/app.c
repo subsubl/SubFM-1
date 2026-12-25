@@ -120,7 +120,7 @@ typedef struct {
 
 static const ss_param_t PARAMS[P_NPARAMS] = {
     {"Pad",       0, 100, 60},  {"Bells",     0, 100, 65},
-    {"Bass",      0, 100, 45},  {"Pulse",     0, 100, 40},
+    {"Bass",      0, 100, 30},  {"Pulse",     0, 100, 40},
     {"Density",   0, 100, 40},  {"Evolve",    0, 100, 35},
     {"Drift",     0, 100, 25},  {"Hits",      0, 100, 35},
     {"Echo",      0, 100, 45},  {"Echo time", 0,   5,  3},
@@ -671,7 +671,7 @@ static const uint32_t START_T_Q20[SS_NPAD] = {0u, 943718u, 859832u, 996147u};
 static const uint16_t VOWEL_HZ[4][2] = {{320, 800}, {480, 900}, {730, 1090}, {530, 1840}};
 
 /* Bass voice */
-static uint32_t bass_ph = 0;
+static uint32_t bass_ph = 0, bass_br = 0;
 static int32_t bass_note_q8 = 38 << 8, bass_target_q8 = 38 << 8;
 static int32_t bass_amp_q24 = 0;
 static uint8_t bass_midi = 38, bass_rest = 0;
@@ -1775,7 +1775,7 @@ static void render_pad_block(uint32_t n)
 static void render_bass_block(uint32_t n)
 {
     uint32_t j, inc;
-    int32_t g_q15 = m15(bass_vol_q15, 13763); /* 0.42 */
+    int32_t g_q15;
     int32_t tgt_q24 = (e_playing && !bass_rest) ? (32767 << 9) : 0;
     int32_t step_q24 = (tgt_q24 > bass_amp_q24) ? 152 : -95; /* ~2.5 s up, ~4 s down */
     if (bass_amp_q24 < 256 && !e_playing) {
@@ -1783,6 +1783,9 @@ static void render_bass_block(uint32_t n)
         ui_bass_level = 0;
         return;
     }
+    /* slow ~0.1 Hz breathing swell, once per block */
+    bass_br += 8947u * (uint32_t)n;
+    g_q15 = m15(m15(bass_vol_q15, 13763), 20000 + (sn(bass_br) >> 2)); /* 0.61..0.91 */
     /* Smooth pitch glide (control rate) */
     {
         int32_t dn = bass_target_q8 - bass_note_q8;
@@ -1808,7 +1811,7 @@ static void render_bass_block(uint32_t n)
             if (bass_amp_q24 < tgt_q24) bass_amp_q24 = tgt_q24;
         }
         /* Two-turn phase space via separate >>1 phase step keeps sub continuous */
-        x = m15(sn(ph), 24576) + m15(sn((ph >> 1) + 0x40000000u), 14746) + m15(sn(ph << 1), 3932);
+        x = m15(sn(ph), 26000) + m15(sn(ph << 1), 2600); /* no sub-octave: it was the constant buzz */
         bass_ph = ph + inc;
         amp_q15 = bass_amp_q24 >> 9;
         x = m15(m15(x, amp_q15), g_q15);
