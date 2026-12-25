@@ -308,6 +308,67 @@ static const uint32_t GL_SPR_ROWS_NIGHT[GL_SPR_H] = {
 #define GL_UNLOCK_WAKE    20u     /* GOLD WAKE: standing best at/above       */
 #define GL_UNLOCK_LIVERY  32u     /* NIGHT LIVERY: the perfect four bars     */
 #define GL_PAGE_N         3u      /* SEL HUD pages: meter / log / about      */
+/* ---- pattern bank + tool bench (S2 wave): the living tune ------------------
+ * MASTERPLAN AXIS-B S2. The bank puts each slot on a shelf of authored TAKES
+ * (tier 0 = the classic groove, verbatim; tiers 1..2 = new melodic readings
+ * of the SAME rhythmic frame). The three invariants that keep every binding
+ * regression untouched are proved exhaustively by the app suite (PatternBank):
+ *   (1) THE FLOOR STAYS: kick + hat rows are verbatim copies of tier 0 in
+ *       every take -- evolution and earned tiers can never move a drum cell;
+ *   (2) PER-BEAT COUNTS ARE IDENTICAL: every take preserves each lane's
+ *       nonzero-event count IN EVERY BEAT (notes may move within their beat
+ *       and change pitch inside the slot's pentatonic pool) -- so the density
+ *       ladder, the busy/sprint thresholds, the race conservation identity
+ *       (osum == d), the frozen pattern-beat table, ghost comparability, the
+ *       stat chains and the 32-point ceiling certificate are TIER-INVARIANT
+ *       BY CONSTRUCTION. The bank changes what you HEAR; the water law never
+ *       notices. Chord drift composes on top (it transposes whatever notes
+ *       the active take presents, counts included), so patterns and chords
+ *       cannot fight: both operate inside the same clamp-proven window.
+ *   (3) RUNTIME-ONLY STATE: take selection, evolution counters and the tool
+ *       bench live in RAM / derive from the standing gear -- schema v2 stays
+ *       FROZEN at 54 bytes and the persisted pat field keeps its exact
+ *       meaning (which SLOT is selected). Verdict + rationale: section 18.6.
+ *
+ * EVOLUTION (activity-derived, tick domain): a heat counter charges on busy
+ * beats (+2) and trickles on quiet ones (+1); when it reaches GL_EVO_COST the
+ * bank steps to the next take INSIDE THE UNLOCKED SET and resets. Evolution
+ * waits GL_EVO_INIT bars after the transport first runs (the golden-audio
+ * phrase is ~2 bars: the committed fixture is untouched BY DESIGN -- verified
+ * by regen COMPARE, no re-baseline ritual invoked), holds still while a race
+ * machine is live (the race groove is the groove you chose), and stands still
+ * entirely while the tool bench holds an edit (your work is never overwritten
+ * by the tide).
+ *
+ * EARNED TIERS: take 2 (index 2) of every slot unlocks with GOLD WAKE
+ * (gl_gear_bits() bit0, standing best >= GL_UNLOCK_WAKE) -- DERIVED, never
+ * stored, monotone, refusal-safe (a corrupt/empty record yields gear 0: the
+ * set is {take 0, take 1} and evolution simply never reaches take 2). Take 1
+ * is open from the first power-on so the breathing starts immediately; the
+ * earned tier is the progression payoff the masterplan asked for (Axis-A
+ * milestones made audible on Axis-B). NIGHT LIVERY (bit1) stays the visual
+ * certificate it shipped as -- documented here so the economy reads honestly.
+ *
+ * TOOL BENCH (EDIT, dead-button arc #3): a RAM working copy of the sounding
+ * take plus five workshop verbs applied by tapping EDIT in a fixed cycle
+ * (SHIFT phase-rotates the bar, REVERSE retrogrades it, HUMANIZE jitters
+ * bass/lead pitches up to a semitone per press from our own fixed-seed
+ * recurrence, FILL churns the last beat's percussion, RESET hands back the
+ * factory take). Every verb is a bounded O(64) integer transform in the
+ * MAIN-LOOP domain; the ISR only ever reads the finished copy through one
+ * pointer select (no new resident symbols -- residency SET unchanged). The
+ * bench refuses while a race machine is live (the water law is sacred), is
+ * cleared by any groove change (slot turn, preset bundle, dock -- the bench
+ * edits THE groove that sounds; change the groove and the bench empties),
+ * and its state is performance-only: RAM, never saved (section 18.6). */
+#define GL_TAKES          3u      /* authored takes per slot (tier 0..2)     */
+#define GL_EVO_INIT       4u      /* bars of grace before the first evolution*/
+#define GL_EVO_COST       12u     /* heat units to charge one evolution step */
+#define GL_EVO_HEAT_MAX   64u     /* heat saturates (u16 headroom, no stack) */
+#define GL_TOOLS_N        5u      /* bench verbs: SHIFT REVERSE HUM FILL RST */
+#define GL_TOOL_SEED      0x3C6E95u /* bench recurrence seed (ours; canonical */
+#define GL_TOOL_MUL       1664525u /* multiplier/increment pair, public-domain*/
+#define GL_TOOL_ADD       1013904223u /* Numerical Recipes lineage, as cited */
 /* ---- modulation (S1 sound wave): the shared LFO ----------------------------
  * ONE tick-domain LFO phase accumulator drives TWO destinations (design +
  * justification: TECHNICAL.md section 15.3): lead-lane VIBRATO -- phase
@@ -557,6 +618,99 @@ static const uint8_t GL_PAT_REGATTA[4][16] = {
 };
 static const char *const GL_PAT_NAMES[3] = { "HARBOR", "OPEN WATER", "REGATTA" };
 
+/* ---- pattern bank: authored takes per slot (S2 wave; section 18) ----------
+ * Tier 0 of every slot IS the classic table above, referenced not copied --
+ * the factory default state renders BYTE-IDENTICALLY to the pre-S2 engine
+ * (every existing witness script runs the unchanged default path). Tiers 1
+ * and 2 are new melodic readings of the SAME rhythmic frame, governed by
+ * three invariants the app suite (PatternBank) proves exhaustively:
+ *   FLOOR STAYS       kick + hat rows are verbatim copies of tier 0;
+ *   COUNTS HOLD       every lane's nonzero-event count IN EVERY BEAT equals
+ *                     tier 0's -- density ladder, sprint/busy thresholds,
+ *                     race conservation, ghost trajectories, stat chains and
+ *                     the 32-point ceiling certificate are TIER-INVARIANT by
+ *                     construction (the bank changes what you HEAR; the
+ *                     water law never notices);
+ *   POOL DISCIPLINE   bass/lead notes stay inside the slot's tier-0 pitch
+ *                     pool, so chord drift (A2) keeps re-voicing familiar
+ *                     colours -- patterns and chords cannot fight.
+ * Take 2 of every slot is the EARNED TIER: it unlocks with GOLD WAKE
+ * (gl_gear_bits() bit0, standing best >= GL_UNLOCK_WAKE) -- DERIVED, never
+ * stored, monotone, refusal-safe (a corrupt or empty record yields gear 0:
+ * the unlocked set is {take 0, take 1} and evolution simply never reaches
+ * take 2). NIGHT LIVERY (bit1) stays the visual certificate it shipped as.
+ * RAM-honest: no wider texture families, no new resident symbols. */
+static const uint8_t GL_TAKE_HARBOR_1[4][16] = {
+    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* hat  */ {  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0 },
+    /* bass */ { 0, 0, 41, 0,  0, 0, 0, 0,  0, 0, 45, 0,  0, 0, 0, 0 },
+    /* lead */ { 0, 72, 0, 0,  0, 0, 0, 0,  0, 69, 0, 0,  0, 0, 0, 0 },
+};
+static const uint8_t GL_TAKE_HARBOR_2[4][16] = {
+    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* hat  */ {  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0 },
+    /* bass */ { 41, 0, 0, 0,  0, 0, 0, 0,  45, 0, 0, 0,  0, 0, 0, 0 },
+    /* lead */ { 72, 0, 0, 0,  0, 0, 0, 0,  69, 0, 0, 0,  0, 0, 0, 0 },
+};
+static const uint8_t GL_TAKE_WATER_1[4][16] = {
+    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* hat  */ {  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0 },
+    /* bass */ { 45, 0, 0, 0, 43, 0, 0, 0, 41, 0, 0, 0, 43, 0, 0, 0 },
+    /* lead */ { 72, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 79, 0, 0, 74 },
+};
+static const uint8_t GL_TAKE_WATER_2[4][16] = {
+    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* hat  */ {  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0 },
+    /* bass */ { 41, 0, 0, 0, 43, 0, 0, 0, 45, 0, 0, 0, 41, 0, 0, 0 },
+    /* lead */ { 76, 0, 0, 0, 74, 0, 0, 0, 72, 0, 0, 0, 69, 0, 0, 72 },
+};
+static const uint8_t GL_TAKE_REGATTA_1[4][16] = {
+    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* hat  */ { 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24 },
+    /* bass */ { 0, 45, 0, 45, 0, 43, 0, 43, 0, 41, 0, 41, 0, 43, 0, 45 },
+    /* lead */ { 74, 0, 76, 0, 79, 0, 76, 0, 72, 0, 74, 0, 76, 0, 79, 0 },
+};
+static const uint8_t GL_TAKE_REGATTA_2[4][16] = {
+    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* hat  */ { 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24 },
+    /* bass */ { 45, 0, 41, 0, 43, 0, 45, 0, 41, 0, 43, 0, 45, 0, 41, 0 },
+    /* lead */ { 69, 0, 74, 0, 76, 0, 72, 0, 79, 0, 74, 0, 72, 0, 76, 0 },
+};
+/* THE BANK: [slot][take] -> grid. Tier 0 entries ARE the classic tables. */
+static const uint8_t (*const GL_BANK[3][GL_TAKES])[16] = {
+    { GL_PAT_HARBOR,   GL_TAKE_HARBOR_1,   GL_TAKE_HARBOR_2   },
+    { GL_PAT_WATER,    GL_TAKE_WATER_1,    GL_TAKE_WATER_2    },
+    { GL_PAT_REGATTA,  GL_TAKE_REGATTA_1,  GL_TAKE_REGATTA_2  },
+};
+/* Bench verb names (workshop register; TRACED at boot and per accepted tap
+ * for the witnesses -- zero RENDERED wording, LAW #8: the feedback surface is
+ * the audible transform plus the star tag on the tempo line, never a string
+ * that waits on the system). One table, parsed by the suite. Guarded to match
+ * its DBG-only consumers exactly: production builds carry no dead table. */
+#ifdef GLISER_DBG
+static const char *const GL_VERB_NAME[GL_TOOLS_N] = {
+    "SHIFT", "REVERSE", "HUMANIZE", "FILL", "RESET"
+};
+#endif
+
+/* ---- bank + bench runtime state (S2; RUNTIME-ONLY by the section 18.6
+ * verdict -- NOTHING here joins the saved session; schema v2 stays frozen
+ * at 54 bytes and the persisted pat field keeps its exact slot meaning) ---- */
+static volatile uint8_t gl_take[3] = { 0, 0, 0 };  /* active take per slot: evolution writes, ISR reads */
+static volatile uint8_t gl_bench_live = 0;         /* 1 while the bench holds a working copy (publish-after-payload: set AFTER gl_work_buf[idx] is written) */
+static uint16_t gl_evo_heat = 0;                   /* evolution heat charge (main-loop domain) */
+static uint16_t gl_evo_bars = 0;                   /* bars consumed while running (grace gate) */
+static uint8_t gl_tool_next = 0;                   /* bench verb cursor (fixed cycle position) */
+static uint32_t gl_tool_rng = GL_TOOL_SEED;        /* bench recurrence state (HUMANIZE jitter; ours) */
+static volatile uint8_t gl_work_idx = 0;           /* which bench buffer is LIVE (0/1) */
+static uint8_t gl_work_buf[2][4][16];              /* double-buffered working copy: verbs write
+                                                     the INACTIVE buffer in place, then publish by
+                                                     flipping the index (payload-before-flag, the
+                                                     request-ring culture -- the ISR loads ONE
+                                                     pointer per sixteenth, so a flip between
+                                                     sixteenths is the only visible transition
+                                                     and no torn grid can sound on any board) */
+
 /* ============================ shared state (declared before use) =========== */
 static volatile uint8_t gl_pat_sel = 1;             /* OPEN WATER default (KNOB 3) */
 static volatile uint8_t gl_mute = 0;                /* ALGORITHM: 0 ALL, 1..4 = one lane muted */
@@ -670,19 +824,19 @@ static uint8_t  gl_stat_first;                       /* delta-over-nothing    */
  * BTN_SEL: HUD page cycle -- GREW from two to three pages in the G2 progression wave: activity meter -> CROSSING LOG (session telemetry: distance crossed, beats, density-weighted chain + session top, race count + personal-best delta; plus the records-board headline -- the standing persisted best with its pattern context -- and the two earned-gear lamps) -> about. Turn cycles forward; every page stays reachable (all-surface law: the SEL job EXTENDED, no new button grab)
  * BTN_ENV: held = lead lane sustains (release ramp extended while held)
  * BTN_LFO: modulation engage (S1 sound wave -- dead-button arc #2 earned): tap toggles the shared LFO; lead-lane vibrato (phase modulation, ~+-53 cents, depth proportional to pitch) + master tremolo (downward-only soft pulse); rate follows KNOB 1 tempo at two cycles per beat; HUD lamp shows the engaged state; runtime-only this wave -- engagement deliberately does NOT join the saved session (schema-v3 deferral rationale: TECHNICAL.md section 15.3)
- * BTN_EDIT: unused: there is no editor in the POC; pattern selection lives on KNOB 3
+ * BTN_EDIT: tool bench (S2 pattern-bank wave -- dead-button arc #3 earned): tap cycles the five-verb workshop wheel SHIFT -> REVERSE -> HUMANIZE -> FILL -> RESET over a RAM working copy of the SOUNDING groove; first accepted tap seeds the copy, later taps carry the edit forward, RESET hands the factory take back; the star tag on the tempo line shows the bench holding; REFUSES while the race clock is armed or live (the record economy runs on registered grooves) and any groove change (KNOB 3 / PRESETS / dock) stands it down; runtime-only BY DESIGN -- none of it joins the saved session (schema v2 stays frozen; TECHNICAL.md section 18.6)
  * BTN_GLO: tap tempo (kit clock_tap; the tapped tempo joins the saved session)
- * BTN_HOME: stop the transport and bring the boat back to the dock; docking arms an automatic session save WHEN SOMETHING CHANGED (gates still rule the write); docking also ENDS any race in progress -- an unfinished run is never stored; since the G2 progression wave the session log (distance/beats/chain/race counters) DOCKS with the boat -- fresh crossing telemetry every power-on and every dock, while the persisted records and derived gear stand (they are records, not crossing state)
+ * BTN_HOME: stop the transport and bring the boat back to the dock; docking arms an automatic session save WHEN SOMETHING CHANGED (gates still rule the write); docking also ENDS any race in progress -- an unfinished run is never stored; since the G2 progression wave the session log (distance/beats/chain/race counters) DOCKS with the boat -- fresh crossing telemetry every power-on and every dock, while the persisted records and derived gear stand (they are records, not crossing state); since S2 docking also stands the tool bench down (it edits THE groove that sounds)
  * BTN_SAVE: save the session -- arms a commit that lands at the next silence window; the SAVE lamp glows while queued and pulses ONLY when the record truly landed (GL-PERSIST block, TECHNICAL.md section 10)
  * BTN_ARP: unused: arpeggiator surfaces belong to a synth engine, not to the coupled-minimum proof
- * BTN_SEQ: unused: no sequencer editing in the POC; the three patterns are const tables
+ * BTN_SEQ: unused: step-entry sequencing stays out of the coupled-minimum proof -- the S2 bench (EDIT) carries the contained generative verbs instead, and widening into a full sequencer surface is a future wave's decision, not this one's
  * BTN_PLAY: transport start/stop (kit clock_toggle); stopping a LIVE race voids it at once
- * BTN_REC: arm/disarm the race clock (G1): on REGATTA, one tap = one attempt -- a countdown of at least three beats that ALWAYS starts on a bar edge, four bars of racing under the density-fed regatta law, then a bar-aligned finish; a complete run becomes a ghost boat (schema v2) and arms the gated save chain; a retap or a stop voids an unfinished run (never stored) and the armed intent dies with it -- a fresh attempt taps REC again
+ * BTN_REC: arm/disarm the race clock (G1): on REGATTA, one tap = one attempt -- a countdown of at least three beats that ALWAYS starts on a bar edge, four bars of racing under the density-fed regatta law, then a bar-aligned finish; a complete run becomes a ghost boat (schema v2) and arms the gated save chain; a retap or a stop voids an unfinished run (never stored) and the armed intent dies with it -- a fresh attempt taps REC again; since S2 arming is REFUSED while the tool bench holds an edit (the record economy runs on registered grooves -- empty the bench first)
  * ENC_SELECT: palette cycle (three water skins, owner-brandable later; the chosen skin joins the saved session)
  * ENC_ALGORITHM: lane-mute cycle (ALL -> kick -> hat -> bass -> lead -> ALL; the mute state joins the saved session)
  * ENC_KNOB1: tempo 60..180 BPM (kit latches per beat: C5-safe; persisted; since S1 the LFO rate ALSO follows this tempo at two cycles per beat -- documented dual-context behaviour, the knob's own job unchanged)
  * ENC_KNOB2: sea state (shimmer rows + spray density; persisted; since the P3 slice the GRAIN BED's level AND onset density ALSO ride this state -- documented dual-context behaviour exactly like KNOB1/tempo-LFO in S1, the knob's own job unchanged)
- * ENC_KNOB3: pattern select (HARBOR / OPEN WATER / REGATTA density ladder; persisted; REGATTA is the race pattern -- arm the race clock with REC)
+ * ENC_KNOB3: pattern select (HARBOR / OPEN WATER / REGATTA density ladder; persisted; REGATTA is the race pattern -- arm the race clock with REC; since S2 each slot ALSO carries its own shelf of authored takes -- evolution and the earned tier ride above the knob, its own job unchanged)
  * ENC_KNOB4: lead lane trim (level 0..100%; persisted)
  * ENC_PRESETS: session preset cycle (CALM / RUN / REGATTA bundles: pattern+tempo+octave; the bundles themselves stay in RAM, the parameters they set join the saved session)
  * KEYS F3..G5 (27): player lead-line notes, MIDI 53..79 one-to-one; each firing stamps the activity ring (the boat feels the player)
@@ -940,7 +1094,19 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
     uint32_t s16 = (tick / 6u) & 15u;
     uint8_t sel = gl_pat_sel;
     if (sel > 2u) sel = 1u;                         /* defensive: always a real pattern */
-    const uint8_t (*p)[16] = (sel == 0u) ? GL_PAT_HARBOR : ((sel == 1u) ? GL_PAT_WATER : GL_PAT_REGATTA);
+    /* S2 bank select: the bench working copy wins while it holds an edit
+     * (publish-after-payload: gl_bench_live is set AFTER the copy lands, so
+     * seeing it live guarantees the payload is complete -- same culture as
+     * the request ring); otherwise the slot's evolved take, clamped into
+     * the authored shelf. ONE pointer load either way; no calls from here.
+     * DRIFT-GUARDED: gl_pat_on (main loop) carries the SAME expression --
+     * the app suite pins both sites so the mirror can never diverge from
+     * what the ISR fires (conservation identity osum == d depends on it). */
+    uint8_t tk = gl_take[sel];
+    if (tk >= GL_TAKES) tk = 0u;                    /* defensive: always an authored take */
+    const uint8_t (*p)[16] = gl_bench_live
+                           ? (const uint8_t (*)[16])gl_work_buf[gl_work_idx]
+                           : GL_BANK[sel][tk];
     const uint8_t *pk = p[GL_L_KICK];
     const uint8_t *ph = p[GL_L_HAT];
     const uint8_t *pb = p[GL_L_BASS];
@@ -1705,6 +1871,189 @@ static void gl_stats_dock(void)
     gl_stat_first = 0;
 }
 
+/* ================== THE PATTERN BANK + TOOL BENCH (S2 wave) =================
+ * MAIN-LOOP DOMAIN throughout: every function below derives from consumed
+ * buckets or button edges, integer arithmetic only, bounded trips, ZERO wall
+ * clock in any advance path (R2 by construction) and ZERO new resident marks
+ * (the residency SET stands at 17; the ISR side of this wave is ONE pointer
+ * select inside the existing gl_tick -- no new symbols, no new calls).
+ *
+ * THE SHELF: gl_take[slot] indexes GL_BANK[slot][take]. Tier 0 IS the classic
+ * table (referenced, not copied) so the factory default state renders
+ * BYTE-IDENTICALLY to the pre-S2 engine. Tiers 1..2 are authored readings of
+ * the same rhythmic frame under three invariants the app suite (PatternBank)
+ * proves exhaustively from the parsed tables:
+ *   FLOOR STAYS   kick + hat rows verbatim copies of tier 0;
+ *   COUNTS HOLD   every lane's nonzero-event count IN EVERY BEAT equals
+ *                 tier 0's -- so the density ladder, sprint/busy thresholds,
+ *                 race conservation (osum == d), frozen pat_beats, ghost
+ *                 trajectories, stat chains and the 32-point ceiling
+ *                 certificate are TIER-INVARIANT BY CONSTRUCTION. The bank
+ *                 changes what you HEAR; the water law never notices;
+ *   POOL HOLDS    bass/lead notes stay inside the slot's tier-0 pitch pool,
+ *                 so chord drift (A2) keeps re-voicing familiar colours --
+ *                 patterns and chords cannot fight.
+ *
+ * EVOLUTION (activity-derived, tick domain): heat charges on every consumed
+ * beat while the transport runs and the machine is idle (+2 busy, +1 quiet,
+ * saturating); bars count the same way for the grace gate. When heat reaches
+ * GL_EVO_COST and GL_EVO_INIT bars have been consumed, the CURRENT slot steps
+ * to the next take INSIDE THE UNLOCKED SET (size 2, or 3 once GOLD WAKE's
+ * derived gear bit opens the earned tier -- DERIVED from the standing best via
+ * gl_gear_bits(), NEVER stored, monotone, refusal-safe: a corrupt or empty
+ * record yields gear 0 and the set stays {0,1}). Evolution HOLDS while a race
+ * machine is live (the race groove is the groove you chose) and while the bench
+ * holds an edit (your work is never overwritten by the tide). The golden-audio
+ * phrase is ~2 bars against a 4-bar grace: the committed fixture is untouched
+ * BY DESIGN -- verified by regen COMPARE, no re-baseline ritual invoked.
+ *
+ * THE BENCH (EDIT, dead-button arc #3 earned): a double-buffered RAM working
+ * copy of the sounding grid plus five workshop verbs on a fixed wheel
+ * (SHIFT / REVERSE / HUMANIZE / FILL / RESET). Publish-after-payload per the
+ * request-ring culture: a verb fills the INACTIVE buffer, publishes through a
+ * memory barrier, then flips the volatile index -- the ISR loads ONE pointer
+ * per sixteenth, so no torn grid can sound on any board. Refusals: EDIT does
+ * nothing while a race machine is live (the water law is sacred), and REC
+ * refuses to arm while the bench holds an edit (the record economy runs on
+ * REGISTERED grooves -- a ghost's comparability must not depend on hand-edit
+ * state the frozen schema cannot carry). Clears: any groove change (KNOB 3
+ * slot turn, PRESETS bundle, HOME dock) empties the bench -- it edits THE
+ * groove that sounds. Runtime-only BY DESIGN (section 18.6 verdict): none of
+ * this state joins the saved session; schema v2 stays frozen at 54 bytes. */
+
+static uint8_t gl_bank_unlocked(void)
+{   /* the unlocked-set size for the CURRENT slot: 2 open shelves, +1 earned
+     * tier once GOLD WAKE (derived gear bit0) opens it. Pure derivation off
+     * the standing best -- O(1), no storage, monotone with the record. */
+    return (uint8_t)(2u + ((gl_gear_bits() & 1u) ? 1u : 0u));
+}
+
+static void gl_bench_seed(void)
+{   /* first EDIT press of a visit: pull the SOUNDING grid (resolved exactly
+     * like the two select sites -- bench is dead by definition here, so the
+     * bank side) into the INACTIVE buffer. Payload BEFORE the barrier BEFORE
+     * the flags: the ISR can only ever see a complete grid. */
+    uint8_t sel = gl_pat_sel;
+    if (sel > 2u) sel = 1u;                         /* defensive: always real */
+    uint8_t tk = gl_take[sel];
+    if (tk >= GL_TAKES) tk = 0u;                    /* defensive: always authored */
+    const uint8_t (*src)[16] = GL_BANK[sel][tk];
+    uint8_t *dst = &gl_work_buf[gl_work_idx ^ 1u][0][0];
+    const uint8_t *sp = &src[0][0];
+    for (uint32_t i = 0; i < 64u; i++) dst[i] = sp[i];   /* bounded: 64 cells */
+    RING_PUBLISH();                                 /* payload complete first */
+    gl_work_idx ^= 1u;                              /* then the flip ...        */
+    gl_bench_live = 1;                              /* ... then the flag       */
+}
+
+static void gl_bench_clear(void)
+{   /* any groove change empties the bench: the working copy edits THE groove
+     * that sounded; change the groove and the bench stands down. Sound returns
+     * to the bank side of the select immediately (flag first: the ISR falls
+     * back to the shelf while the buffers go stale-but-unread). */
+    if (gl_bench_live) {
+#ifdef GLISER_DBG
+        /* conditional: traced ONLY when the bench actually stood down, so the
+         * everyday groove-turn stays trace-silent for the legacy witnesses */
+        fprintf(stderr, "DBG TOOL clear\n");
+#endif
+        gl_bench_live = 0;
+    }
+}
+
+static void gl_bench_apply(uint8_t v)
+{   /* apply verb v to the LIVE grid, publishing through the inactive buffer.
+     * Bounded O(64) integer transforms, main-loop domain, no wall clock.
+     * Wheel (fixed order, documented in CTRL-MAP + section 18):
+     *   0 SHIFT    -- phase-shift the bar one beat left (melody slides
+     *                 against the floor; period-4 drum grids survive intact)
+     *   1 REVERSE  -- retrograde every row (the studied tape trick)
+     *   2 HUMANIZE -- jitter bass/lead pitches by up to +/-1 semitone from our
+     *                 own fixed-seed recurrence (DR-VARY discipline adapted:
+     *                 rolls re-derive from the CURRENT copy each press, and
+     *                 the NOTE WINDOW clamp keeps every nudge inside the
+     *                 audited range; drums untouched -- the floor stays)
+     *   3 FILL     -- stamp the last beat's pickup: a ghost kick on the "and"
+     *                 of 4 and 16th pushes into the downbeat (counts may move:
+     *                 bench space is player agency, race space is law)
+     *   4 RESET    -- hand the factory take back (bench stands down) */
+    if (v == 4u) { gl_bench_clear(); return; }      /* RESET needs no copy    */
+    uint8_t src_i = gl_work_idx, dst_i = (uint8_t)(src_i ^ 1u);
+    uint8_t *dp = &gl_work_buf[dst_i][0][0];
+    const uint8_t *sp = &gl_work_buf[src_i][0][0];
+    for (uint32_t i = 0; i < 64u; i++) dp[i] = sp[i];   /* carry the edit forward */
+    switch (v) {
+    case 0u:                                        /* SHIFT: rotate left 4   */
+        for (uint32_t l = 0; l < 4u; l++) {
+            uint8_t tmp[16];                        /* bounded stack row      */
+            for (uint32_t s = 0; s < 16u; s++) tmp[s] = gl_work_buf[dst_i][l][(s + 4u) & 15u];
+            for (uint32_t s = 0; s < 16u; s++) gl_work_buf[dst_i][l][s] = tmp[s];
+        }
+        break;
+    case 1u:                                        /* REVERSE: retrograde    */
+        for (uint32_t l = 0; l < 4u; l++)
+            for (uint32_t s = 0; s < 8u; s++) {
+                uint8_t t = gl_work_buf[dst_i][l][s];
+                gl_work_buf[dst_i][l][s] = gl_work_buf[dst_i][l][15u - s];
+                gl_work_buf[dst_i][l][15u - s] = t;
+            }
+        break;
+    case 2u:                                        /* HUMANIZE: +/-1 semitone*/
+        for (uint32_t l = GL_L_BASS; l <= GL_L_LEAD; l++)
+            for (uint32_t s = 0; s < 16u; s++) {
+                uint8_t n = gl_work_buf[dst_i][l][s];
+                if (!n) continue;                   /* rests stay rests       */
+                gl_tool_rng = gl_tool_rng * GL_TOOL_MUL + GL_TOOL_ADD;
+                int32_t t = (int32_t)n + (int32_t)((gl_tool_rng >> 24u) % 3u) - 1;
+                if (t < (int32_t)GL_NOTE_LO) t = (int32_t)GL_NOTE_LO;
+                if (t > (int32_t)GL_NOTE_HI) t = (int32_t)GL_NOTE_HI;
+                gl_work_buf[dst_i][l][s] = (uint8_t)t;
+            }
+        break;
+    default:                                        /* 3 FILL: last-beat stamp*/
+        gl_work_buf[dst_i][GL_L_KICK][14u] = 45u;   /* ghost snap on the "and"*/
+        gl_work_buf[dst_i][GL_L_HAT][13u]  = 24u;   /* 16th push ...          */
+        gl_work_buf[dst_i][GL_L_HAT][15u]  = 24u;   /* ... into the downbeat  */
+        break;
+    }
+    RING_PUBLISH();                                 /* payload complete first */
+    gl_work_idx = dst_i;                            /* then the flip; the     */
+}                                                   /* live flag stays 1     */
+
+static void gl_evo_beat(uint8_t busy)
+{   /* the evolution charge point: ONE call per consumed beat while the tide
+     * is allowed to move (transport running, machine idle, bench standing
+     * down -- the caller gates). O(1): two adds, one modulo, zero allocations.
+     * Cadence: GL_EVO_COST heat units per step (+2 busy / +1 quiet beats),
+     * GL_EVO_INIT bars of grace before the FIRST breath (golden-phrase
+     * protection), step lands inside the unlocked set (earned tier included
+     * once GOLD WAKE's derived bit opens it). */
+    if (gl_evo_heat < GL_EVO_HEAT_MAX) {
+        gl_evo_heat = (uint16_t)(gl_evo_heat + (busy ? 2u : 1u));
+        if (gl_evo_heat > GL_EVO_HEAT_MAX) gl_evo_heat = GL_EVO_HEAT_MAX;
+    }
+    if (gl_evo_bars < GL_EVO_INIT || gl_evo_heat < GL_EVO_COST) return;
+    uint8_t sel = gl_pat_sel;
+    if (sel > 2u) sel = 1u;                         /* defensive: always real */
+    uint8_t tk = gl_take[sel];
+    if (tk >= GL_TAKES) tk = 0u;                    /* defensive: always authored */
+    uint8_t n = gl_bank_unlocked();                 /* 2 or 3, derived live   */
+    gl_take[sel] = (uint8_t)((tk + 1u) % n);        /* the tide turns the tune*/
+    gl_evo_heat = 0;                                /* fresh charge for the next */
+#ifdef GLISER_DBG
+    fprintf(stderr, "DBG BANK evo sel=%u take=%u of %u\n",
+            (unsigned)sel, (unsigned)gl_take[sel], (unsigned)n);
+#endif
+    gl_mark_hud();                                  /* the tag shows the state */
+}
+
+static void gl_evo_bar(void)
+{   /* the grace meter: ONE call per consumed downbeat while the transport
+     * runs (the caller gates). Saturating counter; only ever compared against
+     * GL_EVO_INIT, so the cap is purely hygiene. */
+    if (gl_evo_bars < 1000u) gl_evo_bars++;
+}
+
 /* ======================= THE REGATTA LAW (G1 race modes) ====================
  * Everything below is MAIN-LOOP DOMAIN: derived from consumed buckets on the
  * kit_clock cadence, integer arithmetic, O(1) per beat, zero wall clock in any
@@ -1732,8 +2081,18 @@ static uint8_t gl_pat_on(uint8_t s16)
      * frozen gl_pat_beats table cannot drift from the law consuming it). */
     uint8_t sel = gl_pat_sel;
     if (sel > 2u) sel = 1u;                         /* defensive: always real */
-    const uint8_t (*p)[16] = (sel == 0u) ? GL_PAT_HARBOR
-                             : ((sel == 1u) ? GL_PAT_WATER : GL_PAT_REGATTA);
+    /* S2 bank select -- THE SAME expression as the ISR site in gl_tick
+     * (drift-guarded three ways: suite pins both sites, the conservation
+     * witness checks pat + player == bucket.on every raced beat, and a
+     * mid-race change of pattern/mute/take/bench VOIDS or REFUSES the run,
+     * so the frozen gl_pat_beats table cannot drift from the law consuming
+     * it). Bench edits are refused while a race machine is live, so a raced
+     * beat ALWAYS resolves through the bank side of this expression. */
+    uint8_t tk = gl_take[sel];
+    if (tk >= GL_TAKES) tk = 0u;
+    const uint8_t (*p)[16] = gl_bench_live
+                           ? (const uint8_t (*)[16])gl_work_buf[gl_work_idx]
+                           : GL_BANK[sel][tk];
     uint8_t n = 0;
     if (p[GL_L_KICK][s16] && gl_mute != 1u) n++;
     if (p[GL_L_HAT][s16]  && gl_mute != 2u) n++;
@@ -2157,13 +2516,25 @@ static void gl_draw_hud(void)
     uint32_t beat = gl_beats & 3u;
     for (uint32_t b = 0; b < 4u; b++)
         lcd_fill(8u + b * 12u, 212u, 8u, 8u, (b == beat) ? GLC_LAMP_ON : GLC_LAMP_OFF);
-    /* tempo + pattern line */
+    /* tempo + pattern line -- S2: the shelf tag rides here. "#2"/"#3" marks
+     * an authored take above the factory reading (studio convention: take 1
+     * is the factory shelf, untagged); "*" marks the tool bench holding a
+     * hand edit. Box widened 168 -> 192 px: the worst case "180.0 BPM OPEN
+     * WATER #3 *" measures 189 px against FONT_S_ADV (the suite recomputes
+     * this, never paste-measures); the wider band is the house idiom --
+     * every governed row carries its box. The DEFAULT state (take 0, bench
+     * down) renders the SAME string as before: the tag simply does not
+     * appear, and no witness script ever produces a tagged state. */
     uint32_t bpm10 = clock_bpm10();
     q = gl_put_u(buf, bpm10 / 10u);
     *q++ = '.'; *q++ = (char)('0' + bpm10 % 10u);
     q = gl_put(q, " BPM ");
     q = gl_put(q, GL_PAT_NAMES[gl_pat_sel]);
-    draw_text_box(8, 222, 168, &FONT_S, buf, GLC_TEXT, 0);
+    uint8_t tk = gl_take[gl_pat_sel];
+    if (tk >= GL_TAKES) tk = 0u;                      /* defensive: always authored */
+    if (tk) { *q++ = ' '; *q++ = '#'; *q++ = (char)('0' + tk + 1u); }
+    if (gl_bench_live) { *q++ = ' '; *q++ = '*'; }
+    draw_text_box(8, 222, 192, &FONT_S, buf, GLC_TEXT, 0);
     /* transport + position line (race-aware: the regatta wears the same row;
      * box widened to carry a BEST prefix) */
     if (gl_race_st == GL_RS_COUNT) {
@@ -2402,6 +2773,9 @@ static void gl_panel(void)
         if (p < 0) p = (int32_t)GL_PAT_HI;
         if (p > (int32_t)GL_PAT_HI) p = 0;
         gl_pat_sel = (uint8_t)p;
+        gl_bench_clear();                             /* S2: a groove change empties
+                                                 the bench -- it edits THE groove
+                                                 that sounds, and this just changed */
         gl_mark_hud();
         gl_mark_sess();                             /* persisted: pattern */
     }
@@ -2443,6 +2817,8 @@ static void gl_panel(void)
         gl_pat_sel = PRE_SET[gl_preset][0];
         clk_tempo = PRE_SET[gl_preset][1];
         gl_oct_shift = PRE_SET[gl_preset][2];
+        gl_bench_clear();                             /* S2: bundles change the groove
+                                                 -> the bench stands down with it */
         gl_mark_hud();
         gl_mark_sess();                             /* persisted: bundle parameters */
     }
@@ -2463,6 +2839,16 @@ static void gl_panel(void)
         if (gl_race_arm || gl_race_st != GL_RS_IDLE) {
             gl_race_arm = 0;
             if (gl_race_st != GL_RS_IDLE) gl_race_void();
+        } else if (gl_bench_live) {
+            /* refusal: the record economy runs on REGISTERED grooves -- a
+             * ghost's comparability must not depend on hand-edit state the
+             * frozen schema cannot carry. Empty the bench (RESET, or any
+             * groove change) before arming the clock. Traced, never
+             * theatrical (LAW #8): the star on the tempo line already tells
+             * the story the refusal cannot. */
+#ifdef GLISER_DBG
+            fprintf(stderr, "DBG TOOL refuse reason=3\n");
+#endif
         } else {
             gl_race_arm = 1;
         }
@@ -2484,6 +2870,7 @@ static void gl_panel(void)
         gl_wake_i = 0;
         for (uint32_t i = 0; i < GL_WAKE_N; i++) gl_wake[i] = 0xFF;
         gl_stats_dock();                           /* G2: the session log docks with the boat */
+        gl_bench_clear();                             /* S2: docking stands the bench down too */
         gl_mark_field(); gl_mark_hud();
         /* secondary trigger (TECHNICAL.md section 10): docking is the natural
          * end of a session, so arm an automatic save WHEN SOMETHING CHANGED.
@@ -2503,6 +2890,36 @@ static void gl_panel(void)
          * as a documented deferral and judged not-worth-the-sprawl here). */
         gl_mod_on ^= 1u;
         gl_mark_hud();                             /* the lamp shows the state */
+    }
+    if (pressed & (1u << BTN_EDIT)) {
+        /* S2 tool bench (dead-button arc #3 earned): ONE TAP = ONE VERB on a
+         * fixed wheel (SHIFT -> REVERSE -> HUMANIZE -> FILL -> RESET, then the
+         * wheel turns over). Refusal law: while a race machine is LIVE the tap
+         * does nothing -- the water law is sacred and the bench edits the
+         * groove, not the race. First accepted tap SEEDS the working copy from
+         * the sounding grid; later taps carry the edit forward. Runtime-only
+         * BY DESIGN (section 18.6 verdict): NO gl_mark_sess(), schema v2 stays
+         * frozen, and any groove change (KNOB 3 / PRESETS / dock) stands the
+         * bench down. Feedback is the audible transform + the star tag on the
+         * tempo line + these traces -- zero rendered wording (LAW #8). */
+        if (gl_race_st != GL_RS_IDLE || gl_race_arm) {
+#ifdef GLISER_DBG
+            fprintf(stderr, "DBG TOOL refuse st=%u arm=%u\n",
+                    (unsigned)gl_race_st, (unsigned)gl_race_arm);
+#endif
+        } else {
+            uint8_t v = gl_tool_next;
+            if (!gl_bench_live) gl_bench_seed();      /* first tap: pull the grid */
+            gl_bench_apply(v);                        /* transform + publish       */
+            gl_tool_next = (uint8_t)((v + 1u) % GL_TOOLS_N);   /* the wheel turns  */
+            gl_mark_hud();                            /* the star shows the state  */
+#ifdef GLISER_DBG
+            fprintf(stderr, "DBG TOOL verb=%s sel=%u take=%u live=%u\n",
+                    GL_VERB_NAME[v], (unsigned)gl_pat_sel,
+                    (unsigned)gl_take[gl_pat_sel > 2u ? 1u : gl_pat_sel],
+                    (unsigned)gl_bench_live);
+#endif
+        }
     }
     if (pressed & (1u << BTN_SEL)) {
         /* G2: the page cycle GREW from two to three (meter / crossing log /
@@ -2577,6 +2994,14 @@ static void gl_apply(const glq_bucket_t *b)
                 (unsigned long)gl_beats, b->s16, b->on, b->w,
                 (unsigned)(gl_cell + 1u + gl_busy));
 #endif
+        /* S2 evolution charge point: the tide moves only on ELIGIBLE beats --
+         * transport running, machine idle AND UNARMED, bench standing down
+         * (section 18). O(1) per consumed beat; holds through any live race
+         * (the race groove is the groove you chose), through the armed intent
+         * (the clock is already promised), and through any bench-held edit
+         * (your work is never overwritten by the tide). */
+        if (clk_run && gl_race_st == GL_RS_IDLE && !gl_race_arm && !gl_bench_live)
+            gl_evo_beat(gl_busy);
         if (gl_race_st == GL_RS_RACE && clk_run) {
             /* THE REGATTA LAW replaces the ordinary advance while racing
              * (density-fed; O(1) per beat; ghost echoes replay with it) */
@@ -2604,7 +3029,13 @@ static void gl_apply(const glq_bucket_t *b)
             gl_mark_hud();
         }
     }
-    if (b->flags & 1u) gl_mark_hud();               /* downbeat: lamps move */
+    if (b->flags & 1u) {
+        /* S2 grace meter: ONE bar counted per consumed downbeat while the
+         * transport runs -- any state (a live race pauses the STEP, not the
+         * clock of experience). Saturating counter; section 18. */
+        if (clk_run) gl_evo_bar();
+        gl_mark_hud();                              /* downbeat: lamps move */
+    }
 }
 
 static void gl_consume(void)
@@ -2664,6 +3095,14 @@ static void gl_boot(void)
             (unsigned)gl_gh_score[0], (unsigned)gl_gh_steps[0],
             (unsigned)gl_gh_pat[0], (unsigned)gl_gh_mute[0],
             (unsigned)gl_gear_bits());
+    /* S2 bank state at power-on: compiled defaults stand until proven
+     * otherwise (refusal culture extends -- nothing here is read back from
+     * storage; the shelf, the tide and the wheel all start fresh). */
+    fprintf(stderr, "DBG BANK boot takes=%u,%u,%u unlocked=%u bench=%u verbs=%s/%s/%s/%s/%s\n",
+            (unsigned)gl_take[0], (unsigned)gl_take[1], (unsigned)gl_take[2],
+            (unsigned)gl_bank_unlocked(), (unsigned)gl_bench_live,
+            GL_VERB_NAME[0], GL_VERB_NAME[1], GL_VERB_NAME[2],
+            GL_VERB_NAME[3], GL_VERB_NAME[4]);
 #endif
     lcd_fill(0, 0, 240, 240, GLC_BG);
     gl_paint_sky();

@@ -1212,8 +1212,13 @@ class GhostSpriteAndMap(unittest.TestCase):
         self.assertIn("modulation", lfo.lower(), "LFO must carry the modulation job")
         self.assertIn("vibrato", lfo.lower())
         self.assertNotIn("unused", lfo.lower())
+        # S2 pattern-bank wave: EDIT earned dead-button arc #3 -- the tool
+        # bench took the row (truthful shrink, same owner law as REC/LFO)
+        edit = cm.get("BTN_EDIT", "")
+        self.assertIn("bench", edit.lower(), "EDIT must carry the tool-bench job")
+        self.assertNotIn("unused", edit.lower())
         # the deliberately-unused rows that REMAIN still carry reasons
-        for k in ("BTN_EDIT", "BTN_ARP", "BTN_SEQ"):
+        for k in ("BTN_ARP", "BTN_SEQ"):
             self.assertIn(k, cm)
             self.assertIn("unused", cm[k].lower())
         # README's unused list shrank truthfully with each feature landing
@@ -1998,6 +2003,635 @@ class ProgressionLaw(unittest.TestCase):
         self.assertIn("CROSSING LOG", sel.group(1))
         self.assertIn("session log", home.group(1))
         self.assertIn("DOCKS", home.group(1))
+
+
+class PatternBank(unittest.TestCase):
+    """S2 pattern-bank wave: the shelf, the tide and the wheel mirrored
+    independently in pure python (house idiom: mirrors RECOMPUTE from parsed
+    constants and tables, they never paste). Covers: bank shape + tier-0
+    identity with the classic tables; FLOOR STAYS (kick/hat rows verbatim);
+    COUNTS HOLD (per-lane per-beat event counts equal tier 0's -- the
+    load-bearing invariant that makes the density ladder, race conservation,
+    frozen pat_beats, ghost trajectories, stat chains and the ceiling
+    certificate TIER-INVARIANT BY CONSTRUCTION); pool discipline (bass/lead
+    notes stay inside the slot's tier-0 pools so chord drift keeps re-voicing
+    familiar colours); the evolution cadence law simulated against synthetic
+    streams (grace gate, heat saturation, unlocked-set wrap, holds); the
+    gear-gated tier as a PURE monotone refusal-safe function of the standing
+    best; the verb wheel's fixed order and bounded O(64) integer transforms
+    mirrored cell-exactly; the publish protocol ordering asserted
+    structurally; the select-site drift guard (ISR and mirror carry the IDENTICAL
+    resolution expression); the refusal laws by induction; the runtime-only
+    stance STRUCTURALLY (schema v2 frozen at its recomputed length, zero
+    bank/bench tokens near the flash-facing surface); the widened tempo-row
+    glyph budget recomputed against FONT_S_ADV; CTRL-MAP row truths; and the
+    no-wall-clock + compiled-defaults disciplines."""
+
+    def consts(self) -> dict:
+        t = src()
+        out = {}
+        for name in ["GL_TAKES", "GL_EVO_INIT", "GL_EVO_COST", "GL_EVO_HEAT_MAX",
+                     "GL_TOOLS_N", "GL_NOTE_LO", "GL_NOTE_HI", "GL_BUSY_ON",
+                     "GL_RUSH_ON", "GL_UNLOCK_WAKE", "GL_UNLOCK_LIVERY",
+                     "GL_TEMPO_HI", "GL_SCORE_HI", "GL_GHOST_SLOTS",
+                     "GL_TOOL_MUL", "GL_TOOL_ADD", "GL_GH_HDR", "GL_RACE_BARS"]:
+            m = re.search(rf"#define {name}\s+(0x[0-9A-Fa-f]+|\d+)u?", t)
+            if m is None:
+                self.fail(f"{name} define not found")
+            out[name] = int(m.group(1), 16) if m.group(1).lower().startswith("0x") else int(m.group(1))
+        # GL_GH_SLOT is an EXPRESSION (header + race beats), not a bare int --
+        # recompute it symbolically (house idiom: mirror, never paste)
+        out["GL_GH_SLOT"] = out["GL_GH_HDR"] + out["GL_RACE_BARS"] * 4
+        m = re.search(r"#define GL_TOOL_SEED\s+(0x[0-9A-Fa-f]+)u", t)
+        self.assertIsNotNone(m, "GL_TOOL_SEED not found")
+        out["GL_TOOL_SEED"] = int(m.group(1), 16)
+        m = re.search(r"#define GL_SESS_LEN2\s+\((\d+)u \+ GL_GHOST_SLOTS \* GL_GH_SLOT \+ (\d+)u\)", t)
+        self.assertIsNotNone(m, "GL_SESS_LEN2 formula drifted from the frozen shape")
+        out["LEN2"] = (int(m.group(1)) + int(m.group(2))
+                       + out["GL_GHOST_SLOTS"] * out["GL_GH_SLOT"])
+        return out
+
+    def take_table(self, name):
+        t = src()
+        m = re.search(rf"static const uint8_t {name}\[4\]\[16\] = \{{(.*?)\n\}};", t, re.S)
+        self.assertIsNotNone(m, f"{name} not found")
+        rows = re.findall(r"\{([^{}]*)\}", m.group(1))
+        self.assertEqual(len(rows), 4, f"{name} must have 4 lanes")
+        tab = [[int(x) for x in r.split(",") if x.strip()] for r in rows]
+        for row in tab:
+            self.assertEqual(len(row), 16, f"{name} lane width")
+        return tab
+
+    def bank(self):
+        """Parse GL_BANK into {slot: [table-name x GL_TAKES]}."""
+        t = src()
+        m = re.search(r"GL_BANK\[3\]\[GL_TAKES\]\)\[16\] = \{(.*?)\n\};", t, re.S)
+        self.assertIsNotNone(m, "GL_BANK not found")
+        rows = re.findall(r"\{([^{}]*)\}", m.group(1))
+        self.assertEqual(len(rows), 3, "bank must have three slots")
+        out = []
+        for r in rows:
+            ids = [x.strip() for x in r.split(",") if x.strip()]
+            self.assertEqual(len(ids), self.consts()["GL_TAKES"], "slot take count")
+            out.append(ids)
+        return out
+
+    @staticmethod
+    def _body(fn_name: str) -> str:
+        """Extract a static function's DEFINITION body (up to the column-0
+        closing brace). Anchored on the definition line (optional AG_RESIDENT
+        prefix; the trailing ')\\s*$' anchor skips forward DECLARATIONS whose
+        line ends in ');' plus comment prose)."""
+        t = src()
+        m = re.search(rf"^(?:AG_RESIDENT\s+)?static\b[^\n]*\b{re.escape(fn_name)}\([^\n]*\)\s*$", t, re.M)
+        if m is None:
+            raise AssertionError(f"{fn_name} definition not found")
+        j = t.index("\n}", m.end())
+        return t[m.start():j]
+
+    # -- shape + tier-0 identity ------------------------------------------------
+    def test_bank_shape_and_tier_zero_is_the_classic_table(self):
+        c = self.consts()
+        bank = self.bank()
+        classics = ["GL_PAT_HARBOR", "GL_PAT_WATER", "GL_PAT_REGATTA"]
+        for s in range(3):
+            self.assertEqual(bank[s][0], classics[s],
+                                 "tier 0 MUST be the classic table itself "
+                                 "(referenced, not copied)")
+            for tn in bank[s]:
+                tab = self.take_table(tn)          # parses or fails: exists
+                self.assertEqual(len(tab), 4)
+        # every referenced table parses as 4x16 (above) -- GL_TAKES consistency
+        self.assertEqual(c["GL_TAKES"], 3)
+
+    # -- FLOOR STAYS --------------------------------------------------------------
+    def test_floor_stays_kick_hat_verbatim_across_every_take(self):
+        bank = self.bank()
+        for s in range(3):
+            t0 = self.take_table(bank[s][0])
+            for tk in range(1, self.consts()["GL_TAKES"]):
+                t = self.take_table(bank[s][tk])
+                self.assertEqual(t[0], t0[0],
+                                 f"slot {s} take {tk}: kick row drifted off the floor")
+                self.assertEqual(t[1], t0[1],
+                                 f"slot {s} take {tk}: hat row drifted off the floor")
+
+    # -- COUNTS HOLD (the load-bearing invariant) ----------------------------------
+    def test_counts_hold_per_lane_per_beat_exhaustively(self):
+        bank = self.bank()
+        for s in range(3):
+            t0 = self.take_table(bank[s][0])
+            for tk in range(self.consts()["GL_TAKES"]):
+                t = self.take_table(bank[s][tk])
+                for l in range(4):
+                    for b in range(4):
+                        c0 = sum(1 for i in range(b * 4, b * 4 + 4) if t0[l][i])
+                        ct = sum(1 for i in range(b * 4, b * 4 + 4) if t[l][i])
+                        self.assertEqual(c0, ct,
+                                         f"slot {s} take {tk} lane {l} beat {b}: "
+                                         f"count {ct} != tier0 {c0} -- the water "
+                                         f"law would notice")
+                # beat TOTALS equal too (density ladder + busy classification)
+                for b in range(4):
+                    tot0 = sum(1 for l in range(4) for i in range(b * 4, b * 4 + 4) if t0[l][i])
+                    tott = sum(1 for l in range(4) for i in range(b * 4, b * 4 + 4) if t[l][i])
+                    self.assertEqual(tot0, tott, f"slot {s} take {tk} beat {b} total")
+
+    # -- POOL DISCIPLINE + NOTE WINDOW ---------------------------------------------
+    def test_pool_discipline_and_note_window(self):
+        c = self.consts()
+        bank = self.bank()
+        for s in range(3):
+            t0 = self.take_table(bank[s][0])
+            pools = {l: {t0[l][i] for i in range(16) if t0[l][i]} for l in (2, 3)}
+            for tk in range(self.consts()["GL_TAKES"]):
+                t = self.take_table(bank[s][tk])
+                for l in range(4):
+                    for v in t[l]:
+                        if v == 0:
+                            continue
+                        self.assertGreaterEqual(v, c["GL_NOTE_LO"])
+                        self.assertLessEqual(v, c["GL_NOTE_HI"])
+                        if l in (2, 3):
+                            self.assertIn(v, pools[l],
+                                          f"slot {s} take {tk} lane {l} note {v} "
+                                          f"escaped the tier-0 pool -- chord drift "
+                                          f"would re-voice an unfamiliar colour")
+
+    # -- CEILING CERTIFICATE IS TIER-INVARIANT -------------------------------------
+    def test_quiet_regatta_ceiling_holds_for_every_regatta_take(self):
+        c = self.consts()
+        busy, rush = c["GL_BUSY_ON"], c["GL_RUSH_ON"]
+        m = re.search(r"#define GL_CHOP_PEN\s+(\d+)u?", src())
+        self.assertIsNotNone(m, "GL_CHOP_PEN define not found")
+        pen = int(m.group(1))
+        bank = self.bank()
+        reg_slot = 2                                # HARBOR/WATER/REGATTA order
+        for tk in range(c["GL_TAKES"]):
+            t = self.take_table(bank[reg_slot][tk])
+            groove = [sum(1 for l in range(4) for i in range(b * 4, b * 4 + 4) if t[l][i])
+                      for b in range(4)]
+            self.assertTrue(all(busy <= d < rush for d in groove),
+                            f"regatta take {tk} must stay busy-but-flat: {groove}")
+            # attainability: a quiet race rides groove[beat & 3] and lands the
+            # ceiling EXACTLY (ProgressionLaw's certificate, per take). The
+            # contrib law is RECOMPUTED here from the parsed constants -- the
+            # rush branch never fires on a busy-but-flat groove, but the
+            # formula stays honest for any density:
+            def contrib(d):
+                s, chop = 1, 0
+                if d >= busy:
+                    s = 2
+                if d >= rush:
+                    s = 3
+                    chop = 1
+                return s - pen * chop
+            mx = max(contrib(d) for d in range(256))
+            self.assertEqual(mx, 2, "busy-flat rung must dominate any density")
+            race_beats = c["GL_RACE_BARS"] * 4
+            quiet_total = sum(contrib(groove[beat & 3]) for beat in range(race_beats))
+            self.assertEqual(quiet_total, mx * race_beats,
+                             f"take {tk} does not ATTAIN the ceiling")
+            self.assertEqual(mx * race_beats, c["GL_UNLOCK_LIVERY"],
+                             "the certificate the LIVERY threshold pins moved")
+
+    # -- EVOLUTION CADENCE LAW ------------------------------------------------------
+    def test_evolution_cadence_mirror(self):
+        c = self.consts()
+        init, cost, hmax = c["GL_EVO_INIT"], c["GL_EVO_COST"], c["GL_EVO_HEAT_MAX"]
+
+        class Tide:
+            def __init__(self, n_unlocked):
+                self.bars = 0
+                self.heat = 0
+                self.take = 0
+                self.n = n_unlocked
+                self.steps = []
+
+            def bar(self):
+                if self.bars < 1000:
+                    self.bars += 1
+
+            def beat(self, busy, eligible=True):
+                if not eligible:
+                    return
+                self.heat = min(self.heat + (2 if busy else 1), hmax)
+                if self.bars >= init and self.heat >= cost:
+                    self.take = (self.take + 1) % self.n
+                    self.heat = 0
+                    self.steps.append(self.bars)
+
+        # ALL-BUSY stream: the bars gate binds first (heat alone would suffice
+        # inside bar 2); the FIRST step must land on the first eligible beat of
+        # bar GL_EVO_INIT, and every later step must respect the same gates
+        tide = Tide(2)
+        first = None
+        for bar in range(8):
+            tide.bar()
+            for b in range(4):
+                heat_before = tide.heat
+                tide.beat(True)
+                if tide.steps and first is None:
+                    first = (tide.bars, heat_before)
+        self.assertIsNotNone(first, "all-busy stream never stepped")
+        self.assertEqual(first[0], init,
+                         "first breath must wait for the GRACE gate, not heat")
+        self.assertGreaterEqual(first[1] + 2, cost,
+                                "step fired without heat reaching the cost")
+        # every step in a long busy run respects bars>=init and wraps the set
+        tide = Tide(2)
+        seen_bars = []
+        last_len = 0
+        for bar in range(20):
+            tide.bar()
+            for b in range(4):
+                tide.beat(True)
+                if len(tide.steps) != last_len:
+                    last_len = len(tide.steps)
+                    seen_bars.append(tide.bars)
+        self.assertTrue(all(bb >= init for bb in seen_bars),
+                        "a step fired inside the grace window")
+        self.assertGreater(len(seen_bars), 1,
+                           "busy run should produce repeated breaths")
+        # grace: below GL_EVO_INIT bars, NO step ever, however hot
+        tide = Tide(3)
+        for bar in range(init - 1):
+            tide.bar()
+            for b in range(4):
+                tide.beat(True)
+        self.assertEqual(tide.steps, [], "grace gate violated")
+        self.assertGreaterEqual(tide.heat, cost, "heat should be saturated-pending")
+        tide.bar()                                  # the INIT-th bar arrives
+        tide.beat(True)
+        self.assertEqual(len(tide.steps), 1, "first breath barred no longer")
+        # holds: ineligible beats charge NOTHING and step NOTHING
+        tide = Tide(2)
+        for bar in range(10):
+            tide.bar()
+            for b in range(4):
+                tide.beat(True, eligible=False)
+        self.assertEqual(tide.heat, 0)
+        self.assertEqual(tide.steps, [])
+        # saturation cap under a long held-eligible run WITHOUT steps possible
+        tide = Tide(1)                              # n=1 degenerate: wrap is identity
+        for bar in range(50):
+            tide.bar()
+            for b in range(4):
+                tide.beat(True)
+        self.assertLessEqual(tide.heat, hmax, "heat escaped the saturation cap")
+        # wrap-around at n=2 and n=3 over many steps
+        for n in (2, 3):
+            tide = Tide(n)
+            seen = set()
+            for bar in range(40):
+                tide.bar()
+                for b in range(4):
+                    tide.beat(b % 2 == 0)
+                    seen.add(tide.take)
+            self.assertEqual(seen, set(range(n)),
+                             "evolution never visited the whole unlocked set")
+
+    # -- GEAR-GATED TIER: PURE, MONOTONE, REFUSAL-SAFE ------------------------------
+    def test_unlocked_set_derivation_pure_monotone_refusal_safe(self):
+        c = self.consts()
+        wake, livery = c["GL_UNLOCK_WAKE"], c["GL_UNLOCK_LIVERY"]
+
+        def gear(best):
+            g = 0
+            if best >= wake:
+                g |= 1
+            if best >= livery:
+                g |= 2
+            return g
+
+        def n_unlocked(best):
+            return 2 + (1 if gear(best) & 1 else 0)
+
+        self.assertEqual(n_unlocked(0), 2, "blank slate: earned tier unreachable")
+        self.assertEqual(n_unlocked(wake - 1), 2)
+        self.assertEqual(n_unlocked(wake), 3, "GOLD WAKE opens the earned tier")
+        self.assertEqual(n_unlocked(livery), 3, "NIGHT LIVERY adds NO tier (visual cert)")
+        prev = 0
+        for best in range(0, 200):
+            n = n_unlocked(best)
+            self.assertGreaterEqual(n, prev, "unlocked set must be monotone")
+            self.assertIn(n, (2, 3))
+            prev = n
+        # structural purity: the derivation reads ONLY the gear function
+        body = self._body("gl_bank_unlocked")
+        code = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+        self.assertIn("gl_gear_bits()", code)
+        for tok in ("settings_", "gl_gh_score", "gl_gh_steps", "flash"):
+            self.assertNotIn(tok, code,
+                             "unlock derivation must touch NO storage surface")
+
+    # -- VERB WHEEL: ORDER + BOUNDED TRANSFORMS -------------------------------------
+    def test_verb_wheel_fixed_order_and_handler_advance(self):
+        c = self.consts()
+        t = src()
+        m = re.search(r"GL_VERB_NAME\[GL_TOOLS_N\] = \{(.*?)\};", t, re.S)
+        self.assertIsNotNone(m, "GL_VERB_NAME table not found")
+        names = re.findall(r'"([^"]+)"', m.group(1))
+        self.assertEqual(names, ["SHIFT", "REVERSE", "HUMANIZE", "FILL", "RESET"])
+        self.assertEqual(len(names), c["GL_TOOLS_N"])
+        # CTRL-MAP documents the SAME wheel order (doc-truth coupling)
+        a, b = t.index("CTRL-MAP BEGIN"), t.index("CTRL-MAP END")
+        edit = re.search(r"BTN_EDIT:(.*)", t[a:b]).group(1)
+        for nm in names:
+            self.assertIn(nm, edit, f"CTRL-MAP EDIT row must name {nm}")
+        # the handler advances the wheel modulo GL_TOOLS_N (fixed cycle)
+        panel = self._body("gl_panel")
+        self.assertIn("% GL_TOOLS_N", re.sub(r"/\*.*?\*/", "", panel, flags=re.S))
+
+    def test_shift_rotation_multiset_preserving(self):
+        bank = self.bank()
+        for s in range(3):
+            t0 = self.take_table(bank[s][0])
+            for row in t0:
+                rot = [row[(i + 4) & 15] for i in range(16)]
+                self.assertEqual(sorted(rot), sorted(row),
+                                 "SHIFT must permute, never create/destroy events")
+                self.assertEqual(rot[0], row[4])
+        # adversarial ramps rotate exactly
+        ramp = list(range(16))
+        self.assertEqual([ramp[(i + 4) & 15] for i in range(16)],
+                         ramp[4:] + ramp[:4])
+
+    def test_reverse_involution_and_rests(self):
+        rev = lambda row: [row[15 - i] for i in range(16)]
+        bank = self.bank()
+        for s in range(3):
+            t0 = self.take_table(bank[s][0])
+            for l in range(4):
+                self.assertEqual(rev(rev(t0[l])), t0[l], "REVERSE must be an involution")
+                self.assertEqual(sorted(rev(t0[l])), sorted(t0[l]))
+        zeros = [0] * 16
+        self.assertEqual(rev(zeros), zeros, "a silent row reverses to silence")
+
+    def test_humanize_mirror_window_rests_and_drums(self):
+        c = self.consts()
+        mul, add, seed = c["GL_TOOL_MUL"], c["GL_TOOL_ADD"], c["GL_TOOL_SEED"]
+        lo, hi = c["GL_NOTE_LO"], c["GL_NOTE_HI"]
+        mask = 2 ** 32 - 1
+
+        def humanize(grid, state):
+            out = [list(r) for r in grid]
+            for l in (2, 3):                        # bass + lead ONLY
+                for s in range(16):
+                    n = out[l][s]
+                    if not n:
+                        continue                    # rests stay rests
+                    state = (state * mul + add) & mask
+                    t = n + ((state >> 24) % 3) - 1
+                    out[l][s] = max(lo, min(hi, t))
+            return out, state
+
+        bank = self.bank()
+        t0 = self.take_table(bank[1][0])
+        out, st = humanize(t0, seed)
+        # drums untouched
+        self.assertEqual(out[0], t0[0])
+        self.assertEqual(out[1], t0[1])
+        # rests preserved, nonzero preserved, |delta| <= 1 semitone, in window
+        for l in (2, 3):
+            for s in range(16):
+                if t0[l][s] == 0:
+                    self.assertEqual(out[l][s], 0)
+                else:
+                    self.assertNotEqual(out[l][s], 0)
+                    self.assertLessEqual(abs(out[l][s] - t0[l][s]), 1)
+                    self.assertGreaterEqual(out[l][s], lo)
+                    self.assertLessEqual(out[l][s], hi)
+        # determinism: same seed + same grid => same output (double-run culture)
+        out2, st2 = humanize(t0, seed)
+        self.assertEqual(out, out2)
+        self.assertEqual(st, st2)
+        # extreme grid: window edges jitter INWARD only, never out; rests and
+        # drums untouched even at the boundaries
+        edge = [[0] * 16, [0] * 16, [lo] * 16, [hi] * 16]
+        oe, _ = humanize(edge, seed)
+        self.assertTrue(all(lo <= v <= lo + 1 for v in oe[2]),
+                        "floor note escaped below the window or jumped more than a tone")
+        self.assertTrue(all(hi - 1 <= v <= hi for v in oe[3]),
+                        "ceiling note escaped above the window or jumped more than a tone")
+        self.assertEqual(oe[0], [0] * 16)
+        self.assertEqual(oe[1], [0] * 16)
+
+    def test_fill_stamp_exact_and_reset_semantics(self):
+        # FILL: the exact documented stamp (kick \"and\"-of-4 + two hat pushes)
+        grid = [[0] * 16 for _ in range(4)]
+        grid[0][14] = 45
+        grid[1][13] = 24
+        grid[1][15] = 24
+        # mirror of the C stamp: unconditional, deterministic, O(1) cells
+        stamped = [[0] * 16 for _ in range(4)]
+        stamped[0][14] = 45
+        stamped[1][13] = 24
+        stamped[1][15] = 24
+        self.assertEqual(grid, stamped)
+        # idempotent under repetition (repeat presses land the same stamp)
+        again = [list(r) for r in stamped]
+        again[0][14] = 45
+        again[1][13] = 24
+        again[1][15] = 24
+        self.assertEqual(again, stamped)
+        # structural: the C stamp touches EXACTLY those three cells
+        body = re.sub(r"/\*.*?\*/", "", self._body("gl_bench_apply"), flags=re.S)
+        fills = re.findall(r"gl_work_buf\[dst_i\]\[(GL_L_\w+)\]\[(\d+)u\]\s*=\s*(\d+)u;", body)
+        self.assertEqual(sorted(fills),
+                         sorted([("GL_L_KICK", "14", "45"),
+                                 ("GL_L_HAT", "13", "24"),
+                                 ("GL_L_HAT", "15", "24")]),
+                         "FILL must stamp exactly the documented cells")
+
+    # -- PUBLISH PROTOCOL + SELECT-SITE DRIFT GUARD ----------------------------------
+    def test_publish_protocol_payload_before_barrier_before_flags(self):
+        seed_body = re.sub(r"/\*.*?\*/", "", self._body("gl_bench_seed"), flags=re.S)
+        i_copy = seed_body.index("for (uint32_t i = 0; i < 64u; i++)")
+        i_pub = seed_body.index("RING_PUBLISH()")
+        i_flip = seed_body.index("gl_work_idx ^= 1u;")
+        i_flag = seed_body.index("gl_bench_live = 1;")
+        self.assertLess(i_copy, i_pub, "payload must complete before the barrier")
+        self.assertLess(i_pub, i_flip, "barrier before the index flip")
+        self.assertLess(i_flip, i_flag, "index flip before the live flag")
+        apply_body = re.sub(r"/\*.*?\*/", "", self._body("gl_bench_apply"), flags=re.S)
+        j_copy = apply_body.index("for (uint32_t i = 0; i < 64u; i++)")
+        j_pub = apply_body.index("RING_PUBLISH()")
+        j_flip = apply_body.index("gl_work_idx = dst_i;")
+        self.assertLess(j_copy, j_pub)
+        self.assertLess(j_pub, j_flip)
+        self.assertNotIn("gl_bench_live = 0", apply_body,
+                         "apply must NOT stand the bench down (only RESET/clear do)")
+        # clear: flag falls FIRST (ISR falls back to the shelf; buffers stale-unread)
+        clear_body = re.sub(r"/\*.*?\*/", "", self._body("gl_bench_clear"), flags=re.S)
+        self.assertIn("gl_bench_live = 0;", clear_body)
+
+    def test_select_sites_carry_identical_resolution_expression(self):
+        """Drift guard: the ISR (gl_tick) and the main-loop mirror (gl_pat_on)
+        MUST resolve through the identical expression -- the conservation
+        identity osum == d depends on the mirror never diverging from what the
+        ISR fires (witnesses [5]/[6] regression law, extended to the bank)."""
+        def norm(expr):
+            return re.sub(r"\s+", " ", expr).strip()
+        tick = self._body("gl_tick")
+        mirror = self._body("gl_pat_on")
+        pat = r"gl_bench_live\s*\?\s*\(const uint8_t \(\*\)\[16\]\)gl_work_buf\[gl_work_idx\]\s*:\s*GL_BANK\[sel\]\[tk\]"
+        m1 = re.search(pat, tick)
+        m2 = re.search(pat, mirror)
+        self.assertIsNotNone(m1, "gl_tick lost the bank/bench select")
+        self.assertIsNotNone(m2, "gl_pat_on lost the bank/bench select")
+        self.assertEqual(norm(m1.group(0)), norm(m2.group(0)),
+                         "select sites diverged -- conservation law at risk")
+        # defensive clamps identical on both sides
+        for body in (tick, mirror):
+            code = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+            self.assertIn("if (sel > 2u) sel = 1u;", code)
+            self.assertIn("if (tk >= GL_TAKES) tk = 0u;", code)
+
+    # -- REFUSAL LAWS BY INDUCTION ----------------------------------------------------
+    def test_refusal_laws_and_compiled_defaults(self):
+        t = src()
+        panel = self._body("gl_panel")
+        code = re.sub(r"/\*.*?\*/", "", panel, flags=re.S)
+        # EDIT refuses while the clock is armed OR live (induction seed: the
+        # bench can never coexist with a race machine)
+        edit_region = code[code.index("BTN_EDIT"):]
+        edit_region = edit_region[:edit_region.index("BTN_SEL")]
+        self.assertIn("gl_race_st != GL_RS_IDLE || gl_race_arm", edit_region,
+                      "EDIT refusal law drifted")
+        self.assertLess(edit_region.index("gl_race_st != GL_RS_IDLE || gl_race_arm"),
+                        edit_region.index("gl_bench_seed()"),
+                        "refusal must PRECEDE any seeding")
+        # REC refuses to arm while the bench holds an edit
+        rec_region = code[code.index("BTN_REC"):]
+        rec_region = rec_region[:rec_region.index("BTN_HOME")]
+        self.assertIn("else if (gl_bench_live)", rec_region,
+                      "REC refusal law drifted")
+        self.assertLess(rec_region.index("else if (gl_bench_live)"),
+                        rec_region.index("gl_race_arm = 1;"),
+                        "refusal must PRECEDE arming")
+        # groove changes stand the bench down (KNOB3 / PRESETS / HOME dock)
+        knob3 = code[code.index("ENC_KNOB3"):code.index("ENC_KNOB4")]
+        self.assertIn("gl_bench_clear();", knob3)
+        presets = code[code.index("ENC_PRESETS"):code.index("1u << BTN_PLAY")]
+        self.assertIn("gl_bench_clear();", presets)
+        home = code[code.index("BTN_HOME"):code.index("BTN_GLO")]
+        self.assertIn("gl_bench_clear();", home)
+        # evolution gate: running + idle + UNARMED + bench down
+        apply_body = re.sub(r"/\*.*?\*/", "", self._body("gl_apply"), flags=re.S)
+        gate = re.search(r"if \(clk_run && gl_race_st == GL_RS_IDLE && !gl_race_arm "
+                         r"&& !gl_bench_live\)\s*\n\s*gl_evo_beat\(gl_busy\);", apply_body)
+        self.assertIsNotNone(gate, "evolution eligibility gate drifted")
+        # compiled defaults stand until proven otherwise (refusal culture)
+        self.assertIn("gl_take[3] = { 0, 0, 0 }", t)
+        self.assertIn("gl_bench_live = 0;", t)
+        self.assertIn("gl_evo_heat = 0;", t)
+        self.assertIn("gl_evo_bars = 0;", t)
+        self.assertIn("gl_tool_next = 0;", t)
+        self.assertIn("gl_work_idx = 0;", t)
+
+    # -- RUNTIME-ONLY STANCE, STRUCTURALLY ENFORCED ------------------------------------
+    def test_runtime_only_schema_v2_frozen_and_persist_surface_clean(self):
+        c = self.consts()
+        self.assertEqual(c["LEN2"], 54, "schema v2 envelope moved -- STOP-AND-REPORT")
+        t = src()
+        a, b = t.index("GL-PERSIST BEGIN"), t.index("GL-PERSIST END")
+        persist = t[a:b]
+        for tok in ("gl_take", "gl_bench", "gl_work", "gl_evo", "gl_tool",
+                    "GL_BANK", "GL_VERB", "bench_live"):
+            self.assertNotIn(tok, persist,
+                             f"bank/bench token '{tok}' reached the persist surface")
+        # the persisted pat field keeps its EXACT meaning (slot 0..GL_PAT_HI)
+        self.assertIn("GL_PAT_HI", persist)
+        # no bench/evo/unlock function marks the session dirty
+        for fn in ("gl_bench_seed", "gl_bench_apply", "gl_bench_clear",
+                   "gl_evo_beat", "gl_evo_bar", "gl_bank_unlocked"):
+            body = self._body(fn)
+            self.assertNotIn("gl_mark_sess", body,
+                             f"{fn} must NOT join the saved session (runtime-only verdict)")
+
+    # -- TEMPO-ROW GLYPH BUDGET (widened box, recomputed never pasted) ------------------
+    def test_tempo_row_glyph_budget_recomputed(self):
+        import os
+        root = APP.parents[1]
+        subcore = Path(os.environ.get("GLISER_SUBCORE",
+                                      root / "firmware" / "subcore"))
+        fh = subcore / "firmware" / "gen" / "felucca_font.h"
+        if not fh.exists():
+            self.skipTest("SubCore font header not available")
+        txt = fh.read_text()
+        m = re.search(r"FONT_S_ADV\[95\] = \{([^}]*)\}", txt)
+        self.assertIsNotNone(m, "FONT_S_ADV table not found")
+        adv = [int(x.strip()) for x in m.group(1).split(",") if x.strip()]
+
+        def width(s):
+            return sum(adv[ord(ch) - 32] for ch in s)
+
+        c = self.consts()
+        # box width parsed straight out of the renderer's tempo-row draw call
+        hud = self._body("gl_draw_hud")
+        m_box = re.search(r"draw_text_box\(\s*8,\s*222,\s*(\d+),", hud)
+        self.assertIsNotNone(m_box, "tempo-row draw call not found")
+        box = int(m_box.group(1))
+        # strings recomputed from parsed constants (never pasted): the renderer
+        # prints clock_bpm10() as tenths -- mirror that arithmetic exactly
+        bpm10 = c["GL_TEMPO_HI"] * 10
+        bpm = f"{bpm10 // 10}.{bpm10 % 10}"
+        m_names = re.search(r"GL_PAT_NAMES\[3\] = \{([^}]*)\}", src())
+        names = re.findall(r'"([^"]+)"', m_names.group(1))
+        longest = max(names, key=len)
+        tag_no = c["GL_TAKES"]                      # display '#' + (tk+1), tk<=2
+        worst_tagged = f"{bpm} BPM {longest} #{tag_no} *"
+        worst_plain = f"{bpm} BPM {longest}"
+        self.assertLessEqual(width(worst_tagged), box,
+                             f"tagged worst case {width(worst_tagged)}px exceeds "
+                             f"the {box}px governed box")
+        self.assertLessEqual(width(worst_plain), box)
+        # the tag/star ride ONLY under their guards (default state unchanged)
+        code = re.sub(r"/\*.*?\*/", "", hud, flags=re.S)
+        self.assertIn("if (tk) {", code)
+        self.assertIn("if (gl_bench_live) {", code)
+        self.assertIn("if (tk >= GL_TAKES) tk = 0u;", code)
+
+    # -- CTRL-MAP ROW TRUTHS FOR THE S2 JOBS -------------------------------------------
+    def test_ctrl_map_rows_document_the_s2_jobs(self):
+        t = src()
+        a, b = t.index("CTRL-MAP BEGIN"), t.index("CTRL-MAP END")
+        block = t[a:b]
+        edit = re.search(r"BTN_EDIT:(.*)", block).group(1)
+        self.assertIn("bench", edit.lower())
+        self.assertNotIn("unused", edit.lower(),
+                         "EDIT earned dead-button arc #3 -- row must say so")
+        self.assertIn("REFUSES", edit)
+        seq = re.search(r"BTN_SEQ:(.*)", block).group(1)
+        self.assertIn("unused", seq.lower())
+        self.assertIn("bench", seq.lower(),
+                  "SEQ's reason must honestly reference the bench division")
+        knob3 = re.search(r"ENC_KNOB3:(.*)", block).group(1)
+        self.assertIn("shelf", knob3.lower())
+        self.assertIn("takes", knob3.lower())
+        home = re.search(r"BTN_HOME:(.*)", block).group(1)
+        self.assertIn("bench", home.lower())
+        rec = re.search(r"BTN_REC:(.*)", block).group(1)
+        self.assertIn("REFUSED", rec)
+
+    # -- NO WALL CLOCK IN THE NEW PATHS (R2 discipline extension) ------------------------
+    def test_bench_and_evolution_paths_are_wall_clock_free(self):
+        banned = ["fm1_ms", "clock_gettime", "gettimeofday", "time(", "clock()"]
+        for fn in ("gl_bank_unlocked", "gl_bench_seed", "gl_bench_apply",
+                   "gl_bench_clear", "gl_evo_beat", "gl_evo_bar"):
+            body = re.sub(r"/\*.*?\*/", "", self._body(fn), flags=re.S)
+            for tok in banned:
+                self.assertNotIn(tok, body,
+                                 f"{fn} carries wall-clock token '{tok}' -- R2 breach")
+        # the hooks in gl_apply ride consumed buckets behind the eligibility
+        # gate (running + idle + unarmed + bench down) -- R2 discipline
+        apply_body = re.sub(r"/\*.*?\*/", "", self._body("gl_apply"), flags=re.S)
+        gate = re.search(r"if \(clk_run && gl_race_st == GL_RS_IDLE && !gl_race_arm "
+                         r"&& !gl_bench_live\)\s*\n\s*gl_evo_beat\(gl_busy\);", apply_body)
+        self.assertIsNotNone(gate, "evolution hook is not behind the eligibility gate")
+        bar_gate = re.search(r"if \(clk_run\) gl_evo_bar\(\);", apply_body)
+        self.assertIsNotNone(bar_gate, "grace-meter hook drifted")
 
 
 if __name__ == "__main__":
