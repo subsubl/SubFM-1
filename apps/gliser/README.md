@@ -160,9 +160,7 @@ decision) lives in `TECHNICAL.md`.
 
 ## Honesty corner
 
-- This is version **0.1**, a proof of concept, shipped as **beta**. It proves
-  the coupling machinery end-to-end; it is not yet a finished game or a
-  finished instrument.
+- This is version **0.2**, a proof of concept, shipped as **beta** — not yet hardware-bench-verified. It proves the coupling machinery end-to-end, now with ghost-boat racing over remembered best runs, a generative sound layer (grain textures, drifting chords, LFO motion), scorekeeping with derived unlocks, and editable pattern shelves — it is not yet a finished game or a finished instrument.
 - **Your setup and your best runs are remembered.** Press SAVE (or dock with
   HOME after changing anything) and your tempo, sea state, pattern, levels,
   colours and mutes come back next power-on — and your best REGATTA runs come

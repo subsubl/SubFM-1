@@ -1,7 +1,7 @@
 {
   "id": "gliser",
   "name": "GLISER Sound System",
-  "version": "0.1",
+  "version": "0.2",
   "author": "Prometheus lab / subsubl",
   "license": "GPL-3.0-only",
   "description": "A speedboat rides your tune: press PLAY and it crosses the water one wake-cell per beat, faster when the music is busy. On REGATTA, tap REC to race: chop fed by musical density, best runs kept as ghost boats. SAVE remembers your setup. Proof-of-concept coupled overlay on SubCore.",
