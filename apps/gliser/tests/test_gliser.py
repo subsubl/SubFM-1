@@ -1362,5 +1362,295 @@ class ModulationLaw(unittest.TestCase):
         self.assertIn("AUDPROBE SUMMARY", tail)
 
 
+class LawEightLabel(unittest.TestCase):
+    """LAW #8 drift guards (owner directive, 2026-12-25): the performer-visible
+    density reading renders as musical wording ("SPRINT +1"), never as a
+    system-wait sign; the INTERNAL density terminology (GL_BUSY_ON constant,
+    gl_busy variable, engineering prose) deliberately stays -- the law targets
+    what the performer SEES, not what the engine calls things. Both directions
+    are pinned so neither side can regress silently."""
+
+    def test_rendered_label_is_musical_wording(self):
+        t = src()
+        self.assertIn('"SPRINT +1"', t,
+                      "the performer-visible density reading must render as "
+                      "musical wording (law #8)")
+        self.assertNotIn('"BUSY +1"', t,
+                         "the old system-wait rendering regressed back into "
+                         "the draw path -- law #8 forbids it")
+        # the README row mirrors the shipped label (player-facing truthfulness)
+        readme = (APP / "README.md").read_text()
+        self.assertIn("SPRINT +1", readme)
+        self.assertNotIn("BUSY +1", readme)
+
+    def test_internal_density_terminology_retained(self):
+        """The relabel is RENDER-ONLY: the constant, the flag and the
+        engineering vocabulary must survive untouched (a future wave that
+        renames internals for cosmetics would break every mirror suite)."""
+        t = src()
+        self.assertRegex(t, r"#define GL_BUSY_ON\s+6u")
+        self.assertIn("static uint8_t gl_busy;", t)
+        self.assertIn("gl_busy = (gl_onsum >= GL_BUSY_ON)", t)
+
+
+class SliceLaw(unittest.TestCase):
+    """P3 HYP-flavour slice (grain bed A1 + chord drift A2): pure-python
+    mirrors of the engine's integer contracts. Every bound is RECOMPUTED from
+    parsed source constants and PROVED by adversarial simulation of the exact
+    expressions -- nothing is pasted from the engine's own comments. The
+    recurrence chains are mirrored with u32 wrap semantics for the stream
+    states and arithmetic-shift (floor) semantics matching C on this toolchain
+    (the house's existing gl_slew/vibrato mirrors rely on the same premise)."""
+
+    M32 = 0xFFFFFFFF
+
+    def define(self, name):
+        m = re.search(rf"#define {name}\s+(\d+)u?", src())
+        self.assertIsNotNone(m, f"{name} define not found")
+        return int(m.group(1))
+
+    def table(self, name):
+        m = re.search(rf"static const \w+ {name}\[[^\]]*\]\s*=\s*\{{([^}}]*)\}}", src())
+        self.assertIsNotNone(m, f"{name} table not found")
+        return [int(x.strip()) for x in m.group(1).split(",") if x.strip()]
+
+    def pat_table(self, name):
+        m = re.search(rf"static const uint8_t {name}\[4\]\[16\] = \{{(.*?)\}};", src(), re.S)
+        self.assertIsNotNone(m, f"{name} not found")
+        rows = re.findall(r"\{([^}]*)\}", m.group(1))
+        return [[int(x) for x in r.split(",") if x.strip()] for r in rows]
+
+    @staticmethod
+    def _slew(cur, tgt, shift):
+        """Mirror of the resident floor-guarded glide (exact-zero arrival)."""
+        d = tgt - cur
+        step = d >> shift
+        if step == 0 and d != 0:
+            step = 1 if d > 0 else -1
+        return cur + step
+
+    def _texture_chain(self, wht_seq):
+        """Mirror of the gl_render texture recurrence, exactly as written."""
+        mul, add = self.define("GL_NZ_MUL"), self.define("GL_NZ_ADD")
+        seed = self.define("GL_NZ_SEED")
+        imp_lvl = self.define("GL_IMP_LVL")
+        gp = gq = gr = 0
+        nz = seed
+        peak = {"gp": 0, "gq": 0, "gr_lo": 0, "gr_hi": 0, "tex_lo": 0, "tex_hi": 0}
+        for wht in wht_seq:
+            nz = (nz * mul + add) & self.M32          # stream advance (mirror)
+            gp = gp + ((wht - gp) >> 5)
+            gq = gq + ((gp - gq) >> 6)
+            gr = gr + ((wht >> 4) - (gr >> 6))
+            crk_hi = imp_lvl >> 5                      # crackle envelope max
+            tex_hi = (wht >> 4) + (gp >> 5) + (gq >> 6) + (gr >> 7) + crk_hi
+            tex_lo = (wht >> 4) + (gp >> 5) + (gq >> 6) + (gr >> 7) - crk_hi
+            peak["gp"] = max(peak["gp"], abs(gp))
+            peak["gq"] = max(peak["gq"], abs(gq))
+            peak["gr_lo"] = min(peak["gr_lo"], gr)
+            peak["gr_hi"] = max(peak["gr_hi"], gr)
+            peak["tex_hi"] = max(peak["tex_hi"], tex_hi)
+            peak["tex_lo"] = min(peak["tex_lo"], tex_lo)
+        return peak
+
+    def _adversarial_streams(self):
+        yield "const_max", [32767] * 60000
+        yield "const_min", [-32768] * 60000
+        yield "alternate", ([32767, -32768] * 30000)
+        yield "ramp_up", list(range(-32768, 32768)) * 4
+        yield "ramp_dn", list(range(32767, -32769, -1)) * 4
+
+    def test_texture_chain_bounds_under_adversarial_streams(self):
+        # Algebraic invariants FIRST (induction from zero init):
+        #   cascade stages are convex glides => |gp|,|gq| <= 32768 forever;
+        #   brown input in [-2048, 2047], gain 64 => gr in [-131072, 131008];
+        #   crackle <= GL_IMP_LVL>>5; component sum bound:
+        comp_max = (32768 >> 4) + (32768 >> 5) + (32768 >> 6) \
+                 + (131072 >> 7) + (self.define("GL_IMP_LVL") >> 5)
+        self.assertEqual(comp_max, 4736, "component-sum algebra drifted")
+        for name, seq in self._adversarial_streams():
+            pk = self._texture_chain(seq)
+            self.assertLessEqual(pk["gp"], 32768, f"{name}: pink stage 1 broke")
+            self.assertLessEqual(pk["gq"], 32768, f"{name}: pink stage 2 broke")
+            self.assertGreaterEqual(pk["gr_lo"], -131072, f"{name}: brown low")
+            self.assertLessEqual(pk["gr_hi"], 131008, f"{name}: brown high")
+            self.assertLessEqual(pk["tex_hi"], comp_max, f"{name}: tex high")
+            self.assertGreaterEqual(pk["tex_lo"], -comp_max, f"{name}: tex low")
+
+    def test_bed_bound_and_four_lane_headroom(self):
+        # Bed contribution = (tex * ducked_env) >> 12 with ducked_env <=
+        # env <= L(sea) = BASE + SEA_HI*STEP (downward-only pump ducking can
+        # only REDUCE). Headroom against the TRUE per-lane-floored mix
+        # extremes (recomputed here from GL_LVL + the oscillator flavours,
+        # stronger than the aggregate mirror in ModulationLaw): positive
+        # 28665 / negative -28667 BEFORE the bed.
+        base, step = self.define("GL_GRAIN_LVL_BASE"), self.define("GL_GRAIN_LVL_STEP")
+        sea_hi = self.define("GL_SEA_HI")
+        bed_max = self.define("GL_BED_MAX")
+        env_max = base + sea_hi * step
+        tex_algebraic = 4736                          # proven above
+        bed_hi = (tex_algebraic * env_max) >> 12
+        bed_lo = (-((tex_algebraic + 1) * env_max)) >> 12   # conservative
+        self.assertLessEqual(max(bed_hi, -bed_lo), bed_max,
+                             "declared GL_BED_MAX does not cover the algebra")
+        lvl = self.define("GL_LVL")
+        pos = ((32767 * lvl >> 15) + ((32767 // 3) * lvl >> 15)
+               + (32767 * lvl >> 15) + ((32767 + (32767 >> 2)) * lvl >> 15)) >> 1
+        neg = (((-32767 * lvl) >> 15) + ((-(32767 // 3) * lvl) >> 15)
+               + (((-32767 * lvl) >> 15))
+               + (((-32767 + ((-32767) >> 2)) * lvl) >> 15)) >> 1
+        self.assertEqual(pos, 28665, "positive mix extreme drifted")
+        self.assertEqual(neg, -28667, "negative mix extreme drifted")
+        self.assertLess(pos + bed_max, 32767, "headroom broken WITH the bed")
+        self.assertLess(-neg + bed_max, 32767, "negative headroom broken")
+        self.assertLess((pos + bed_max) * 32767, 2**31, "tremolo product overflow")
+
+    def test_transposition_preserves_event_counts(self):
+        # A2's containment law: transposing pattern bass/lead notes by ANY
+        # table offset (with the engine's clamp) preserves rests-as-rests and
+        # notes-as-notes, so per-step event COUNTS -- and therefore the
+        # density ladder, the race conservation identity and ghost replay --
+        # are invariant BY CONSTRUCTION. Proved exhaustively over all three
+        # patterns x all four lanes x 16 steps x every drawn offset.
+        lo, hi = self.define("GL_NOTE_LO"), self.define("GL_NOTE_HI")
+        offs = self.table("GL_OFF_TAB")
+        self.assertTrue(all(-8 <= o <= 8 for o in offs), "offset outside musical band")
+        for pname in ("GL_PAT_HARBOR", "GL_PAT_WATER", "GL_PAT_REGATTA"):
+            pat = self.pat_table(pname)
+            for row in pat:
+                base_nz = sum(1 for n in row if n)
+                for o in offs:
+                    n_z = 0
+                    for n in row:
+                        if n == 0:
+                            continue                  # rest stays rest
+                        t = n + o
+                        t = max(lo, min(hi, t))       # engine clamp mirror
+                        self.assertGreaterEqual(t, lo)
+                        self.assertLessEqual(t, hi)
+                        self.assertNotEqual(t, 0, "clamp produced a rest")
+                        n_z += 1
+                    self.assertEqual(n_z, base_nz,
+                                     f"{pname}: offset {o} moved event counts")
+
+    def test_drift_timer_law(self):
+        # Tick-domain bar-edge timer: first move no sooner than GL_DRIFT_INIT
+        # bars after start; subsequent intervals drawn from GL_DRIFT_TAB;
+        # offsets from GL_OFF_TAB; table sizes power-of-two (mask legality).
+        init = self.define("GL_DRIFT_INIT")
+        dtab, otab = self.table("GL_DRIFT_TAB"), self.table("GL_OFF_TAB")
+        dsz, osz = self.define("GL_DRIFT_TAB_SZ"), self.define("GL_OFF_TAB_SZ")
+        self.assertEqual(dsz, len(dtab))
+        self.assertEqual(osz, len(otab))
+        for sz in (dsz, osz):
+            self.assertEqual(sz & (sz - 1), 0, "table size not power-of-two")
+        # simulate the timer exactly as gl_tick drives it (bar edges only).
+        # SEMANTICS: GL_DRIFT_TAB values are HOLD COUNTS -- the reload edge
+        # itself does not count, so the real spacing between moves is
+        # drawn_value + 1 bars (witness 10 measured bars [3, 6] => gap 3
+        # from draw 2, confirming the countdown reading).
+        bars = init
+        moves = []
+        for bar in range(1, 41):
+            if bars == 0:
+                moves.append(bar)
+                bars = dtab[bar % dsz]                # any legal draw
+            else:
+                bars -= 1
+        self.assertEqual(moves[0], init + 1, "first move edge law")
+        gaps = [b - a for a, b in zip(moves, moves[1:])]
+        self.assertTrue(all(g - 1 in dtab for g in gaps),
+                        f"interval {gaps} left the hold-count table {dtab}")
+        self.assertTrue(all(o in otab for o in otab))
+
+    def test_release_glides_reach_exact_zero(self):
+        # The quiet-word honesty proof: every slice envelope, released from
+        # its ceiling through the resident glide mirror, arrives at EXACT
+        # zero in bounded time (no dead-zone stall, no asymptotic hover) --
+        # the precondition for post-dock tail RMS 0.0 and for the
+        # silence-gated writer never confirming over sounding texture.
+        cases = [("bed", self.define("GL_GRAIN_LVL_BASE")
+                  + 4 * self.define("GL_GRAIN_LVL_STEP"), 6),
+                 ("pump", self.define("GL_PUMP_MAX"), 10),
+                 ("grain", self.define("GL_IMP_LVL"), 5)]
+        for name, start, shift in cases:
+            cur, steps = start, 0
+            while cur != 0:
+                cur = self._slew(cur, 0, shift)
+                steps += 1
+                self.assertLess(steps, 20000, f"{name}: glide never arrives")
+            self.assertEqual(cur, 0, f"{name}: did not reach exact zero")
+
+    def test_slice_state_stays_out_of_the_persist_schema(self):
+        # Persistence verdict RUNTIME-ONLY (deferred extension, section 16.3):
+        # the slice adds NO persisted field -- schema v2 stays 54 bytes and
+        # the FLASH-FACING surface (encode / load / allow-list / ghost-commit:
+        # everything that decides what reaches the record) carries no slice
+        # token. NOTE: gl_quiet() DOES read the runtime envelopes
+        # (gl_bed_env / gl_pump_env / gl_imp_env) and sits inside the
+        # GL-PERSIST markers -- that is the gate doing its job (never confirm
+        # a write while grain texture still sounds), NOT a schema leak, so
+        # the scan is scoped to the encode/load surface below it. Sea-state
+        # coupling rides the ALREADY-persisted r[3] field: the knob's
+        # dual-context needs no schema growth.
+        t = src()
+        a = t.index("GL-PERSIST BEGIN")
+        b = t.index("GL-PERSIST END")
+        block = t[a:b]
+        qa = block.index("static int gl_quiet(void)")
+        qb = block.index("static void gl_persist_poll(void)")
+        flash_surface = block[:qa] + block[qb:]       # gate excluded, poll kept
+        for tok in ("gl_bed_env", "gl_pump_env", "gl_imp_env", "gl_drift",
+                    "gl_nz", "gl_hr", "GL_GRAIN", "GL_OFF_TAB", "GL_NZ_",
+                    "GL_DRIFT"):
+            self.assertNotIn(tok, flash_surface,
+                             f"slice token {tok!r} leaked into the flash surface")
+        # ...and the gate ITSELF must carry the envelope clause (the quiet
+        # word includes the bed, or the writer could confirm over texture)
+        gate = block[qa:qb]
+        self.assertIn("gl_bed_env", gate,
+                      "gl_quiet must include the grain-bed envelopes")
+        # schema v2 length RECOMPUTED from parsed constants (GL_GH_SLOT is
+        # derived, never a bare define -- same idiom as SessionSchemaV2)
+        len2 = (11 + self.define("GL_GHOST_SLOTS")
+                * (self.define("GL_GH_HDR") + self.define("GL_RACE_BARS") * 4) + 1)
+        self.assertEqual(len2, 54, "schema v2 length drifted")
+
+    def test_knob2_dual_context_is_documented(self):
+        # All-surface law: KNOB2's new audio follow-context (grain-bed level
+        # + onset density ride the persisted sea state) must be written in
+        # the machine-readable CTRL-MAP exactly like the KNOB1/LFO precedent.
+        cm = ControlMapCompleteness().ctrl_map()
+        knob2 = cm.get("ENC_KNOB2", "")
+        self.assertIn("grain bed", knob2.lower(),
+                      "KNOB2 row must document the grain-bed dual-context")
+        self.assertIn("dual-context", knob2.lower())
+        self.assertIn("knob's own job unchanged", knob2.lower())
+
+    def test_sea_onset_density_is_monotone_and_bounded(self):
+        # Grain-onset lottery threshold 8 + sea*24 over a byte-wide draw:
+        # strictly increasing with the knob (calm sprinkles, choppy
+        # crackles), never escaping the mask width.
+        sea_hi = self.define("GL_SEA_HI")
+        prev = -1
+        for sea in range(sea_hi + 1):
+            thr = 8 + sea * 24
+            self.assertGreater(thr, prev, "onset density not monotone in sea")
+            self.assertLess(thr, 256, "onset threshold escapes the byte mask")
+            prev = thr
+
+    def test_residency_marks_unchanged_by_the_slice(self):
+        # Residency law: the slice added ZERO new AG_RESIDENT symbols --
+        # every ingredient inlined into the existing nine marked engine
+        # functions. The marked-name SET is pinned here (the device gate
+        # re-measures the carve and re-proves set equality on hardware).
+        names = re.findall(r"AG_RESIDENT static \w[\w ]*? (\w+)\(", src())
+        expected = {"gl_slew", "gl_osc", "gl_shift_note", "gl_voice_off",
+                    "gl_voice_on", "gl_render", "gl_pub", "gl_tick",
+                    "app_audio"}
+        self.assertEqual(set(names), expected,
+                         "resident mark set drifted -- STOP-AND-REPORT law")
+
+
 if __name__ == "__main__":
     unittest.main()

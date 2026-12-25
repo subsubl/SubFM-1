@@ -545,6 +545,181 @@ def main():
             print(f"    WITNESS-9 FAIL: {name}")
         ok &= passed
 
+    # ---- witness 10: the HYP-flavour slice leg (P3 wave) ---------------------
+    # Script z-gliser_slice.txt: sea-state dual-context taps (KNOB2), player
+    # melody through SEVERAL bar edges (drift-timer decisions), octave buttons
+    # (player-note sovereignty), DOCK so the release tail lands inside the
+    # render. Legs: (a) double-run determinism with the slice live; (b) acoustic
+    # attribution -- full-slice vs GLISER_NOSLICE control (the ENTIRE slice
+    # compiles out there: the control render IS the pre-slice engine) and vs
+    # GLISER_NOSLICE_A2 (drift off, bed on) -- each ingredient must carry a
+    # measurable footprint; (c) the DBG DRIFT trace must honour the parsed
+    # tables (offsets/intervals drawn from OURS, first move no sooner than
+    # GL_DRIFT_INIT bars); (d) CONTAINMENT: instrumented beat buckets must be
+    # IDENTICAL with and without the slice -- pitch transposition cannot move
+    # event COUNTS, so the coupled core sees the same music; (e) sea-state
+    # response: the choppy variant must be measurably louder than the calm
+    # variant of the SAME script (bed level+density ride the persisted knob);
+    # (f) zero rail-pinned samples anywhere (headroom intact under the bed);
+    # (g) post-dock tail silent (the grain-bed envelopes reach EXACT zero --
+    # the quiet-word the persistence silence gate relies on); (h) tick cost
+    # INCLUDING grain/chord work against the same ceilings as witness 9.
+    sscript = HERE / "z-gliser_slice.txt"
+    stext = sscript.read_text()
+    iso_s = not re.search(r"^\s*\d+\s+btn\s+(8|9|13)\b", stext, re.M)
+    w10 = []
+    w10.append(("slice script is persistence/race-neutral (no btn 8/9/13)", iso_s))
+
+    def _table(name):
+        m = re.search(rf"static const \w+ {name}\[[^\]]*\]\s*=\s*\{{([^}}]*)\}}", appc)
+        if m is None:
+            raise SystemExit(f"{name} table not found in app.c")
+        return [int(x.strip()) for x in m.group(1).split(",") if x.strip()]
+
+    off_tab, drift_tab = _table("GL_OFF_TAB"), _table("GL_DRIFT_TAB")
+    drift_init = define_u("GL_DRIFT_INIT")
+
+    nos_a2 = build(["-DGLISER_NOSLICE_A2"], BUILD / "gliser-noslice-a2")
+    nos = build(["-DGLISER_NOSLICE"], BUILD / "gliser-noslice")
+    dbg_nos = build(["-DGLISER_DBG", "-DGLISER_NOSLICE"], BUILD / "gliser-dbg-noslice")
+
+    names_sa, _ = run(plain, sscript, BUILD / "slice_a", "gliser-slice")
+    names_sb, _ = run(plain, sscript, BUILD / "slice_b", "gliser-slice")
+    diffs10 = []
+    for n in sorted(set(names_sa) | set(names_sb)):
+        pa, pb_ = BUILD / "slice_a" / n, BUILD / "slice_b" / n
+        if not (pa.exists() and pb_.exists()):
+            diffs10.append((n, "missing in one run"))
+        elif sha(pa) != sha(pb_):
+            diffs10.append((n, "sha256 differs"))
+    w10.append((f"slice double-run byte-identical ({len(names_sa)} outputs)",
+                not diffs10 and bool(names_sa)))
+
+    run(nos_a2, sscript, BUILD / "slice_a2off", "gliser-slice")
+    run(nos, sscript, BUILD / "slice_ctrl", "gliser-slice")
+    wav_f = BUILD / "slice_a" / "gliser-slice.wav"
+    wav_a = BUILD / "slice_a2off" / "gliser-slice.wav"
+    wav_c = BUILD / "slice_ctrl" / "gliser-slice.wav"
+    wf, srf10 = _load_l(wav_f)
+    wa, _ = _load_l(wav_a)
+    wc, _ = _load_l(wav_c)
+    same_len10 = len(wf) == len(wa) == len(wc)
+    w10.append(("attribution renders same length", same_len10))
+
+    def _rms(seg):
+        return (sum(v * v for v in seg) / len(seg)) ** 0.5 if seg else 0.0
+
+    PLAY = (int(0.5 * srf10), int(15.0 * srf10))     # transport-up .. pre-dock
+    d_full_ctl = [y - x for x, y in zip(wc, wf)]      # slice footprint total
+    d_full_a2 = [y - x for x, y in zip(wa, wf)]       # A2 (drift) footprint
+    d_a2_ctl = [y - x for x, y in zip(wc, wa)]        # A1 (bed) footprint
+    r_ctl_play = _rms(wc[PLAY[0]:PLAY[1]])
+    foot_total = _rms(d_full_ctl[PLAY[0]:PLAY[1]]) / r_ctl_play if r_ctl_play else 0.0
+    foot_a2 = _rms(d_full_a2[PLAY[0]:PLAY[1]]) / r_ctl_play if r_ctl_play else 0.0
+    foot_a1 = _rms(d_a2_ctl[PLAY[0]:PLAY[1]]) / r_ctl_play if r_ctl_play else 0.0
+    w10.append((f"total slice footprint over control >= 5% of play-window RMS "
+                f"(measured {foot_total:.3f})", foot_total >= 0.05))
+    w10.append((f"A2 chord-drift footprint attributable on top of the bed "
+                f">= 1% (measured {foot_a2:.3f})", foot_a2 >= 0.01))
+    w10.append((f"A1 grain-bed footprint vs the pre-slice control >= 2% "
+                f"(measured {foot_a1:.3f})", foot_a1 >= 0.02))
+    rails10 = sum(1 for v in list(wf) + list(wa) + list(wc) if abs(v) >= 32767)
+    w10.append((f"zero rail-pinned samples in any slice render (found {rails10})",
+                rails10 == 0))
+    TAIL = (max(int(15.6 * srf10), len(wf) - int(0.30 * srf10)), len(wf))
+    tail10 = _rms(wf[TAIL[0]:TAIL[1]]) if TAIL[1] > TAIL[0] else None
+    w10.append((f"render extends past the dock release window "
+                f"({len(wf)} samples >= 15.5 s)", len(wf) >= int(15.5 * srf10)))
+    w10.append((f"post-dock tail silent: bed envelopes reach EXACT zero "
+                f"(RMS {tail10 if tail10 is None else round(tail10, 3)} < 1)",
+                tail10 is not None and tail10 < 1.0))
+
+    # (c) drift-trace law: DBG build over the slice script
+    _, rs = run(dbg, sscript, BUILD / "slice_dbg", "gliser-dbg-slice")
+    drift_lines = [m for m in (re.match(
+        r"DBG DRIFT bar=(\d+) off=(-?\d+) next=(\d+)", l)
+        for l in rs.stderr.splitlines() if l.startswith("DBG DRIFT")) if m]
+    w10.append((f"drift timer took >= 2 decisions inside the span "
+                f"({len(drift_lines)} seen)", len(drift_lines) >= 2))
+    if drift_lines:
+        offs = [int(m.group(2)) for m in drift_lines]
+        nexts = [int(m.group(3)) for m in drift_lines]
+        bars = [int(m.group(1)) for m in drift_lines]
+        w10.append((f"every drawn offset belongs to GL_OFF_TAB {off_tab}",
+                    all(o in off_tab for o in offs)))
+        w10.append((f"every reloaded interval belongs to GL_DRIFT_TAB {drift_tab}",
+                    all(nv in drift_tab for nv in nexts)))
+        w10.append((f"first move no sooner than GL_DRIFT_INIT={drift_init} bars "
+                    f"(first at bar {bars[0]})", bars[0] >= drift_init + 1))
+        summary_drift = (f"{len(drift_lines)} moves, bars {bars}, offsets {offs}, "
+                         f"intervals {nexts}")
+    else:
+        w10.append(("drift offsets/intervals within the parsed tables", False))
+        w10.append((f"first move no sooner than {drift_init} bars", False))
+        summary_drift = "NO DRIFT LINES"
+
+    # (d) containment: beat buckets identical WITH and WITHOUT the slice.
+    # The full-slice side REUSES witness 2's instrumented run over the same
+    # probe script (same dbg build, same inputs); the control side is a fresh
+    # -DGLISER_NOSLICE DBG run. Pitch transposition cannot move event COUNTS,
+    # so the coupled core must see the identical bucket stream.
+    _, rn = run(dbg_nos, script, BUILD / "slice_beatctl", "gliser-dbg-noslice")
+    beats_nos = []
+    for line in rn.stderr.splitlines():
+        m = re.match(r"DBG beat (\d+) s16=(\d+) on=(\d+) w=(\d+) cell->(\d+)",
+                     line)
+        if m:
+            beats_nos.append(tuple(int(g) for g in m.groups()))
+    w10.append((f"CONTAINMENT: {len(beats)} beat buckets identical with and "
+                f"without the slice (pitch transposition cannot move COUNTS)",
+                bool(beats) and beats == beats_nos))
+
+    # (e) sea-state response: same script minus the choppy tap. Total-RMS
+    # ratios HIDE the bed (it is texture UNDER a loud lane mix -- measured
+    # ratio ~1.00), so the honest metric is the DELTA between the two
+    # renders: identical seeds/tick history/drift decisions make the delta
+    # isolate exactly the bed's level+density response to KNOB2.
+    calm_script = BUILD / "z-gliser_slice_calm.txt"
+    calm_lines = [l for l in stext.splitlines()
+                  if not re.match(r"^\s*2800\s+enc\s+3\b", l)]
+    calm_script.write_text("\n".join(calm_lines) + "\n")
+    run(plain, calm_script, BUILD / "slice_calm", "gliser-slice")
+    wcalm, _ = _load_l(BUILD / "slice_calm" / "gliser-slice.wav")
+    SEA_WIN = (int(3.2 * srf10), int(15.0 * srf10))   # post-choppy-tap .. pre-dock
+    r_calm = _rms(wcalm[SEA_WIN[0]:SEA_WIN[1]])
+    d_sea = [y - x for x, y in zip(wcalm, wf)]
+    sea_delta = (_rms(d_sea[SEA_WIN[0]:SEA_WIN[1]]) / r_calm) if r_calm else 0.0
+    w10.append((f"KNOB2 dual-context: bed responds to the persisted sea state "
+                f"(choppy-vs-calm delta {sea_delta:.3f} of calm RMS >= 0.05)",
+                sea_delta >= 0.05))
+
+    # (h) tick cost INCLUDING grain/chord work
+    _, r10 = run(prb, sscript, BUILD / "slice_uiprobe", "gliser-uiprobe-slice")
+    msum10 = re.search(r"UIPROBE SUMMARY frames=(\d+) max_us=(\d+) mean_us=(\d+)",
+                       r10.stderr)
+    aud10 = re.search(r"AUDPROBE SUMMARY blocks=(\d+) max_us=(\d+) mean_us=(\d+)",
+                      r10.stderr)
+    if not msum10 or not aud10:
+        w10.append(("probe frames + audio-block summaries observed over the "
+                    "slice script", False))
+        summary_cost = "MISSING SUMMARIES"
+    else:
+        mx10, amx10 = int(msum10.group(2)), int(aud10.group(2))
+        w10.append((f"draw-pass worst case with the slice active <= 2000 us "
+                    f"(measured {mx10})", mx10 <= 2000))
+        w10.append((f"AUDIO-BLOCK worst case INCLUDING grain/chord work <= 1000 us "
+                    f"(measured {amx10}; 40x under the 40 ms floor)", amx10 <= 1000))
+        summary_cost = (f"draw max={mx10}us | audio blocks={aud10.group(1)} "
+                        f"max={amx10}us mean={aud10.group(3)}us")
+    print(f"[10] HYP slice leg: footprint total/A2/A1 = {foot_total:.3f}/"
+          f"{foot_a2:.3f}/{foot_a1:.3f} of control RMS, drift: {summary_drift}, "
+          f"sea delta {sea_delta:.3f}, tail RMS "
+          f"{tail10 if tail10 is None else round(tail10, 3)}, cost: {summary_cost}")
+    for name, passed in w10:
+        if not passed:
+            print(f"    WITNESS-10 FAIL: {name}")
+        ok &= passed
+
     print("PROBE:", "ALL WITNESSES PASS" if ok else "FAILURES PRESENT")
     return 0 if ok else 1
 

@@ -43,6 +43,22 @@ file here beyond this repo's own GPL-3.0-only terms.
 - Sprite discipline (authored ASCII → packed bit-table, offline generator with
   drift guard): studied from the same dossier §5 and implemented as
   `scripts/gen_sprite.py`.
+- HYP-flavour sound slice (P3 wave): the noise-grain bed (colour families,
+  kick-pump ducking principle) and the bar-edge chord drift (harmonic motion
+  under a static drum floor; minimum-motion voice-leading adapted to mono
+  lanes) were STUDIED from the fm1-HYP1 dissection
+  (`~/workspace/hyp1-study/HYP1-KB.md` sections 2.5/2.6/2.8 +
+  `P3-INTEGRATION-BLUEPRINT.md` path A) and re-implemented as ORIGINAL
+  integer code: our own recurrences/seeds, our own offset/interval tables,
+  our own bounds proofs. NO code, no table values and no algorithm text was
+  copied from fm1-HYP1 (GPL-3.0-only) or any clone — so no derivation duties
+  attach; the studied lineage is credited anyway per the owner's clone order:
+  *"A RedtailWorks fork of AMB-1 by Charles Vestal, built on fm1-base and
+  felucca-bsp, from Felucca by Leo Kuroshita (Hügelton Instruments)."*
+  (credits line of record, carried verbatim from the KB). The LCG constants
+  used by the grain streams (1664525 / 1013904223) are canonical
+  public-domain numerics (Numerical Recipes lineage); the seeds are ours.
+  Licence-posture detail per ingredient: TECHNICAL.md section 16.5.
 - Chip deltas / conversion plan / risk register R1–R5 framing:
   `DT-DEEP-STUDY.md` §6–§7 and `REPORT.md` §7.
 - Empty-lane claim: the scene survey established [V-absence, 2026-12-24] that

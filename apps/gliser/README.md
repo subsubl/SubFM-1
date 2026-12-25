@@ -20,7 +20,7 @@ brain on this hardware — the machinery first, the polish later.
 | **PLAY** | start / stop the tune (and with it, the crossing) |
 | **Keys F3–G5** | play the lead line yourself — the boat feels every note |
 | **KNOB 1** | tempo, 60–180 BPM |
-| **KNOB 2** | sea state — how choppy the water looks |
+| **KNOB 2** | sea state — how choppy the water looks (and, since this version, how thick the grainy texture under the music gets: calm water sprinkles, choppy water crackles) |
 | **KNOB 3** | the three patterns: HARBOR (calm), OPEN WATER (cruise), REGATTA (race) |
 | **KNOB 4** | lead volume |
 | **SELECT** (turn) | water colour skins |
@@ -47,10 +47,33 @@ audio-take recording yet. They are listed with their reasons in
 
 The bottom strip shows an **activity meter**: it rises when more is sounding
 and falls when the music thins out. Four little lamps mark the beats. When a
-beat was busy, the word **BUSY +1** flashes — that beat moved the boat two
-cells instead of one. Try it: switch to REGATTA and watch the meter; switch to
-HARBOR and watch the boat slow to a crawl. Play a few keys mid-bar and see the
-meter jump.
+beat is packed with notes, the boat takes off — the word **SPRINT +1**
+flashes and that beat moves the boat two cells instead of one. Try it: switch
+to REGATTA and watch the meter; switch to HARBOR and watch the boat slow to a
+crawl. Play a few keys mid-bar and see the meter jump.
+
+## Under the music
+
+Two quiet additions shape how GLISER sounds, both studied from the
+HYP-1 instrument family and rebuilt here as entirely original code (see
+`CREDITS.md`):
+
+- **A grainy bed under the tune.** A soft texture of noise grains — white,
+  pink, brown and occasional crackle pops — rides beneath the lanes. The
+  kick drum gently ducks it so the groove still punches through, and KNOB 2
+  (sea state) decides how much: flat calm leaves sparse sprinkles, heavy
+  chop thickens it into crackle. Dock the transport and the bed fades to
+  true silence, never a hiss left running.
+- **The harmony drifts.** Every couple of bars or so, the backing bass and
+  lead lines step to a nearby register — sometimes they hold still, sometimes
+  they wander up or down a few semitones — so the loop keeps breathing
+  instead of repeating in place. The drums never move ("the floor stays"),
+  and anything YOU play is never transposed: your notes come out exactly as
+  you played them. Because only the pitches shift and the rhythm never does,
+  your racing scores and ghost runs are unaffected by the drift.
+
+These are listening choices for this version; the engineering story, bounds
+proofs and witness numbers live in `TECHNICAL.md` section 16.
 
 ## Racing on REGATTA
 
