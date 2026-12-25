@@ -615,6 +615,34 @@ static const int32_t GL_SYN_VOWEL[8][8] = {
     { 32175, 1215, 46, 14746, 31003, 4087, 539, 9830 },  /* vowel 3//voice 0: F1=530 F2=1840 */
     { 32156, 1251, 49, 14746, 31047, 4010, 518, 9830 },  /* vowel 3//voice 1: F1=546 F2=1803 */
 };
+static const uint32_t GL_SYN_DRONE_INC[12][3] = {
+    { 3168485, 3185015, 3201609 },  /* MIDI 24: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 3356893, 3374406, 3391986 },  /* MIDI 25: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 3556504, 3575058, 3593684 },  /* MIDI 26: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 3767984, 3787642, 3807376 },  /* MIDI 27: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 3992040, 4012867, 4033774 },  /* MIDI 28: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 4229420, 4251485, 4273635 },  /* MIDI 29: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 4480914, 4504291, 4527759 },  /* MIDI 30: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 4747363, 4772130, 4796993 },  /* MIDI 31: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 5029656, 5055896, 5082237 },  /* MIDI 32: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 5328735, 5356535, 5384443 },  /* MIDI 33: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 5645598, 5675051, 5704618 },  /* MIDI 34: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+    { 5981303, 6012507, 6043833 },  /* MIDI 35: -9/0/+9 cents (amb.c:2621-2623 verbatim) */
+};
+static const uint8_t GL_SYN_DRONE_LOGW[12][3] = {
+    { 22, 22, 22 },  /* MIDI 24: ceil-log2 edge widths (exact mini-BLEP) */
+    { 22, 22, 22 },  /* MIDI 25: ceil-log2 edge widths (exact mini-BLEP) */
+    { 22, 22, 22 },  /* MIDI 26: ceil-log2 edge widths (exact mini-BLEP) */
+    { 22, 22, 22 },  /* MIDI 27: ceil-log2 edge widths (exact mini-BLEP) */
+    { 22, 22, 22 },  /* MIDI 28: ceil-log2 edge widths (exact mini-BLEP) */
+    { 23, 23, 23 },  /* MIDI 29: ceil-log2 edge widths (exact mini-BLEP) */
+    { 23, 23, 23 },  /* MIDI 30: ceil-log2 edge widths (exact mini-BLEP) */
+    { 23, 23, 23 },  /* MIDI 31: ceil-log2 edge widths (exact mini-BLEP) */
+    { 23, 23, 23 },  /* MIDI 32: ceil-log2 edge widths (exact mini-BLEP) */
+    { 23, 23, 23 },  /* MIDI 33: ceil-log2 edge widths (exact mini-BLEP) */
+    { 23, 23, 23 },  /* MIDI 34: ceil-log2 edge widths (exact mini-BLEP) */
+    { 23, 23, 23 },  /* MIDI 35: ceil-log2 edge widths (exact mini-BLEP) */
+};
 /* ===== GL-SYNTH-TABLES END ===== */
 
 /* ---- VP wave gates (voice-parity wave, 2026-12-25) -------------------------
@@ -958,7 +986,7 @@ static uint8_t  gl_stat_first;                       /* delta-over-nothing    */
  * BTN_HOME: stop the transport and bring the boat back to the dock; docking arms an automatic session save WHEN SOMETHING CHANGED (gates still rule the write); docking also ENDS any race in progress -- an unfinished run is never stored; since the G2 progression wave the session log (distance/beats/chain/race counters) DOCKS with the boat -- fresh crossing telemetry every power-on and every dock, while the persisted records and derived gear stand (they are records, not crossing state); since S2 docking also stands the tool bench down (it edits THE groove that sounds)
  * BTN_SAVE: save the session -- arms a commit that lands at the next silence window; the SAVE lamp glows while queued and pulses ONLY when the record truly landed (GL-PERSIST block, TECHNICAL.md section 10)
  * BTN_ARP: acid-line engage (S2 sound wave -- dead-button arc #4 earned): tap toggles the resonant SVF-cascade acid line over the groove; generative masks (length/density/chord-tone/scale-offset/octave/accent/slide/mutate draws off the seed-carried stream, amb.c:1095-1176 shapes), length rides the water slot (HARBOR 12 even-lock, OPEN WATER 7 ODD -- turns against the bar by construction, REGATTA 16), flavor rides it too (Organ/Saw/Driven-Squelch), note register folds C2..B2 (amb.c:1000 shape); slide-held steps glide pitch WITHOUT a new attack; hat fires raise the accent (links always-live while engaged -- documented decision, no P_LK_HAT surface); runtime-only BY DESIGN -- engagement deliberately does NOT join the saved session (schema-v3 deferral rationale: TECHNICAL.md section 20.4)
- * BTN_SEQ: unused: step-entry sequencing stays out of the coupled-minimum proof -- the S2 bench (EDIT) carries the contained generative verbs instead, and widening into a full sequencer surface is a future wave's decision, not this one's
+ * BTN_SEQ: drone-bed engage (S3 sound wave -- dead-button arc #5 earned): tap toggles the sustained three-saw drone bed under the groove -- detuned saws a few cents apart plus a sub-octave sine through two cascaded low-passes (the first resonant), the filter envelope breathing every 4 bars, a slow 16-bar LFO swimming the cutoff, the kick opening the filter on every hit (links always-live while engaged -- documented decision, no P_LINKS surface); the note rides the water slot's harmonic root folded down an octave into the C1..B1 register, flavor riding the slot (Warm/Saws/Grit); step-entry sequencing ITSELF stays out of the coupled-minimum proof -- the S2 bench (EDIT) carries the contained generative verbs instead, and widening into a full sequencer surface is a future wave's decision, not this one's; runtime-only BY DESIGN -- engagement deliberately does NOT join the saved session (schema-v3 deferral rationale: TECHNICAL.md section 20.5)
  * BTN_PLAY: transport start/stop (kit clock_toggle); stopping a LIVE race voids it at once
  * BTN_REC: arm/disarm the race clock (G1): on REGATTA, one tap = one attempt -- a countdown of at least three beats that ALWAYS starts on a bar edge, four bars of racing under the density-fed regatta law, then a bar-aligned finish; a complete run becomes a ghost boat (schema v2) and arms the gated save chain; a retap or a stop voids an unfinished run (never stored) and the armed intent dies with it -- a fresh attempt taps REC again; since S2 arming is REFUSED while the tool bench holds an edit (the record economy runs on registered grooves -- empty the bench first)
  * ENC_SELECT: palette cycle (three water skins, owner-brandable later; the chosen skin joins the saved session)
@@ -1467,6 +1495,198 @@ static uint32_t gl_ar = GL_SYN_AR_SEED;    /* mask stream (tick-domain only)  */
         for (uint8_t _st = 0u; _st < 16u; _st++) GL_AC_ROLL(_st);         \
     } while (0)
 
+/* ---- DRONE BED state (stage 3; amb.c:914-933 bass struct + render_bass
+ * 2601-2724 mirror, integer Q-format re-expression). THREE detuned saws
+ * (-9/0/+9 cents, ratios VERBATIM amb.c:2621-2623 via GL_SYN_DRONE_INC) +
+ * a sub-octave sine (sp advances at i1/2, amb.c:2694) through TWO cascaded
+ * TPT low-passes -- the FIRST resonant (GL_SYN_SVF_DRONE stage1 k=1.0, the
+ * amb.c:928 static-init reso_k; the P_DR_RES-derived 0.879 variant is a
+ * documented exclusion, no Reso surface here) -- then the light drive
+ * (POST-cascade per amb.c:2712, UNLIKE the acid's between-stages squelch:
+ * shared resident soft-knee curve, own gains). Envelope: linear attack over
+ * de_atk_s(25)=0.0447 s (amb.c:166,3253-3257), exponential decay
+ * de_dec_s(55)=1.1926 s (amb.c:167,3259), retriggered every 4 bars
+ * (AUTHORED from TRIG_BARS {0,1,2,4,8,0}, amb.c:1408-1430 -- GLISER carries
+ * no chord engine, so the per-chord trigger folds onto the bar tide) and on
+ * regrow. Note = the slot's harmonic anchor folded DOWN an octave into the
+ * C1..B1 register home (anchors 38/36/40 -> 26/24/28, all inside the
+ * GL_SYN_DRONE_INC window), glided at the studied 0.6 s time constant
+ * (GLIDE_K, amb.c:929 + 2616). Kick opens the filter: lk envelope set on
+ * every kick hit (amb.c:1362 vel-capture shape, vel AUTHORED 0.9), decaying
+ * exp(-n/(tau*SR)) tau=0.10 s (amb.c:3235 with P_LK_KICK=50 -> ak=0.5),
+ * pushing the cutoff up to +2.0 octaves (amb.c:2633 with the same 0.5).
+ * LFO: DEFAULT 16-BAR sine on the cutoff (directive; ladder
+ * LFO_RATE_BEATS{1..128} amb.c:144, index 6 = 64 beats; lfo_step law
+ * amb.c:752 re-expressed as a per-block refetched Q32 increment, the
+ * gl_lfo_inc culture). P_BASSOCT +/-3, the other LFO shapes/targets, the
+ * duck/motion/brk/arcm cutoff couplings, bass_vol/lv (AUTHORED 1.0) and the
+ * Reese/Hoover +-24c pair, Pulse width-wander, FM/Metal sine_any+mph,
+ * Square, Fifths and Sync slave-reset oscillators are DELIBERATELY UNUSED
+ * (truthful list, TECHNICAL.md section 20.5). Engagement = BTN_SEQ
+ * (dead-button arc #5 earned), runtime-only BY DESIGN (schema v2 frozen).
+ *
+ * RAM MATH (shown before implementation, house law): the struct below is
+ * 12 (ph[3]) + 4 (sph) + 4 (note_q8) + 4 (tgt_q8) + 4 (amp) + 4 (env) +
+ * 4 (lk) + 16 (s[4]) + 4 (cb/flavor/on/env_up packed) + 4 (lfo_ph) = 60 B;
+ * plus gl_drone_on/glp_sel_seen/glp_tb16/glp_drun_seen = 4 B of globals and
+ * the per-block lfo increment refetch (register). Prior RAM .data+.bss
+ * 19184 -> EXPECTED ~19248 (+64 B incl. alignment padding); POOL stays FLAT
+ * 43008 (nothing allocates from the pool); tables are CONST (flash/carve
+ * side, measured at the device gate). ZERO new AG_RESIDENT marks: everything
+ * expands inline in the render/tick/quiet-word/panel paths -- the residency
+ * SET stays 17/17.
+ * GL_KIT_ADEC24 / acid-edec precedent -- accumulating quantities, exact long
+ * tails): the Q24 filter-envelope decay AND the Q24 kick-link decay (chip-law
+ * declared-site total grows 10 -> 12, disclosed in the PR + suite pin); every
+ * other product is int32-proven in the bound chain below. */
+typedef struct {
+    uint32_t ph[3];     /* the three detuned saw phases, Q32 turns          */
+    uint32_t sph;       /* sub-octave sine phase, Q32 (advances at i1/2)    */
+    int32_t  note_q8;   /* current glide note, Q8 semitones (absolute)      */
+    int32_t  tgt_q8;    /* target note, Q8 semitones                        */
+    int32_t  amp;       /* Q15 amplitude envelope                           */
+    int32_t  env;       /* Q15 filter envelope (0..32767 = 0..1)            */
+    int32_t  lk;        /* Q15 kick-link envelope                           */
+    int32_t  s[4];      /* two TPT SVF states, stages 1 and 2               */
+    uint8_t  cb;        /* cutoff bucket 0..31 (refreshed every 32 samples) */
+    uint8_t  flavor;    /* row into GL_SYN_DRONE_FLAVOR                     */
+    uint8_t  on;        /* voice active                                     */
+    uint8_t  env_up;    /* envelope attacking                               */
+    uint32_t lfo_ph;    /* LFO phase, Q32 (per-sample advance)              */
+} gl_drone_t;
+static gl_drone_t gl_drone;
+static volatile uint8_t gl_drone_on = 0;  /* BTN_SEQ engage (dead-button arc
+                                          * #5 earned; main-loop write, ISR
+                                          * read -- same culture as gl_acid_on;
+                                          * runtime-only BY DESIGN)          */
+static uint8_t glp_sel_seen = 255u;       /* regrow sentinel (slot/engage)   */
+static uint8_t glp_tb16;                  /* sixteenth tide for the 4-bar
+                                          * envelope retrigger (tick domain) */
+static uint8_t glp_drun_seen;             /* transport-rise sentinel: the bed
+                                          * re-grows when the clock comes back
+                                          * up (stop kills it through the
+                                          * exact-zero arrival; a dead bed
+                                          * must NOT stay dead across a
+                                          * restart -- event-culture parity
+                                          * with the kick engine)          */
+static uint32_t glp_lfo_inc;              /* per-sample LFO step, refetched
+                                          * per block from clk_tempo (the
+                                          * gl_lfo_inc culture; multiply-only,
+                                          * no 64-bit division)              */
+
+/* Flavour rows: the DRONE_SOUND subset (amb.c:635-648) that fits RAM/CPU,
+ * quantised OFFLINE-EXACT (scratch/synconsts2.py, Decimal ROUND_HALF_UP;
+ * drift-guarded in the app suite). Fields: saw/sub levels Q15, drive gain
+ * Q12 (= q12(1.4 x DS->drive, amb.c:2608 dest!=3 branch)), level g Q15
+ * (= q15(0.36 x DS->g / min(1+0.15x(drive-1),1.3), amb.c:2611 with
+ * bass_vol/lv AUTHORED 1.0 -- no surfaces), cutoff offset Q4 octaves, osc
+ * kind (0 = triple-saw+sub default path amb.c:2695-2697, 1 = DO_SINE
+ * amb.c:2680-2682, 2 = DO_ORGAN drawbars amb.c:2676-2678). Verbatim
+ * numerics per row: Saws {.4,.55,1.0,0,1.0} amb.c:636; Warm {.3,.75,.8,
+ * -.4,1.0}; Grit {.45,.5,2.2,-.3,1.0}; Rumble {.12,1.0,2.6,-1.0,.95}
+ * amb.c:640; Bright {.45,.4,1.2,1.2,.85} amb.c:647; Sub {DO_SINE,.6,.5,
+ * 1.3,0,1.05} amb.c:646; Organ {DO_ORGAN,.45,.5,1.0,.6,.9} amb.c:643.
+ * gmax = 12161 (Warm) drives the bound chain below. */
+typedef struct {
+    int32_t saw_q15;
+    int32_t sub_q15;
+    int32_t drv_q12;
+    int32_t g_q15;
+    int8_t  cut_q4;
+    uint8_t osc;
+} gl_syn_drone_flavor_t;
+static const gl_syn_drone_flavor_t GL_SYN_DRONE_FLAVOR[7] = {
+    { 13107, 18022,  5734, 11796,   0, 0 },  /* Saws  (default triple)      */
+    {  9830, 24576,  4588, 12161,  -6, 0 },  /* Warm                                */
+    { 14746, 16384, 12616,  9997,  -5, 0 },  /* Grit                              */
+    {  3932, 32768, 14909,  9038, -16, 0 },  /* Rumble (techno sub)                */
+    { 14746, 13107,  6881,  9735,  19, 0 },  /* Bright (filter open)               */
+    { 19661, 16384,  7455, 11853,   0, 1 },  /* Sub    (DO_SINE)                   */
+    { 14746, 16384,  5734, 10617,  10, 2 },  /* Organ  (DO_ORGAN drawbars)         */
+};
+/* Slot -> flavour (musical naming): HARBOR's round wake gets Warm, OPEN
+ * WATER's rolling groove the classic Saws triple, REGATTA's industrial race
+ * the driven Grit. Rows 3..6 (Rumble/Bright/Sub/Organ) ride as the studied
+ * subset for future tier acts -- documented, not silently dropped. */
+static const uint8_t GL_SYN_SLOT_DRONE_FLAVOR[3] = { 1u, 0u, 2u };
+
+/* Constants -- every one OFFLINE-EXACT (scratch/synconsts2.py; the suite
+ * mirrors each derivation):
+ *  DRONE_ATK_CHUNK_Q15 532   linear env attack step per 32-sample chunk:
+ *                            round(32767 x 32 / (de_atk_s(25) x SR)),
+ *                            de_atk_s(v)=0.01x2^(v x 0.0864) (amb.c:166),
+ *                            v=25 default (amb.c:36) -> 0.0447 s
+ *  DRONE_EDEC_Q24      16706927  per-32-chunk decay multiplier:
+ *                            round(2^24 x exp(-6.9 x 32 / (de_dec_s(55) x
+ *                            SR))), de_dec_s(v)=0.05x2^(v x 0.0832)
+ *                            (amb.c:167), v=55 default -> 1.1926 s; the
+ *                            -6.9x n law is amb.c:3259 verbatim
+ *  DRONE_GLIDE_Q24     634   note-glide coefficient: round(2^24 x GLIDE_K),
+ *                            GLIDE_K = 1/(0.6 x EN_SR) (amb.c:929); the
+ *                            per-sample approach note_q8 += ((tgt-note) x
+ *                            634)>>24 mirrors amb.c:2616 (min(n x K,1)
+ *                            folds to the per-sample limit; |delta| <=
+ *                            48x256 x 634 = 7.8e6 << 2^31)
+ *  DRONE_AMPK_Q24      12681 / DRONE_RELP_Q24 1268  amplitude edges:
+ *                            round(2^24 x 1/(tau x SR)) with tau 0.03 s
+ *                            attack / 0.3 s release -- the STUDIED
+ *                            RESPONSIVE branches (bass.play / P_DR_MAN,
+ *                            amb.c:2611) authored for the button engage;
+ *                            the generative 2.0/4.0 s swells belong to the
+ *                            piece-driven context GLISER lacks (and would
+ *                            strand the quiet word for ~25 s)
+ *  DRONE_LKVEL_Q15     29491 kick-link capture level: q15(0.9) AUTHORED
+ *                            (GLISER cells carry no velocity dimension)
+ *  DRONE_LKEDEC_Q24    16655917  per-32-chunk link decay: round(2^24 x
+ *                            exp(-32/(tau x SR))), tau = 0.04+0.12 x 0.5
+ *                            = 0.10 s (amb.c:3235, P_LK_KICK=50 -> ak=0.5
+ *                            -- the law carries NO -6.9 factor, unlike the
+ *                            filter envelope)
+ *  DRONE_LKPUSH_Q4     32   cutoff push per unit link: 2.0 octaves x 16
+ *                            (amb.c:2633: 4.0 x P_LK_KICK(0.5) x lk)
+ *  DRONE_CUTBASE_Q4    30   base cutoff: (P_DR_CUT 45 x 0.075 - 1.5) x 16
+ *                            (amb.c:34 + 2630) = 1.875 octaves
+ *  DRONE_DEAMT_Q4      22   envelope amount: 4 x P_DE_AMT(35 -> 0.35) x
+ *                            env x 16 (amb.c:36 + 2631) = 1.4 x env
+ *  DRONE_LFODEPTH_Q4   22   LFO cutoff depth: 2.5 x P_DL_DEPTH(55 -> 0.55)
+ *                            x 16 (amb.c:38 + 2631 dest==0) = 1.375 oct
+ *  DRONE_TBARS16       64   envelope retrigger tide: 4 bars x 16
+ *                            sixteenths (AUTHORED TRIG_BARS entry)
+ *  DRONE_LVLMUL_Q15    5000 bus level PROVISIONAL pending the measured
+ *                            walk vs hyp-renders/build.wav (same culture
+ *                            as GL_SYN_ACID_LVL); bound-chain step 5 */
+#define GL_SYN_DRONE_ATK_CHUNK_Q15 532
+#define GL_SYN_DRONE_EDEC_Q24      16706927
+#define GL_SYN_DRONE_GLIDE_Q24     634
+#define GL_SYN_DRONE_AMPK_Q24      12681
+#define GL_SYN_DRONE_RELP_Q24      1268
+#define GL_SYN_DRONE_LKVEL_Q15     29491
+#define GL_SYN_DRONE_LKEDEC_Q24    16655917
+#define GL_SYN_DRONE_LKPUSH_Q4     32
+#define GL_SYN_DRONE_CUTBASE_Q4    30
+#define GL_SYN_DRONE_DEAMT_Q4      22
+#define GL_SYN_DRONE_LFODEPTH_Q4   22
+#define GL_SYN_DRONE_TBARS16       64u
+#define GL_SYN_DRONE_LVL           5000
+/* LFO increment constant: per-sample Q32 phase step = clk_tempo x K >> 16
+ * with K = round-half-up(2^48 / (661500 x 4 x 64)) -- cycle = 64 beats =
+ * 256 sixteenths = sl x 4 x LFO_RATE_BEATS[6] samples (amb.c:752 + 144),
+ * sl = 661500/bpm samples per sixteenth. Multiply-only per block (the
+ * gl_lfo_inc culture); drift-guarded in the suite. */
+#define GL_SYN_DRONE_LFOINC_K      1662149u
+/* BOUND CHAIN (proven in the suite's StageThreeDroneLaw, every intermediate
+ * < 2^31): oscillator raw <= 3 saws x 1.25 FS overshoot x saw_max(0.45 ->
+ * 14746) + sub x 1.0 FS x sub_max(1.0 -> 32768) = Grit worst 2.1875 FS =
+ * 71682 q15 -> prescale >>2 (<= 17921) -> TPT states clamped +-32767 ->
+ * largest real coefficient 32663 x 32767 = 1.07e9 and 10617 x (17921+
+ * 32767) = 5.4e8, both < 2^31 -> stage-2 output clamped +-32767 -> drive
+ * knee asymptote +-20480 caps the ring BEFORE the level (amb.c:2712 tanh
+ * concept, resident curve ORIGINAL) -> x g_q15 (gmax 12161): 20480 x
+ * 12161 >> 15 = 7600 -> x amp (unity): <= 7600 -> x DRONE_LVL 5000 >> 15
+ * = 1159 contribution ceiling; the shipped ledger becomes 22393 + 1159 =
+ * 23552 pre-trim, x GL_MIX_GAIN 0.5 => OUT 11776 < 32767 EXACT (24000
+ * planning band held; VpHeadroomLedger mirror pin updated). */
+
 #endif /* GL_VP_SYNTH */
 
 AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
@@ -1785,6 +2005,227 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
             }
         }
 #endif
+#if GL_VP_SYNTH
+        {   /* ---- DRONE BED voice (stage 3; per-sample render body of
+             * amb.c:2601-2724 render_bass, integer Q-format re-expression).
+             * Placed AFTER the acid line and BEFORE the VP post-sum GMIX
+             * trim so the proven x0.5 unity trim covers it: shipped ledger
+             * becomes 22393 + <=1159 drone = 23552 pre-trim; x0.5 => OUT
+             * 11776 < 32767 EXACT (VpHeadroomLedger mirror, suite -- drone
+             * term included, 24000 planning band held). Rides under NO duck
+             * (the duck/motion/brk/arcm cutoff couplings are documented
+             * exclusions; the kick's role here is the FILTER-OPEN link,
+             * amb.c:2633+3235, adopted). Zero new resident symbols:
+             * everything expands inline here; the TWO new int64 sites are
+             * the Q24 envelope decay + Q24 kick-link decay (GL_KIT_ADEC24
+             * precedent). Filter-domain protocol (bound-proven in the
+             * tunables block): oscillator <= 71682 declared (Grit worst) ->
+             * prescale >>2 (<= 17921) -> TPT SVF states clamped +-32767 ->
+             * every coef x state product < 2^31 -> stage-2 output clamped
+             * +-32767 -> drive knee asymptote +-20480 caps the ring BEFORE
+             * the level (POST-cascade per amb.c:2712, UNLIKE the acid's
+             * between-stages squelch) -> x g_q15 -> x amp -> x LVL. */
+            const uint8_t drone_run = (uint8_t)((gl_drone_on && clk_run) ? 1u : 0u);
+            if (gl_drone.on || gl_drone.amp || gl_drone.env || gl_drone.lk) {
+                const gl_syn_drone_flavor_t *D = &GL_SYN_DRONE_FLAVOR[gl_drone.flavor];
+                /* control-rate chunk (amb.c:2627 !(j&31) lesson): envelopes,
+                 * link decay, cutoff bucket + LFO-inc refetch every 32 */
+                if ((i & 31u) == 0u) {
+                    /* the filter envelope: linear attack (amb.c:3253-3257),
+                     * then exponential decay carrying the -6.9x n law
+                     * (amb.c:3259) as a Q24 per-chunk multiplier */
+                    if (gl_drone.env_up) {
+                        gl_drone.env += GL_SYN_DRONE_ATK_CHUNK_Q15;
+                        if (gl_drone.env >= 32767) {
+                            gl_drone.env = 32767;
+                            gl_drone.env_up = 0;
+                        }
+                    } else {
+                        gl_drone.env = (int32_t)(((int64_t)gl_drone.env
+                                                 * GL_SYN_DRONE_EDEC_Q24) >> 24);
+                    }
+                    /* the kick-link envelope: exp(-n/(tau x SR)) per chunk
+                     * (amb.c:3235, tau 0.10 s authored) -- NO -6.9 factor */
+                    if (gl_drone.lk)
+                        gl_drone.lk = (int32_t)(((int64_t)gl_drone.lk
+                                                 * GL_SYN_DRONE_LKEDEC_Q24) >> 24);
+                    /* LFO: per-sample Q32 sine phase, increment refetched
+                     * from the kit tempo (the gl_lfo_inc culture; cycle =
+                     * 64 beats = 16 bars, LFO_RATE_BEATS[6] amb.c:144) */
+                    glp_lfo_inc = (clk_tempo * GL_SYN_DRONE_LFOINC_K) >> 16;
+                    /* the cutoff expression (amb.c:2629-2633 minus the
+                     * excluded couplings), in Q4 octaves: base + flavour
+                     * offset + LFO depth + envelope amount + link push;
+                     * bucket = (16 log2(fc/45)) >> 2 via the LOG2F table */
+                    {
+                        int32_t nv = (gl_drone.note_q8 + 128) >> 8;
+                        if (nv < 24) nv = 24; else if (nv > 35) nv = 35;
+                        int32_t lv = (int32_t)GL_SIN[(gl_drone.lfo_ph >> 24) & 255];
+                        int32_t oc = GL_SYN_DRONE_CUTBASE_Q4 + D->cut_q4
+                                   + ((GL_SYN_DRONE_LFODEPTH_Q4 * lv) >> 15)
+                                   + ((GL_SYN_DRONE_DEAMT_Q4 * gl_drone.env) >> 15)
+                                   + ((GL_SYN_DRONE_LKPUSH_Q4 * gl_drone.lk) >> 15);
+                        int32_t q = (int32_t)GL_SYN_LOG2F_Q4[nv - 24] - 88 + 16 + oc;
+                        int32_t bk = q >> 2;
+                        if (bk < 0) bk = 0; else if (bk > 31) bk = 31;
+                        gl_drone.cb = (uint8_t)bk;
+                    }
+                }
+                const int32_t *r1 = &GL_SYN_SVF_DRONE[gl_drone.cb][0];
+                const int32_t *r2 = &GL_SYN_SVF_DRONE[gl_drone.cb][4];
+                /* --- the note glides at the studied 0.6 s time constant
+                 * (amb.c:929 GLIDE_K + 2616; per-sample limit of the
+                 * min(n x K, 1) law; |delta| x 634 <= 7.8e6 << 2^31) */
+                gl_drone.note_q8 += ((gl_drone.tgt_q8 - gl_drone.note_q8)
+                                     * GL_SYN_DRONE_GLIDE_Q24) >> 24;
+                int32_t nv = (gl_drone.note_q8 + 128) >> 8;
+                if (nv < 24) nv = 24; else if (nv > 35) nv = 35;
+                uint8_t row = (uint8_t)(nv - 24);
+                /* --- oscillator (subset of the studied DO_* family;
+                 * integer shift/table-read only; bounds proven above) */
+                int32_t ox;
+                switch (D->osc) {
+                case 1: {                       /* DO_SINE (amb.c:2680-2682):
+                         * (sine(p1) + 0.15 sine(2 p1)) x dsaw x 1.8 */
+                    int32_t p1 = (int32_t)gl_drone.ph[1];
+                    int32_t s1 = (int32_t)GL_SIN[(p1 >> 24) & 255];
+                    int32_t s2 = (int32_t)GL_SIN[((p1 >> 23) & 255)];
+                    int32_t core = s1 + ((s2 * 4915) >> 15);   /* 0.15 Q15 */
+                    ox = ((core * D->saw_q15) >> 15);
+                    ox = (ox * 58982) >> 15;                   /* 1.8 Q15  */
+                    break;
+                }
+                case 2: {                       /* DO_ORGAN (amb.c:2676-2678):
+                         * drawbars 1, 1/2, 1/3, 1/5 x dsaw x 1.5 */
+                    int32_t p1 = (int32_t)gl_drone.ph[1];
+                    int32_t core = (int32_t)GL_SIN[(p1 >> 24) & 255]
+                                 + (((int32_t)GL_SIN[((p1 >> 23) & 255)] * 16384) >> 15)
+                                 + (((int32_t)GL_SIN[(((p1 * 3u) >> 24) & 255)] * 10813) >> 15)
+                                 + (((int32_t)GL_SIN[(((p1 * 4u) >> 24) & 255)] * 6554) >> 15);
+                    ox = ((core * D->saw_q15) >> 15);
+                    ox = (ox * 49152) >> 15;                   /* 1.5 Q15  */
+                    break;
+                }
+                default: {                      /* the default path (amb.c:
+                         * 2695-2697): THREE BLEP-corrected saws a few cents
+                         * apart + the sub-octave sine. Integer mini-BLEP:
+                         * amb.c:902-913's x = t/dt re-expressed as a shift
+                         * over the W = 2^LOGW >= inc edge zone (the studied
+                         * polynomials mirrored VERBATIM; the zone stretch is
+                         * the documented deviation, gen_synth_tables.py) */
+                    int32_t y0, y1, y2;
+                    uint32_t p0 = gl_drone.ph[0], p1 = gl_drone.ph[1],
+                             p2 = gl_drone.ph[2];
+                    uint32_t w0 = 1u << GL_SYN_DRONE_LOGW[row][0];
+                    uint32_t w1 = 1u << GL_SYN_DRONE_LOGW[row][1];
+                    uint32_t w2 = 1u << GL_SYN_DRONE_LOGW[row][2];
+                    y0 = (int32_t)(p0 >> 16) - 32768;
+                    y1 = (int32_t)(p1 >> 16) - 32768;
+                    y2 = (int32_t)(p2 >> 16) - 32768;
+                    if (p0 < w0) {
+                        int32_t x = (int32_t)(p0 >> (GL_SYN_DRONE_LOGW[row][0] - 15));
+                        y0 -= (x << 1) - ((x * x) >> 15) - 32768;
+                    } else if (p0 >= 0xFFFFFFFFu - (w0 - 1u)) {
+                        int32_t x = -((int32_t)((0xFFFFFFFFu - p0)
+                                         >> (GL_SYN_DRONE_LOGW[row][0] - 15)));
+                        y0 -= ((x * x) >> 15) + (x << 1) + 32768;
+                    }
+                    if (p1 < w1) {
+                        int32_t x = (int32_t)(p1 >> (GL_SYN_DRONE_LOGW[row][1] - 15));
+                        y1 -= (x << 1) - ((x * x) >> 15) - 32768;
+                    } else if (p1 >= 0xFFFFFFFFu - (w1 - 1u)) {
+                        int32_t x = -((int32_t)((0xFFFFFFFFu - p1)
+                                         >> (GL_SYN_DRONE_LOGW[row][1] - 15)));
+                        y1 -= ((x * x) >> 15) + (x << 1) + 32768;
+                    }
+                    if (p2 < w2) {
+                        int32_t x = (int32_t)(p2 >> (GL_SYN_DRONE_LOGW[row][2] - 15));
+                        y2 -= (x << 1) - ((x * x) >> 15) - 32768;
+                    } else if (p2 >= 0xFFFFFFFFu - (w2 - 1u)) {
+                        int32_t x = -((int32_t)((0xFFFFFFFFu - p2)
+                                         >> (GL_SYN_DRONE_LOGW[row][2] - 15)));
+                        y2 -= ((x * x) >> 15) + (x << 1) + 32768;
+                    }
+                    ox = (((y0 + y1 + y2) * D->saw_q15) >> 15);
+                    break;
+                }
+                }
+                /* phase advance happens for EVERY flavour (amb.c:2692-2700
+                 * advances p0/p1/p2/sp unconditionally after the switch);
+                 * Q32 wraparound IS the mod-1 turn (no clamp branches).
+                 * The sub runs at HALF the centre increment (amb.c:2694
+                 * sp += i1 x 0.5; the >>1 truncation drifts <= 2^-32
+                 * turns/sample -- inaudible, documented). The LFO phase
+                 * advances per sample between the control-rate refetches. */
+                gl_drone.ph[0] += GL_SYN_DRONE_INC[row][0];
+                gl_drone.ph[1] += GL_SYN_DRONE_INC[row][1];
+                gl_drone.ph[2] += GL_SYN_DRONE_INC[row][2];
+                gl_drone.sph += GL_SYN_DRONE_INC[row][1] >> 1;
+                gl_drone.lfo_ph += glp_lfo_inc;
+                /* the sub-octave sine rides EVERY flavour (amb.c:2694) */
+                ox += ((int32_t)GL_SIN[(gl_drone.sph >> 24) & 255]
+                       * D->sub_q15) >> 15;
+                /* --- TPT SVF stage 1 (Zavalishin, amb.c:775-781 mirror;
+                 * the FIRST stage is the resonant one, k=1.0 table side) */
+                int32_t xp = ox >> 2;             /* prescale into filter domain */
+                int32_t v3 = xp - gl_drone.s[1];
+                int32_t v1 = ((r1[0] * gl_drone.s[0]) >> 15) + ((r1[1] * v3) >> 15);
+                int32_t v2 = gl_drone.s[1] + ((r1[1] * gl_drone.s[0]) >> 15)
+                           + ((r1[2] * v3) >> 15);
+                int32_t n0 = (v1 << 1) - gl_drone.s[0];
+                int32_t n1 = (v2 << 1) - gl_drone.s[1];
+                if (n0 > 32767) n0 = 32767; else if (n0 < -32768) n0 = -32768;
+                if (n1 > 32767) n1 = 32767; else if (n1 < -32768) n1 = -32768;
+                gl_drone.s[0] = n0; gl_drone.s[1] = n1;
+                /* --- TPT SVF stage 2 (fc x 1.3, k = 1.4 table side,
+                 * amb.c:2635) */
+                v3 = v2 - gl_drone.s[3];
+                v1 = ((r2[0] * gl_drone.s[2]) >> 15) + ((r2[1] * v3) >> 15);
+                v2 = gl_drone.s[3] + ((r2[1] * gl_drone.s[2]) >> 15)
+                   + ((r2[2] * v3) >> 15);
+                n0 = (v1 << 1) - gl_drone.s[2];
+                n1 = (v2 << 1) - gl_drone.s[3];
+                if (n0 > 32767) n0 = 32767; else if (n0 < -32768) n0 = -32768;
+                if (n1 > 32767) n1 = 32767; else if (n1 < -32768) n1 = -32768;
+                gl_drone.s[2] = n0; gl_drone.s[3] = n1;
+                /* --- output clamp (bound-chain step 4: the resonance safety
+                 * net -- proven |contribution| <= 1159 in the tunables block) */
+                if (v2 > 32767) v2 = 32767; else if (v2 < -32768) v2 = -32768;
+                /* --- the light drive POST-cascade (amb.c:2712 tanh CONCEPT
+                 * studied, resident soft-knee curve ORIGINAL -- the kick's
+                 * own curve, shared shape, own gains), then amplitude edge
+                 * + level; staged so no intermediate exceeds int32 */
+                int32_t u = (v2 * D->drv_q12) >> 12;
+                int32_t aa = u < 0 ? -u : u, oo;
+                if (aa <= 12288) oo = u;
+                else {
+                    int32_t dd = aa - 12288, cc = dd - (dd >> 2);
+                    if (cc > 8192) cc = 8192;
+                    oo = u < 0 ? -(12288 + cc) : 12288 + cc;
+                }
+                int32_t t = (oo * D->g_q15) >> 15;
+                /* the amplitude edge: the STUDIED RESPONSIVE branches
+                 * (amb.c:2611 bass.play 0.03 s / P_DR_MAN 0.3 s) authored
+                 * for the button engage -- the generative 2.0/4.0 s swells
+                 * belong to the piece-driven context GLISER lacks */
+                int32_t tgt = (uint8_t)(drone_run && gl_drone.on) ? 32767 : 0;
+                gl_drone.amp += ((tgt - gl_drone.amp)
+                                 * (tgt > gl_drone.amp ? GL_SYN_DRONE_AMPK_Q24
+                                                       : GL_SYN_DRONE_RELP_Q24)) >> 24;
+                t = (t * gl_drone.amp) >> 15;
+                s += (t * GL_SYN_DRONE_LVL) >> 15;
+                /* --- exact-zero arrival (C5 culture; keeps the persistence
+                 * silence word honest -- tail RMS witnesses stay 0.0) */
+                if (tgt == 0 && gl_drone.amp < 64 && gl_drone.env < 64
+                    && gl_drone.lk < 64) {
+                    gl_drone.on = 0;
+                    gl_drone.amp = 0;
+                    gl_drone.env = 0;
+                    gl_drone.lk = 0;
+                }
+            }
+        }
+#endif
 #if GL_VP_DRUMS
         {   /* VP drum engines (citations in the state block above): kick +
              * hats ride OVER the bed and UNDER no duck; the kit crush
@@ -2094,6 +2535,17 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
                 gl_kick.krum = GL_KIT_KRUM[kit];
                 gl_kick.on = 1;
                 gl_duck_q24 = (int32_t)1 << 24;      /* sidechain hit (amb.c:1321) */
+#if GL_VP_SYNTH
+                /* the kick OPENS the drone filter (stage 3; amb.c:1362
+                 * vel-capture shape lk = max(lk, vel) -- vel AUTHORED 0.9
+                 * -> Q15 29491 since GLISER cells carry no velocity
+                 * dimension). Links always-live while the bed is engaged
+                 * AND voiced -- documented decision, no P_LINKS surface
+                 * (same culture as the acid's hat-link accents). */
+                if (gl_drone_on && gl_drone.on
+                    && gl_drone.lk < GL_SYN_DRONE_LKVEL_Q15)
+                    gl_drone.lk = GL_SYN_DRONE_LKVEL_Q15;
+#endif
             }
         }
 #else
@@ -2155,7 +2607,7 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
     {   /* ---- ACID LINE step machine (stage 2; amb.c:1141-1176 acid_step
          * mirror, TICK DOMAIN ONLY -- zero per-sample work here). Engagement
          * is BTN_ARP (dead-button arc #4 earned); runtime-only BY DESIGN
-         * (schema v2 frozen; TECHNICAL.md section 20.4). Publisher lines are
+         * (schema v2 frozen; TECHNICAL.md section 20.5). Publisher lines are
          * untouched: event counts invariant, regressions [5]/[6] byte-stable
          * by construction, and the default-DISALLOWED engage flag keeps every
          * pre-stage witness byte-identical until someone earns the line. */
@@ -2238,6 +2690,49 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
                     if (((uint8_t)(gl_ar >> 16)) < GL_SYN_MUTP)
                         GL_AC_ROLL(ms);
                 }
+            }
+        }
+    }
+#endif
+#if GL_VP_SYNTH
+    {   /* ---- DRONE BED step machine (stage 3; TICK DOMAIN ONLY -- zero
+         * per-sample work here; the render body carries the voice). The
+         * bed is NOT mask-generative: it rides the slot's harmonic root
+         * (amb.c:1051 bass_to(chord root) shape folded onto GLISER's
+         * anchor-as-root culture) and breathes on the bar tide. Engagement
+         * is BTN_SEQ (dead-button arc #5 earned); runtime-only BY DESIGN
+         * (schema v2 frozen; TECHNICAL.md section 20.4). Publisher lines
+         * untouched: event counts invariant, regressions [5]/[6]
+         * byte-stable by construction; the default-DISALLOWED engage flag
+         * keeps every pre-stage witness byte-identical until someone earns
+         * the line. */
+        if (gl_drone_on) {
+            uint8_t rise = (uint8_t)((clk_run && !glp_drun_seen) ? 1u : 0u);
+            glp_drun_seen = clk_run ? 1u : 0u;
+            if (glp_sel_seen != sel || rise) {
+                glp_sel_seen = sel;
+                gl_drone.flavor = GL_SYN_SLOT_DRONE_FLAVOR[sel];
+                /* the note: slot anchor folded DOWN one octave into the
+                 * C1..B1 home (anchors 38/36/40 -> 26/24/28, all inside
+                 * the GL_SYN_DRONE_INC window); Q8 semitones absolute */
+                gl_drone.tgt_q8 = (int32_t)(GL_SYN_SLOT_ANCHOR[sel] - 12) * 256;
+                if (!gl_drone.on) {
+                    /* fresh grow: snap the note (amb.c:2104 bass.note =
+                     * bass.target on a new press) and breathe the envelope
+                     * in (amb.c:1091 env_up = 1 on each chord -- the
+                     * chord-fold trigger) */
+                    gl_drone.on = 1;
+                    gl_drone.note_q8 = gl_drone.tgt_q8;
+                }
+                gl_drone.env_up = 1;
+                glp_tb16 = 0;
+            } else if (++glp_tb16 >= GL_SYN_DRONE_TBARS16) {
+                /* the bar-tide retrigger: every 4 bars (AUTHORED TRIG_BARS
+                 * entry -- amb.c:1408-1430 folds the per-chord trigger onto
+                 * the bar clock because GLISER carries no chord engine) */
+                glp_tb16 = 0;
+                if (gl_drone.on)
+                    gl_drone.env_up = 1;
             }
         }
     }
@@ -2713,6 +3208,17 @@ static int gl_quiet(void)
          * countdown; amp_t catches the release edge mid-slew. */
         const volatile gl_acid_t *a = &gl_acid;
         if (a->on || a->amp || a->amp_t || a->env || a->gate_left) return 0;
+        {   /* S3 sound wave: the drone bed is a SUSTAINED source too (its
+             * envelope tails, the kick-link tail and the glide cursor all
+             * outlive any single sample), so it JOINS the quiet discipline
+             * exactly like the acid line above -- the engine's word must
+             * include it or the silence-gated writer could confirm while a
+             * bar-tide retrigger still rings. Aligned loads, same
+             * volatile-cast premise (RULES.md:38): fresh loads every poll,
+             * resident struct untouched, zero carve/residency impact. */
+            const volatile gl_drone_t *d = &gl_drone;
+            if (d->on || d->amp || d->env || d->lk) return 0;
+        }
     }
 #endif
     return 1;
@@ -3949,6 +4455,31 @@ static void gl_panel(void)
 #else
     /* GLISER_NOSYNTH control build: the synth engine (and its engage state)
      * is compiled out, so ARP reverts to its pre-S2 do-nothing behaviour --
+     * exactly the attribution control the pattern demands. */
+#endif
+#if GL_VP_SYNTH
+    if (pressed & (1u << BTN_SEQ)) {
+        /* S3 sound wave: drone-bed engage/disengage -- dead-button arc #5
+         * earned (the sequencer surface was ALWAYS going to belong to a
+         * sustained voice engine; this wave the bed arrived, and step-entry
+         * sequencing itself stays out -- the bench carries the contained
+         * generative verbs instead). Main-loop write, ISR read (volatile;
+         * same culture as gl_acid_on). Disengage releases through the
+         * amplitude edge (never a hard cut); re-engage forces a fresh
+         * regrow (sentinel) so the bed re-roots on the CURRENT slot and
+         * breathes in. Runtime-only BY DESIGN: NO gl_mark_sess() -- schema
+         * v2 stays frozen (same deferral verdict culture as S1 LFO / S2
+         * bench / S2 acid; TECHNICAL.md section 20.5). Feedback is the
+         * audible bed + these traces -- zero rendered wording (LAW #8). */
+        gl_drone_on ^= 1u;
+        glp_sel_seen = 255u;                 /* force a fresh regrow either way */
+#ifdef GLISER_DBG
+        fprintf(stderr, "DBG DRONE %s\n", gl_drone_on ? "on" : "off");
+#endif
+    }
+#else
+    /* GLISER_NOSYNTH control build: the synth engine (and its engage state)
+     * is compiled out, so SEQ reverts to its pre-S3 do-nothing behaviour --
      * exactly the attribution control the pattern demands. */
 #endif
     if (pressed & (1u << BTN_EDIT)) {

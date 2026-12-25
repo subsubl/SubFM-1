@@ -149,6 +149,31 @@ Per-item posture additions (stage 1C -- owner-ear correction package):
 | Kick register law (parity cells authored at MIDI 33/A1) | ADAPTED numeric law (formula studied; value derived for GLISER's root framing, documented old->new placement) | amb.c:1300 kick_note() |
 | Rumble summed UNSATURATED into the body (intermediate clamp removed); saturation only in drive | CODE-FOLLOWING correction (studied architecture has no intermediate clamp) | amb.c:3085-3093 vs 3095 |
 | Gain-trim normalization constants (4x Q15 downward-only) | ORIGINAL measured values (house trim history; no borrowed numerics) | n/a -- measurement walk, artifacts README |
+
+Per-item posture additions (stage 2 -- acid line, S2 sound wave):
+| Item | Posture | Source citation |
+|---|---|---|
+| ACID_SOUND flavor numerics subset (Organ/Saw/Driven-Squelch rows: levels, sweep amounts, gate fractions) | COPIED VERBATIM (numeric identity table under GPL-3.0<->GPL-3.0; credits line above governs) | fm1-HYP1@825bf72 app/dsp/amb.c:653-666 |
+| Generative mask laws (LENGTH/DENSITY/gate/scale-offset/octave/accent/slide/MUTATE probabilities + step-0 bias) | ADAPTED numeric laws (probabilities studied verbatim; folded onto GLISER's slot/anchor/seal culture) | amb.c:1095-1176 |
+| acid_note register fold C2..B2 | ADAPTED numeric law | amb.c:997-1004 |
+| Resonance k1 = 1.45 - 1.38 x res | COPIED VERBATIM (numeric law) | amb.c:2735 |
+| Envelope decay midpoint law 0.06 x 2^(v x 0.05) + the -6.9x n decay carrier | COPIED VERBATIM (numeric law; v AUTHORED 50 of the studied default 40, no surface -- documented) | amb.c:1149, 1158 |
+| Hat-link accent ADD-to-accent behavior | ADAPTED (links always-live while engaged; no P_LK_HAT surface) | amb.c:1362 shape |
+
+Per-item posture additions (stage 3 -- drone bed, S3 sound wave):
+| Item | Posture | Source citation |
+|---|---|---|
+| DRONE_SOUND flavor numerics subset (Saws/Warm/Grit/Rumble/Bright/Sub/Organ rows) | COPIED VERBATIM (numeric identity table under GPL-3.0<->GPL-3.0) | fm1-HYP1@825bf72 app/dsp/amb.c:635-648 |
+| Detune ratios 0.99481 / 1.0 / 1.00521 (-9/0/+9 cents triple-saw) | COPIED VERBATIM (Reese/Hoover wider +-24c pair studied, NOT shipped -- truthful exclusion) | amb.c:2621-2623 |
+| blep_saw edge-correction polynomials (integer mini-BLEP re-expression; W = 2^ceil(log2 inc) shift replaces t/dt; zone-stretch deviation DOCUMENTED) | ADAPTED algorithm, polynomials mirrored VERBATIM, re-expression ORIGINAL integer | amb.c:902-913 |
+| Two-cascade TPT SVF (FIRST resonant k=reso_k default 1.0; stage 2 fc x 1.3, k=1.4) | ADAPTED algorithm (Zavalishin/TPT topology studied; ORIGINAL integer re-expression + offline-exact Q15 tables) | amb.c:766-784, 2634-2635, 917 |
+| Filter-envelope laws de_atk_s(v)=0.01x2^(v x 0.0864) / de_dec_s(v)=0.05x2^(v x 0.0832) + the -6.9x n exponential-decay carrier | COPIED VERBATIM (numeric laws; v defaults AUTHORED 25/55, no surfaces) | amb.c:166-167, 3253-3259 |
+| Note glide time constant 0.6 s (GLIDE_K = 1/(0.6 x SR)) | COPIED VERBATIM (numeric law) | amb.c:929, 2616 |
+| Kick->drone-filter-open link (capture shape + push law 4 x P_LK_KICK x lk + exp decay tau = 0.04+0.12 x ak) | ADAPTED (vel AUTHORED 0.9 -- GLISER cells carry no velocity dimension; links always-live while engaged, no P_LINKS surface) | amb.c:1362, 2633, 3235 |
+| LFO 16-bar sine on cutoff (LFO_RATE_BEATS[6]=64; depth 2.5 x P_DL_DEPTH) | ADAPTED numeric law (rate index + depth law studied; single default destination shipped) | amb.c:144, 748-768, 38 |
+| Envelope retrigger tide (TRIG_BARS entry 4 bars folded onto the bar clock -- GLISER carries no chord engine) | ADAPTED (per-chord trigger collapsed to bar tide; AUTHORED entry from the studied ladder {0,1,2,4,8,0}) | amb.c:1408-1430 |
+| Bass register fold: slot anchors DOWN one octave at render time (38/36/40 -> 26/24/28) | ADAPTED (bass_to(chord-root) culture re-expressed over GLISER's anchor-as-root tables) | amb.c:1051 |
+| Amplitude edges (responsive branches 0.03 s attack / 0.3 s release AUTHORED for the button engage; generative 2.0/4.0 s swells excluded -- piece-driven context GLISER lacks) | ADAPTED numeric law (both branches studied; selection documented) | amb.c:2611 |
 Study-only (concepts never code, law #3 unchanged): DT/KRSG/NR/GrooveOS/
 KICK-RUNNER lineages. LICENSE notices preserved per copied item per GPL-3.0
 §4; corresponding source = this repository at the merge commit.

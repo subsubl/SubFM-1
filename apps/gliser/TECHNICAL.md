@@ -135,13 +135,15 @@ FILL / RESET) over a RAM working copy of the sounding groove; it refuses while
 the race clock is armed or live, and any groove change stands it down. KNOB 3
 gained DOCUMENTED dual-context behaviour of the same kind (its slot-select job
 unchanged; each slot's shelf of authored takes rides above it, evolved by the
-activity-derived tide and gated by the earned gear bit). Intentionally unused
-(each with reason in the block): ARP, SEQ -- no arpeggiator, no step-entry
-sequencer editing (the contained generative verbs live on EDIT instead;
-widening into a full sequencer surface is a future wave's decision);
-audio-take recording remains out of scope (the G1 REC job is the race clock,
-documented here so a future recorder wave knows the surface is spoken for
-either way).
+activity-derived tide and gated by the earned gear bit). **ARP is mapped since
+the S2 sound wave** (§20.4): it earned dead-button arc #4 -- the resonant-SVF
+acid line. **SEQ is mapped since the S3 sound wave** (§20.5): it earned
+dead-button arc #5 -- the sustained drone bed. NO buttons remain
+deliberately-unused; step-entry sequencing ITSELF is still out (the contained
+generative verbs live on EDIT instead; widening into a full sequencer surface
+is a future wave's decision); audio-take recording remains out of scope (the
+G1 REC job is the race clock, documented here so a future recorder wave knows
+the surface is spoken for either way).
 HOME doubles as a secondary save trigger: docking arms an automatic commit
 WHEN SOMETHING CHANGED (gates still rule the write; §10) and ends any race in
 progress (§14). MIDI-IN CC / pitch-bend: excluded this wave (documented
@@ -198,8 +200,9 @@ unused under `boards=[fm1]`.
   wall-clock-free scan of the advance functions with DBG scaffolding stripped),
   **G1 rendering/map mirrors** (`GhostSpriteAndMap`: ghost table distinct from
   the runner; REC, LFO AND -- since the S2 wave -- EDIT carry real jobs while
-  the remaining unused rows (ARP, SEQ) keep their reasons and the README list
-  shrank truthfully),
+  the unused rows kept their reasons and the README list shrank truthfully;
+  SINCE S3 the list is EMPTY -- ARP took the acid line (§20.4), SEQ took the
+  drone bed (§20.5), and no button remains deliberately-unused),
   **S0 audit + golden wiring** (`GeneratedBlocks.test_tone_audit_independent`
   runs `scripts/audit_tones.py` as a drift guard — §15.1; `GoldenAudio`:
   fixture integrity vs the machine-written MANIFEST + sample-exact stability
@@ -1783,4 +1786,130 @@ source in the same commit.
 Stage 2 (acid SVF cascade + generative masks), stage 3 (drone), stage 4 (pad
 family min-viable), stage 5 (echo DESIGN-ONLY against the 274 KiB RAM wall)
 carry their own design/citation/witness sections appended below as they land;
-nothing half-ships silently.
+nothing half-ships silently. LANDED STATE: stage 2 = section 20.4 (commit
+c8f9217); stage 3 = section 20.5; stage 4 = section 20.6; stage 5 = section
+20.7 (design-only by contract).
+
+### 20.4 Stage 2 -- ACID LINE (S2 sound wave; commit c8f9217)
+
+Owner-directive queue item STAGE 2. Engaged by BTN_ARP (dead-button arc #4
+earned; ARP left the deliberately-unused list with a truthful CTRL-MAP/README
+row shrink). Every mechanism cites app/dsp/amb.c @825bf72:
+
+| Mechanism | Citation | Shipped form |
+|---|---|---|
+| TPT SVF topology (Zavalishin), tan-warp preweighted coefs | amb.c:766-784 svf_coefs/svf_lp | two cascaded low-passes, FIRST resonant; integer re-expression, Q15 coefficient tables |
+| Resonance law k1 = 1.45 - 1.38 x res | amb.c:2735 | res AUTHORED 0.35 -> k1 = 0.967 (no Reso surface; documented) |
+| DRIVE BETWEEN stages | amb.c:2836 tanh/min(adrv,1.3) | resident soft-knee curve mirror, own gains |
+| Envelope cutoff sweep, exponential DECAY | amb.c:1149 dec = 0.06 x 2^(v x 0.05), v=50 AUTHORED -> midpoint 0.3394 s; carrier exp(-6.9 n / dec SR) amb.c:1158 | Q24 int64 declared site #10 (GL_KIT_ADEC24 precedent) |
+| Generative masks: LENGTH/DENSITY/gate/scale-offset/octave/accent/slide/MUTATE | amb.c:1095-1176 acid_step | LENGTH 12/7/16 by water slot (OPEN WATER 7 ODD -- polyrhythm BY CONSTRUCTION); step-0 gate bias +0.3; 80% chord-tone else random scale step; octave 55% zero else 1-3; accent 30%; slide SLIDE x 0.007 -> glide WITHOUT new attack (gate_left = -1 held); MUTATE re-roll p = MUT x 0.0025 + 0.05 evolve at loop end |
+| Register fold C2..B2 | amb.c:997-1004 acid_note | anchors folded into the window; Q8 semitones absolute |
+| Hat-link accents ADD to accent value | amb.c:1362 shape | links always-live while engaged (no P_LK_HAT surface -- documented decision) |
+| Osc flavor subset 7 of studied 16 | amb.c:653-666 ACID_SOUND | Saw/Square/Driven-Squelch/Sub/Bleep/Fifth/Organ shipped; Sync/Pluck/PWM/Chip/Trance/Bell/Laser/Fold EXCLUDED (RAM/CPU; truthful list) |
+
+Witness tails (stage-2 legs): StageTwoAcidLaw mirrors (constants/flavor rows/
+masks/bound chain re-derived offline-exact in-suite); attribution witness
+-DGLISER_NOSYNTH control build -- synth-minus-control RMS delta 324.1 over
+[600,12600] ms (engines proven sole cause); level match vs hyp-renders/acid.wav
++0.42 dB windowed; determinism double-run byte-equal on the host rig; ledger
+OUT 11196 exact pin (superseded by 20.5's drone term); golden fixture UNCHANGED
+(regen COMPARE byte-identical 9d90ef1e... -- ARP never pressed in the golden
+script; engage flag defaults DISALLOWED so every pre-stage witness stays
+byte-stable BY CONSTRUCTION). SCHEMA-V3 DEFERRAL RATIONALE (referenced from
+the CTRL-MAP ARP row): engagement is runtime-only BY DESIGN -- schema v2 stays
+FROZEN at 54 bytes (LEN2 suite pins); persisting one engage byte would reopen
+the length envelope, the migration verdict and the wear math (§17.6 clean-v3
+route needs an owner conversation that does not exist), for zero audible gain
+-- same verdict culture as S1 LFO / S2 bench, and the S3 drone bed (§20.5)
+rides the identical clause. Artifacts: acid-gliser.wav +
+acid-gliser-nosynth-control.wav + gliser-scripts/vp-acid.txt (OWNER EAR
+SIGN-OFF pending under the dual acceptance gate).
+
+### 20.5 Stage 3 -- DRONE BED (S3 sound wave)
+
+Engaged by BTN_SEQ (dead-button arc #5 earned -- NO buttons remain
+deliberately-unused now; CTRL-MAP/README/suite pins shrunk truthfully in the
+same commit). Sustained source JOINS the gl_quiet discipline (on/amp/env/lk
+all watched). Citation map (app/dsp/amb.c @825bf72):
+
+| Mechanism | Citation | Shipped form |
+|---|---|---|
+| Three detuned saws (-9/0/+9 cents) + sub-octave sine | amb.c:2621-2623 ratios 0.99481/1.0/1.00521 VERBATIM; 2694-2700 phase advance | GL_SYN_DRONE_INC[12][3] Q32 round-half-up offline-exact; sph advances at i1>>1; Reese/Hoover +-24c pair NOT shipped (truthful exclusion) |
+| Integer mini-BLEP edge correction | amb.c:902-913 blep_saw polynomials mirrored VERBATIM | DEVIATION (documented): W = 2^ceil(log2 inc) >= inc replaces t/dt with a shift (GL_SYN_LOGW table); correction zone stretched up to 2x vs the one-step dt -- gen_synth_tables.py docstring carries the full rationale |
+| Two cascaded TPT low-passes, FIRST resonant | amb.c:766-784 + 2634-2635 (stage2 fc x 1.3, k=1.4); reso_k static-init 1.0 amb.c:917/928 | GL_SYN_SVF_DRONE[32][8] buckets fc = 45 x 2^(b/4) clamped 45..9000 (amb.c:2636 band); P_DR_RES-derived 0.879 variant excluded (no surface) |
+| Light drive POST-cascade | amb.c:2712 (tanh AFTER both stages -- UNLIKE the acid's between-stages position) | resident soft-knee curve, asymptote +-20480, own gains |
+| Filter envelope: linear attack / exponential decay / -6.9x n carrier | amb.c:166-167 de_atk_s(25)=0.0447 s, de_dec_s(55)=1.1926 s; 3253-3259 | ATTK_CHUNK_Q15 532 per 32-sample chunk; EDEC_Q24 16706927 = DECLARED int64 site #11 |
+| Envelope retrigger tide | amb.c:1408-1430 TRIG_BARS {0,1,2,4,8,0}; 1091 env_up on each chord | AUTHORED entry 4 bars -> TBARS16 64 sixteenths (GLISER carries no chord engine: per-chord trigger folds onto the bar tide); also retriggers on regrow |
+| Note glide 0.6 s time constant | amb.c:929 GLIDE_K = 1/(0.6 x SR); 2616 min(n x K, 1) approach | GLIDE_Q24 634 per-sample limit; fresh grow SNAPS the note (amb.c:2104 culture), retargets glide |
+| Kick opens the filter | amb.c:1362 lk capture (vel shape), 2633 push 4 x P_LK_KICK x lk, 3235 decay tau = 0.04+0.12 ak | vel AUTHORED 0.9 -> LKVEL_Q15 29491; push cap +2.0 oct (LKPUSH_Q4 32); LKEDEC_Q24 16655917 = DECLARED int64 site #12; links always-live while engaged (no P_LINKS surface) |
+| LFO 16-bar sine on cutoff (DEFAULT per directive) | amb.c:144 LFO_RATE_BEATS[6]=64; 748-768 lfo_step; 38 depth 2.5 x P_DL_DEPTH(55) | per-block refetched Q32 increment (gl_lfo_inc culture), LFOINC_K 1662149 round-half-up; other shapes/targets EXCLUDED (truthful list) |
+| Cutoff expression base amounts | amb.c:34/36/38 defaults + 2629-2633 | CUTBASE_Q4 30 = (45 x 0.075 - 1.5) x 16; DEAMT_Q4 22 = 4 x 0.35 x 16; LFODEPTH_Q4 22 = 2.5 x 0.55 x 16 |
+| Bass register fold | amb.c:1051 bass_to(chord root) | slot anchors DOWN one octave at render time: 38/36/40 -> 26/24/28 (C1..B1 home; anchors untouched for every other lane) |
+| Amplitude edges | amb.c:2611 responsive branches (play 0.03 s / man 0.3 s) AUTHORED for the button engage; generative 2.0/4.0 s swells EXCLUDED (piece-driven context GLISER lacks; would strand the quiet word ~25 s) | AMPK_Q24 12681 / RELP_Q24 1268 |
+
+RAM MATH (shown BEFORE implementation, house law): struct gl_drone_t = 60 B
+(12 ph + 4 sph + 4 note + 4 tgt + 4 amp + 4 env + 4 lk + 16 s[4] + 4 packed
+flags + 4 lfo_ph); globals gl_drone_on/glp_sel_seen/glp_tb16/glp_drun_seen =
+4 B; per-block lfo-increment refetch lives in registers. Prior RAM .data+.bss
+19184 -> EXPECTED ~19248 (+64 B incl. padding), MEASURED at the device gate;
+POOL stays FLAT 43008; tables CONST (flash/carve side). ZERO new AG_RESIDENT
+marks -- residency SET stays 17/17 (STOP-AND-REPORT class untouched). Schema
+v2 FROZEN at 54 B: engagement runtime-only BY DESIGN (same verdict culture as
+S1 LFO / S2 bench / S2 acid; clean-v3 route needs an owner conversation that
+does not exist).
+
+Bound chain (suite-proven in StageThreeDroneLaw.test_bound_chain_below_2p31,
+every intermediate < 2^31): oscillator raw <= Grit worst 3 x 1.25 FS overshoot
+x saw_max(14746) + sub 1.0 FS x 32768 = 2.1875 FS = 71682 q15 -> prescale >>2
+(<= 17921) -> TPT states clamped +-32767 -> largest coef x state products
+< 2^31 -> stage-2 output clamped -> drive knee asymptote +-20480 caps BEFORE
+the level -> x gmax(12161 Warm-derived) -> x amp unity -> x LVL(5000) = 1159
+contribution ceiling. Ledger becomes 22393 + 1159 = 23552 pre-trim; x GL_MIX
+0.5 => OUT 11776 < 32767 EXACT, inside the documented 24000 planning band
+(VpHeadroomLedger pin updated in-suite). GL_SYN_DRONE_LVL 5000 remains
+PROVISIONAL pending the owner-ear walk (same culture as the acid level).
+
+Determinism: the bed consumes NO RNG stream (note/flavour ride the slot; the
+tide rides the tick counter; envelopes ride chunk multipliers) -- strictly
+stronger than seed-carried: a pure function of (slot, transport, sample
+count). Double-run byte-equality PROVEN on the host rig (vp-drone.py witness:
+determinism double-run byte-equal True; frames 573184 equal across
+synth/control/detRun).
+
+Measured A/B evidence (vp-drone.py, artifacts drone-gliser.wav +
+drone-gliser-nosynth-control.wav + gliser-scripts/vp-drone.txt):
+attribution synth-minus-control RMS delta 168.6 over [600,12600] ms (control
+build compiles the whole engine out -- bed proven sole cause); determinism
+BYTE-EQUAL; level posture +1.66 dB RAW vs hyp-renders/build.wav -- labelled
+honestly: build.wav is a FULL ARRANGEMENT (drone filter opening through a
+4-bar build), not a bed stem, so this is a posture number, not a trim target
+(synth 961.6 / nosynth-control 949.6 / ref-full 794.2 / ref-sustained
+818.5); bed band-share fingerprint sub 96.9 / low 2.0 / mid 0.0 / high 1.1 %
+vs ref-full sub 71.0 / low 19.0 / mid 0.3 / high 9.8 % (the bed is a sub-heavy
+sustain by construction -- amb.c's bass role; the ref's extra low/mid/high
+shares belong to the arrangement's other voices); post-dock tail RMS 284.5 at
+window close = release IN PROGRESS (0.3 s studied edge; exact-zero arrival is
+structural -- the quiet word includes on/amp/env/lk).
+
+Suites: app 129 OK (StageThreeDroneLaw x10 added: flavor rows verbatim vs
+amb.c:635-648 numerics; all 13 constants re-derived offline-exact; INC/LOGW
+tables re-derived; SVF buckets re-derived; LOG2F int8-window safety; register
+fold placement old->new; bound chain; engage discipline + quiet word; kick
+link + tide laws; wall-clock-free scan; block integer-only). Root 136 OK
+(floors held: 136/136 after the docs-sweep pin flip for the now-empty unused
+list). Chip law: declared int64 budget 10 -> 12 (sites #11 drone envelope
+decay, #12 kick-link decay -- GL_KIT_ADEC24 accumulating-quantity precedent,
+disclosed here + in the suite pin + PR body); zero uint64 casts; zero 64-bit
+divisions; zero float/double tokens in code. Golden fixture UNCHANGED (regen
+COMPARE byte-identical 9d90ef1e...; SEQ never pressed in the golden script,
+engage defaults DISALLOWED -- NO re-baseline ritual invoked). app.json
+engine_sha256 repinned to shipped source in the same commit; features +=
+drone-bed; provenance engine_source prefixed with the S3 narrative.
+
+### 20.6 Stage 4 -- PAD FAMILY (min-viable)
+
+(see landing notes appended when shipped)
+
+### 20.7 Stage 5 -- ECHO (DESIGN-ONLY by contract)
+
+(see design+witness section appended when written)

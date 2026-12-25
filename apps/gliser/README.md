@@ -36,14 +36,17 @@ brain on this hardware — the machinery first, the polish later.
 | **ENV** (hold) | the lead keeps ringing while you hold it |
 | **LFO** | gentle motion on demand: tap once and the lead line sways with vibrato while the whole mix breathes with a soft pulse; tap again to let it rest. Its rate follows your tempo — and its switch lives for the current power-on only |
 | **ARP** | the squalling acid line: tap once and a snaking, filter-swept bass melody weaves over the groove — its length and character follow the water you're sailing (calm harbor lines loop evenly, open water wanders against the bar, regatta drives hard); slides glide from note to note without re-attacking, and the hi-hats poke accents into it. Tap again to let it rest. Like the other switches, it lives for the current power-on only |
+| **SEQ** | the deep sustaining bed: tap once and a warm, slowly-breathing drone settles under the groove — three voices a hair apart plus a sub you feel more than hear, its filter swelling every few bars and the kick opening it with every hit; its note and colour follow the water you're sailing. Tap again to let it fade. Like the other switches, it lives for the current power-on only |
 | **EDIT** | the workbench: each tap applies the next tweak in a fixed cycle — slide every lane's notes one beat around the bar, play the bar backwards, tune the bass and lead notes up to a semitone sharper or flatter, stamp a little drum fill into the last beat, or hand everything back. A star after the pattern name on the tempo line shows the bench holding your edit; switching pattern, preset or docking puts it down |
 | **MASTER** | volume (as always) |
 | MIDI in | notes play like the keys; a DAW's clock and transport lead the boat |
 
-A few buttons (SEQ) deliberately do nothing in this
-version — there is no step-by-step sequencer editing yet.
-It is listed with its reason in
-`TECHNICAL.md` so nothing is silently missing.
+Every button on the board now carries a real job — the
+last held-over switch (SEQ) became the sustaining bed in
+this version. Step-by-step sequencer editing is still
+ahead of the boat, and the exclusions that remain (no
+per-step grid, no MIDI learn) are listed with their
+reasons in `TECHNICAL.md` so nothing is silently missing.
 
 ## Watching the coupling
 

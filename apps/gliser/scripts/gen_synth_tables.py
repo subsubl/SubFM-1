@@ -113,6 +113,42 @@ def vowel_rows():
     return out
 
 
+def drone_inc_rows():
+    """GL_SYN_DRONE_INC[12][3]: the drone's three detuned-saw increments for
+    the bass register C1..B1 (MIDI 24..35), the detune RATIOS verbatim from
+    amb.c:2621-2623 (0.99481 / 1.0 / 1.00521 = -9, 0, +9 cents; Reese/Hoover's
+    wider +-24-cent pair 0.9862/1.0140 is NOT shipped -- truthful exclusion,
+    section 20.5). Q32 turns-per-sample, round-half-up offline-exact like
+    GL_INC itself."""
+    rows = []
+    for note in range(24, 36):
+        f = 440.0 * (2.0 ** ((note - 69) / 12.0))
+        rows.append(tuple(q32(f * r / SR) for r in (0.99481, 1.0, 1.00521)))
+    return rows
+
+
+def drone_logw_rows():
+    """GL_SYN_DRONE_LOGW[12][3]: per-(row, detune) CEIL log2 of the increment
+    -- the edge-width exponent for the drone's integer mini-BLEP. amb.c's
+    blep_saw (902-913) smears the wrap over ONE sample-step of phase (its
+    dt == inc, x = t/dt). Integer re-expression: W = 2^LOGW >= inc so the
+    edge region spans ceil(W/inc) in [1,2) sample-steps and x_q15 =
+    ph >> (LOGW-15) REPLACES t/dt by a shift -- an approximation of the
+    studied curve (W >= inc stretches the correction zone by up to 2x),
+    with amb.c's polynomial shapes mirrored VERBATIM (905-911). Ceil (never
+    floor) guarantees the region always covers the full step; no division,
+    no int64. Documented deviation, section 20.5."""
+    out = []
+    for row in drone_inc_rows():
+        out.append(tuple(int(math.ceil(math.log2(v))) for v in row))
+    return out
+
+
+def q32(x: float) -> int:
+    return int((Decimal(repr(x)) * Decimal(4294967296)).quantize(
+        Decimal(1), rounding=ROUND_HALF_UP))
+
+
 def fmt_table(name, ctype, rows_flat, per_row, comment):
     lines = [f"static const {ctype} {name}[{len(rows_flat)//per_row}][{per_row}] = {{"]
     for i in range(0, len(rows_flat), per_row):
@@ -157,6 +193,12 @@ def build_block() -> str:
             vf.extend(list(r1) + list(r2))
     parts.append(fmt_table("GL_SYN_VOWEL", "int32_t", vf, 8,
                            lambda i: f"vowel {i//2}//voice {(i%2)}: F1={VOWEL[i//2][0]*(1+0.03*(i%2)):.0f} F2={VOWEL[i//2][1]*(1-0.02*(i%2)):.0f}"))
+    di = drone_inc_rows()
+    parts.append(fmt_table("GL_SYN_DRONE_INC", "uint32_t", [v for r in di for v in r], 3,
+                           lambda i: f"MIDI {24+i}: -9/0/+9 cents (amb.c:2621-2623 verbatim)"))
+    dl = drone_logw_rows()
+    parts.append(fmt_table("GL_SYN_DRONE_LOGW", "uint8_t", [v for r in dl for v in r], 3,
+                           lambda i: f"MIDI {24+i}: ceil-log2 edge widths (exact mini-BLEP)"))
     parts.append(END)
     return "\n".join(parts)
 

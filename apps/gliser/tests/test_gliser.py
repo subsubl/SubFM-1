@@ -1351,19 +1351,23 @@ class GhostSpriteAndMap(unittest.TestCase):
         arp = cm.get("BTN_ARP", "")
         self.assertIn("acid", arp.lower(), "ARP must carry the acid-line job")
         self.assertNotIn("unused", arp.lower())
-        # the deliberately-unused rows that REMAIN still carry reasons
-        for k in ("BTN_SEQ",):
-            self.assertIn(k, cm)
-            self.assertIn("unused", cm[k].lower())
+        # S3 sound wave: SEQ earned dead-button arc #5 -- the drone bed took
+        # the row (truthful shrink, same owner law). NO buttons remain
+        # deliberately-unused: the README now states the board is fully mapped
+        seq = cm.get("BTN_SEQ", "")
+        self.assertIn("drone", seq.lower(), "SEQ must carry the drone-bed job")
+        self.assertNotIn("unused", seq.lower())
         # README's unused list shrank truthfully with each feature landing
         readme = (APP / "README.md").read_text()
-        line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
+        line = next(l for l in readme.splitlines() if "real job" in l)
         self.assertNotIn("REC", line)
         self.assertNotIn("LFO", line, "LFO is mapped since S1 -- the list must shrink")
         self.assertNotIn("ARP", line, "ARP is mapped since S2 -- the list must shrink")
+        self.assertNotIn("SEQ", line, "SEQ is the drone bed since S3 -- the list must shrink")
         self.assertIn("**REC**", readme, "README control table must gain the REC row")
         self.assertIn("**LFO**", readme, "README control table must gain the LFO row")
         self.assertIn("**ARP**", readme, "README control table must gain the ARP row")
+        self.assertIn("**SEQ**", readme, "README control table must gain the SEQ row")
 
 
 class ModulationLaw(unittest.TestCase):
@@ -2740,9 +2744,12 @@ class PatternBank(unittest.TestCase):
                          "EDIT earned dead-button arc #3 -- row must say so")
         self.assertIn("REFUSES", edit)
         seq = re.search(r"BTN_SEQ:(.*)", block).group(1)
-        self.assertIn("unused", seq.lower())
+        self.assertIn("drone", seq.lower(),
+                      "SEQ earned dead-button arc #5 (S3 drone bed) -- row must say so")
+        self.assertNotIn("unused", seq.lower())
         self.assertIn("bench", seq.lower(),
-                  "SEQ's reason must honestly reference the bench division")
+                      "SEQ's row must STILL honestly reference the bench division "
+                      "(sequencing itself stays out; the bench carries the verbs)")
         knob3 = re.search(r"ENC_KNOB3:(.*)", block).group(1)
         self.assertIn("shelf", knob3.lower())
         self.assertIn("takes", knob3.lower())
@@ -2913,12 +2920,32 @@ class VpDrumEngines(unittest.TestCase):
         self.assertLess(acid_worst, 2**31, "acid pre-LVL intermediate overflow")
         acid_contrib = (acid_worst * alvl) >> 15
         s += acid_contrib
+        # S3 sound wave: the drone bed joins the ledger. Declared bound chain
+        # (tunables block): oscillator prescaled -> TPT states clamped +-32767
+        # -> stage-2 output clamped +-32767 -> drive knee asymptote +-20480
+        # caps BEFORE the level -> x g_q15 (gmax Warm 12161 verbatim-derived)
+        # -> x amp unity worst -> x DRONE_LVL. Every intermediate < 2^31.
+        dlvl = int(re.search(r"#define GL_SYN_DRONE_LVL\s+(\d+)", self.SRC).group(1))
+        fd = re.search(r"GL_SYN_DRONE_FLAVOR\[7\]\s*=\s*\{(.*?)\};", self.SRC, re.S)
+        self.assertIsNotNone(fd, "drone flavor table not found")
+        gd_rows = re.findall(r"\{\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),"
+                             r"\s*(-?\d+),\s*(\d+)\s*\}", fd.group(1))
+        self.assertEqual(len(gd_rows), 7, "drone flavor row count drifted")
+        gmax_d = max(int(r[3]) for r in gd_rows)
+        self.assertEqual(gmax_d, 12161, "largest drone g must stay Warm-derived")
+        d_t1 = (20480 * gmax_d) >> 15              # knee-capped ring x g
+        self.assertLess(d_t1 * 32767, 2**31, "drone pre-level intermediate overflow")
+        d_t2 = (d_t1 * 32767) >> 15                # x amp unity worst case
+        drone_contrib = (d_t2 * dlvl) >> 15
+        self.assertLess(s + drone_contrib, 2**31, "drone ledger sum overflow")
+        s += drone_contrib
         out = (s * gmix) >> 15
         self.assertLess(out, 32767, f"VP headroom ledger breached: {out} >= 32767")
         self.assertLessEqual(out, 24000, "ledger grew past its documented planning band")
-        self.assertEqual(out, 11196,
-                         "shipped ledger drift: stage-2 acid changed the worst case "
-                         "(re-derive via vp_ledger_s2.py mirror, then update THIS pin)")
+        self.assertEqual(out, 11776,
+                         "shipped ledger drift: stage-3 drone bed changed the worst "
+                         "case (re-derive via the StageThreeDroneLaw bound-chain "
+                         "mirror, then update THIS pin)")
 
     def test_duck_depth_within_studied_law(self):
         row = self._row("GL_KIT_DUCK")
@@ -3149,12 +3176,15 @@ class StageTwoAcidLaw(unittest.TestCase):
         self.assertIn("GL_VP_SYNTH", q.group(1), "acid line absent from gl_quiet")
         self.assertIn("a->gate_left", q.group(1), "slide-held sentinel unwatched")
 
-    def test_synth_region_integer_only_single_int64_site(self):
-        """Chip law, stage-2 delta form: comments stripped file-wide -> no
+    def test_synth_region_integer_only_declared_int64_budget(self):
+        """Chip law, stage-3 delta form: comments stripped file-wide -> no
         float/double tokens, no 64-bit division, ZERO uint64 casts (baseline
         count preserved), and the declared int64 multiply budget moves from 9
-        to EXACTLY 10 -- the one new site being the Q24 envelope decay inside
-        the acid render block. Any further growth is a declaration event."""
+        to EXACTLY 12 -- three declared accumulating-quantity sites: the Q24
+        acid envelope decay (stage 2), the Q24 drone filter-envelope decay and
+        the Q24 kick-link decay (stage 3, GL_KIT_ADEC24 precedent -- long
+        exponential tails must not drift). Any further growth is a declaration
+        event (PR + this pin together)."""
         code = re.sub(r"/\*.*?\*/", "", self.SRC, flags=re.S)
         code = re.sub(r"//[^\n]*", "", code)
         self.assertIsNone(re.search(r"\b(float|double)\b", code),
@@ -3163,18 +3193,27 @@ class StageTwoAcidLaw(unittest.TestCase):
                               if "t64" in d], "64-bit division appeared")
         self.assertNotIn("(uint64_t)", code, "undeclared uint64 cast appeared")
         total = len(re.findall(r"\(int64_t\)", code))
-        self.assertEqual(total, 10,
-                         f"int64 multiply-site budget breached: {total} != 10 "
-                         "(9 baseline + 1 declared acid envelope decay)")
-        # locate the acid render block in the RAW source (the marker lives in
-        # a comment -- stripping first would erase it), then strip that region
-        raw_s = self.SRC.index("ACID LINE voice")
-        raw_e = self.SRC.index("#if GL_VP_DRUMS", raw_s)
-        seg = re.sub(r"/\*.*?\*/", "", self.SRC[raw_s:raw_e], flags=re.S)
-        seg = re.sub(r"//[^\n]*", "", seg)
-        sites = re.findall(r"\(int64_t\)[^;]*", seg)
-        self.assertEqual(len(sites), 1, f"acid block int64 sites: {sites}")
-        self.assertIn("gl_acid.env", sites[0], "the lone site must be the envelope decay")
+        self.assertEqual(total, 12,
+                         f"int64 multiply-site budget breached: {total} != 12 "
+                         "(9 baseline + 1 acid envelope + 2 drone envelope/link)")
+        # per-block segment checks: each voice's declared sites stay inside
+        # its own block (markers live in comments -- strip after slicing)
+        def _sites(a_marker, b_marker):
+            raw_s = self.SRC.index(a_marker)
+            raw_e = self.SRC.index(b_marker, raw_s)
+            seg = re.sub(r"/\*.*?\*/", "", self.SRC[raw_s:raw_e], flags=re.S)
+            seg = re.sub(r"//[^\n]*", "", seg)
+            return re.findall(r"\(int64_t\)[^;]*", seg)
+        acid_sites = _sites("ACID LINE voice", "DRONE BED voice")
+        self.assertEqual(len(acid_sites), 1, f"acid block int64 sites: {acid_sites}")
+        self.assertIn("gl_acid.env", acid_sites[0],
+                      "the lone acid site must be the envelope decay")
+        drone_sites = _sites("DRONE BED voice", "#if GL_VP_DRUMS")
+        self.assertEqual(len(drone_sites), 2, f"drone block int64 sites: {drone_sites}")
+        self.assertTrue(any("gl_drone.env" in x for x in drone_sites),
+                        "drone filter-envelope decay site missing")
+        self.assertTrue(any("gl_drone.lk" in x for x in drone_sites),
+                        "drone kick-link decay site missing")
 
     def test_determinism_seed_carried_no_clock_leaks(self):
         """Mask stream is seed-carried (GL_SYN_AR_SEED, NR canonical LCG
@@ -3220,10 +3259,10 @@ class StageTwoAcidLaw(unittest.TestCase):
         self.assertEqual(rowvals("GL_SYN_SLOT_FLAVOR"), [6, 0, 2])
         self.assertEqual(rowvals("GL_SYN_SLOT_ANCHOR"), [38, 36, 40])
 
-    def test_ctrlmap_arp_row_earned_truthfully(self):
-        """All-surface law: ARP left the deliberately-unused list THIS wave
-        with a real job row; SEQ remains unused WITH its reason (truthful
-        shrink, owner law)."""
+    def test_ctrlmap_seq_row_earned_truthfully(self):
+        """All-surface law: SEQ left the deliberately-unused list in the S3
+        sound wave with a real job row (drone bed); the row STILL honestly
+        references the bench division (sequencing itself stays out)."""
         cm = re.search(r"CTRL-MAP BEGIN(.*?)CTRL-MAP END", self.SRC, re.S)
         self.assertIsNotNone(cm, "CTRL-MAP block not found")
         arp = re.search(r"BTN_ARP:([^\n]*)", cm.group(1))
@@ -3232,7 +3271,324 @@ class StageTwoAcidLaw(unittest.TestCase):
         self.assertNotIn("unused", arp.group(1).lower())
         seq = re.search(r"BTN_SEQ:([^\n]*)", cm.group(1))
         self.assertIsNotNone(seq)
-        self.assertIn("unused", seq.group(1).lower())
+        self.assertIn("drone", seq.group(1).lower())
+        self.assertNotIn("unused", seq.group(1).lower())
+        self.assertIn("bench", seq.group(1).lower())
+
+
+class StageThreeDroneLaw(unittest.TestCase):
+    """S3 sound-wave mirrors (stage 3, drone bed): every derived constant and
+    table in app.c's GL_VP_SYNTH drone blocks recomputed INDEPENDENTLY here
+    from the studied laws (fm1-HYP1 @ 825bf72, app/dsp/amb.c -- DRONE_SOUND
+    635-648, render_bass 2601-2724, svf_coefs 766-773, blep_saw 902-913,
+    de_atk_s/de_dec_s 166-167, GLIDE_K 929, LFO_RATE_BEATS 144, envelope law
+    3253-3259, link law 3235) -- the house drift-guard discipline. Integer
+    Q-format stance continued: no float enters the engine; the mirrors use
+    math only here."""
+
+    SRC = src()
+    CODE = re.sub(r"/\*.*?\*/", "", SRC, flags=re.S)   # comment-stripped copy:
+    # structural witnesses parse CODE so prose can never satisfy (or false-
+    # trip) a code assertion -- e.g. the SEQ handler's comment says "NO
+    # gl_mark_sess()", which a raw-source scan would misread as a violation
+    SR = 44100.0
+
+    @staticmethod
+    def _q15(x):
+        from decimal import Decimal, ROUND_HALF_UP
+        return int((Decimal(repr(float(x))) * Decimal(32768)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP))
+
+    @staticmethod
+    def _q12(x):
+        from decimal import Decimal, ROUND_HALF_UP
+        return int((Decimal(repr(float(x))) * Decimal(4096)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP))
+
+    @staticmethod
+    def _q32(x):
+        from decimal import Decimal, ROUND_HALF_UP
+        return int((Decimal(repr(float(x))) * Decimal(4294967296)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP))
+
+    def _gi(self, name):
+        mm = re.search(r"#define %s\s+(\d+)" % name, self.SRC)
+        self.assertIsNotNone(mm, f"{name} not found")
+        return int(mm.group(1))
+
+    def _tbl(self, name, width=None):
+        mm = re.search(re.escape(name) + r"[^={]*=\s*\{(.*?)\};", self.CODE, re.S)
+        self.assertIsNotNone(mm, f"{name} table not found")
+        rows = re.findall(r"\{([^{}]*)\}", mm.group(1))
+        out = [[int(x) for x in re.findall(r"-?\d+", r)] for r in rows]
+        if width:
+            self.assertTrue(all(len(r) == width for r in out),
+                            f"{name}: ragged rows")
+        return out
+
+    # -- flavour rows: verbatim DRONE_SOUND numerics, offline-exact ----------
+    def test_flavor_rows_match_studied_numerics(self):
+        """GL_SYN_DRONE_FLAVOR[7] recomputed from the studied DRONE_SOUND
+        subset (amb.c:635-648): saw/sub levels Q15; drive gain Q12 =
+        q12(1.4 x drive) (dest!=3 branch, amb.c:2608); level g Q15 =
+        q15(0.36 x g_row / min(1+0.15x(drive-1), 1.3)) (amb.c:2611, bass_vol/
+        lv AUTHORED 1.0 -- no surfaces); cutoff offset Q4 octaves; osc kind
+        (0 triple-saw default amb.c:2695-2697, 1 DO_SINE amb.c:2680-2682,
+        2 DO_ORGAN drawbars amb.c:2676-2678)."""
+        STUDIED = [  # (saw, sub, drive, cut_oct, g_row, osc) verbatim rows
+            (0.40, 0.55, 1.0,  0.0, 1.00, 0),   # Saws   amb.c:636
+            (0.30, 0.75, 0.8, -0.4, 1.00, 0),   # Warm   amb.c:637
+            (0.45, 0.50, 2.2, -0.3, 1.00, 0),   # Grit   amb.c:638
+            (0.12, 1.00, 2.6, -1.0, 0.95, 0),   # Rumble amb.c:640
+            (0.45, 0.40, 1.2,  1.2, 0.85, 0),   # Bright amb.c:647
+            (0.60, 0.50, 1.3,  0.0, 1.05, 1),   # Sub    amb.c:646 (DO_SINE)
+            (0.45, 0.50, 1.0,  0.6, 0.90, 2),   # Organ  amb.c:643 (DO_ORGAN)
+        ]
+        rows = self._tbl("GL_SYN_DRONE_FLAVOR", 6)
+        self.assertEqual(len(rows), 7)
+        for row, (sw, sb, dv, ct, gr, oc) in zip(rows, STUDIED):
+            exp = [self._q15(sw), self._q15(sb), self._q12(1.4 * dv),
+                   self._q15(0.36 * gr / min(1 + 0.15 * (dv - 1), 1.3)),
+                   int(round(ct * 16)), oc]
+            self.assertEqual(row, exp, f"flavor row drifted: {row} != {exp}")
+        # slot -> flavour mapping: HARBOR Warm / OPEN WATER Saws / REGATTA Grit
+        sm = re.search(r"GL_SYN_SLOT_DRONE_FLAVOR\[3\]\s*=\s*\{([^}]*)\}", self.SRC)
+        self.assertIsNotNone(sm)
+        self.assertEqual([int(x) for x in re.findall(r"\d+", sm.group(1))], [1, 0, 2])
+
+    # -- constants: every define recomputed from its cited law ---------------
+    def test_constants_offline_exact(self):
+        import math
+        from decimal import Decimal, ROUND_HALF_UP
+        de_atk = 0.01 * 2 ** (25 * 0.0864)     # amb.c:166, v=25 default amb.c:36
+        de_dec = 0.05 * 2 ** (55 * 0.0832)     # amb.c:167, v=55 default
+        checks = {
+            "GL_SYN_DRONE_ATK_CHUNK_Q15": int(round(32767 * 32 / (de_atk * self.SR))),
+            "GL_SYN_DRONE_EDEC_Q24": int(round(2**24 * math.exp(-6.9 * 32 / (de_dec * self.SR)))),
+            "GL_SYN_DRONE_GLIDE_Q24": int(round(2**24 / (0.6 * self.SR))),   # amb.c:929
+            "GL_SYN_DRONE_AMPK_Q24": int(round(2**24 / (0.03 * self.SR))),   # amb.c:2611 play
+            "GL_SYN_DRONE_RELP_Q24": int(round(2**24 / (0.3 * self.SR))),    # amb.c:2611 man
+            "GL_SYN_DRONE_LKVEL_Q15": self._q15(0.9),                        # AUTHORED vel
+            "GL_SYN_DRONE_LKEDEC_Q24": int(round(2**24 * math.exp(
+                -32 / ((0.04 + 0.12 * 0.5) * self.SR)))),                    # amb.c:3235 ak=0.5
+            "GL_SYN_DRONE_LKPUSH_Q4": int(round(4.0 * 0.5 * 16)),            # amb.c:2633
+            "GL_SYN_DRONE_CUTBASE_Q4": int(round((45 * 0.075 - 1.5) * 16)),  # amb.c:34+2630
+            "GL_SYN_DRONE_DEAMT_Q4": int(round(4 * 0.35 * 16)),              # amb.c:36+2631
+            "GL_SYN_DRONE_LFODEPTH_Q4": int(round(2.5 * 0.55 * 16)),         # amb.c:38+2631
+            "GL_SYN_DRONE_TBARS16": 4 * 16,                                  # TRIG_BARS entry
+            "GL_SYN_DRONE_LFOINC_K": int((Decimal(repr(2.0**48 / (661500 * 4 * 64)))
+                                         ).quantize(Decimal(1),
+                                         rounding=ROUND_HALF_UP)),           # amb.c:752+144
+        }
+        from decimal import Decimal, ROUND_HALF_UP
+        for name, want in checks.items():
+            self.assertEqual(self._gi(name), want,
+                             f"{name}: shipped {self._gi(name)} != derived {want}")
+
+    # -- saw-increment + edge-width tables -----------------------------------
+    def test_inc_and_logw_tables_exact(self):
+        """GL_SYN_DRONE_INC[12][3]: detune RATIOS verbatim from amb.c:2621-2623
+        (0.99481 / 1.0 / 1.00521 = -9, 0, +9 cents; the Reese/Hoover +-24-cent
+        pair is NOT shipped -- truthful exclusion). Q32 turns-per-sample
+        round-half-up over the bass register C1..B1 (MIDI 24..35).
+        GL_SYN_DRONE_LOGW[12][3]: CEIL log2 per entry -- the integer mini-BLEP
+        edge width W = 2^LOGW >= inc (documented deviation: the correction
+        zone stretches by up to 2x vs amb.c:902-913's one-step dt; polynomials
+        mirrored verbatim)."""
+        inc = self._tbl("GL_SYN_DRONE_INC", 3)
+        logw = self._tbl("GL_SYN_DRONE_LOGW", 3)
+        self.assertEqual((len(inc), len(logw)), (12, 12))
+        import math
+        for ri, note in enumerate(range(24, 36)):
+            f = 440.0 * 2.0 ** ((note - 69) / 12.0)
+            exp_i = [self._q32(f * r / self.SR) for r in (0.99481, 1.0, 1.00521)]
+            exp_l = [int(math.ceil(math.log2(v))) for v in exp_i]
+            self.assertEqual(inc[ri], exp_i, f"INC row {note} drifted")
+            self.assertEqual(logw[ri], exp_l, f"LOGW row {note} drifted")
+            for v, w in zip(exp_i, exp_l):
+                self.assertGreater(v, 0, "increment must be positive")
+                self.assertLessEqual(v << 0, (1 << w), "W must cover the step")
+
+    # -- filter cascade tables ------------------------------------------------
+    def test_svf_drone_buckets_exact(self):
+        """GL_SYN_SVF_DRONE[32][8]: bucket b centre fc = 45 x 2^(b/4) clamped
+        to the studied band 45..9000 Hz (amb.c:2636); stage 1 (fc, k=1.0
+        reso_k default amb.c:917 -- FIRST stage RESONANT), stage 2 (fc x 1.3,
+        k=1.4) per amb.c:2634-2635; svf_coefs TPT tan-warp mirror (amb.c:
+        766-773) quantised Q15 round-half-up like the generator."""
+        import math
+        rows = self._tbl("GL_SYN_SVF_DRONE", 8)
+        self.assertEqual(len(rows), 32)
+        def svf(f, k):
+            fc = min(max(f, 40.0), 16000.0)
+            g = math.tan(math.pi * fc / self.SR)
+            c0 = 1.0 / (1.0 + g * (g + k))
+            return [self._q15(c0), self._q15(g * c0), self._q15(g * g * c0),
+                    self._q15(k)]
+        for b in range(32):
+            fc = min(max(45.0 * (2.0 ** (b * 4.0 / 16.0)), 45.0), 9000.0)
+            exp = svf(fc, 1.0) + svf(fc * 1.3, 1.4)
+            self.assertEqual(rows[b], exp, f"SVF bucket {b} drifted")
+
+    def test_log2f_window_int8_safe(self):
+        """The drone reads GL_SYN_LOG2F_Q4[note-24] for note in [24,35] ONLY
+        (C1..B1 home): those entries must equal round(16 log2 f) exactly and
+        fit int8. Entries above note 51 exceed int8 range and WRAP -- unused
+        by every shipped reader; a future wave reaching past the window must
+        promote the table type first (declared event, section 20.5)."""
+        import math
+        mm = re.search(r"GL_SYN_LOG2F_Q4\[56\][^={]*=\s*\{(.*?)\};",
+                       self.CODE, re.S)
+        self.assertIsNotNone(mm, "GL_SYN_LOG2F_Q4 table not found")
+        vals = [int(x) for x in re.findall(r"-?\d+", mm.group(1))]
+        self.assertEqual(len(vals), 56)
+        for note in range(24, 36):
+            f = 440.0 * 2.0 ** ((note - 69) / 12.0)
+            self.assertEqual(vals[note - 24], int(round(math.log2(f) * 16.0)),
+                             f"LOG2F entry note {note} drifted")
+            self.assertLessEqual(abs(vals[note - 24]), 127,
+                                 "drone-window entry must fit int8")
+
+    # -- register placement: fold law ------------------------------------------
+    def test_register_placement_folded_octave(self):
+        """OLD placement: slot anchors ride ABSOLUTE (38/36/40 = C2/D2/E2,
+        the lead-lane register). NEW placement (stage 3): the bed folds each
+        anchor DOWN one octave at render time (amb.c:1051 bass_to(chord root)
+        culture -- the studied bass lives an octave under the chord root),
+        landing 26/24/28 = C1/B0... all inside the GL_SYN_DRONE_INC window
+        [24,35]. The fold is a RENDER-time constant (-12 semitones), not a
+        table change: anchors stay untouched for every other lane."""
+        anch = re.search(r"GL_SYN_SLOT_ANCHOR\[3\]\s*=\s*\{([^}]*)\}", self.SRC)
+        self.assertIsNotNone(anch)
+        anchors = [int(x) for x in re.findall(r"\d+", anch.group(1))]
+        self.assertEqual(anchors, [38, 36, 40], "anchor table drifted")
+        folded = [a - 12 for a in anchors]
+        for f in folded:
+            self.assertTrue(24 <= f <= 35, f"folded note {f} outside INC window")
+        # the fold itself is visible in the tick machine
+        self.assertIn("GL_SYN_SLOT_ANCHOR[sel] - 12", self.SRC,
+                      "octave fold missing from the drone tick machine")
+
+    # -- bound chain: every intermediate < 2^31 --------------------------------
+    def test_bound_chain_below_2p31(self):
+        rows = self._tbl("GL_SYN_DRONE_FLAVOR", 6)
+        svf = self._tbl("GL_SYN_SVF_DRONE", 8)
+        # conservative per-saw ceiling: ramp +-32768 plus BLEP correction
+        # overshoot bounded at 1.25 FS = 40960
+        SAW_CAP = (32768 * 5) // 4
+        raw_max = 0
+        for saw_q15, sub_q15, drv_q12, g_q15, cut_q4, osc in rows:
+            sub_max = (32767 * sub_q15) >> 15
+            if osc == 0:      # triple-saw default path
+                ox = ((3 * SAW_CAP) * saw_q15) >> 15
+            elif osc == 1:    # DO_SINE: (s1 + 0.15 s2) x dsaw x 1.8
+                core = 32767 + ((32767 * 4915) >> 15)
+                self.assertLess(core * saw_q15, 2**31)
+                self.assertLess(((core * saw_q15) >> 15) * 58982, 2**31)
+                ox = (((core * saw_q15) >> 15) * 58982) >> 15
+            else:             # DO_ORGAN: drawbars 1, 1/2, 1/3, 1/5 x dsaw x 1.5
+                core = 32767 + ((32767 * 16384) >> 15) + ((32767 * 10813) >> 15) \
+                     + ((32767 * 6554) >> 15)
+                self.assertLess(core * saw_q15, 2**31)
+                self.assertLess(((core * saw_q15) >> 15) * 49152, 2**31)
+                ox = (((core * saw_q15) >> 15) * 49152) >> 15
+            raw = ox + sub_max
+            raw_max = max(raw_max, raw)
+            self.assertLess(raw, 2**31, "oscillator raw bound overflow")
+        self.assertLessEqual(raw_max, 71682,
+                             "declared oscillator ceiling breached")
+        pre = raw_max >> 2                       # shipped prescale
+        self.assertLessEqual(pre, 17921)
+        # TPT products: largest coefficient x (prescaled input + clamped
+        # state). The k columns (indices 3, 7) are STORED for reference but
+        # the TPT lowpass recursion consumes only c0..c2 per stage (amb.c:
+        # 778-781) -- k enters through c0..c2 themselves.
+        cmax = max(max(abs(c) for c in (r[0], r[1], r[2], r[4], r[5], r[6]))
+                   for r in svf)
+        self.assertLess(cmax * (pre + 32767), 2**31, "SVF product overflow")
+        # post-cascade chain: clamp 32767 -> drive knee asymptote 20480 ->
+        # x gmax -> x amp unity -> x LVL (contribution ceiling 1159)
+        drv_max = max(r[2] for r in rows)
+        self.assertLess(32767 * drv_max, 2**31, "drive product overflow")
+        gmax = max(r[3] for r in rows)
+        t1 = (20480 * gmax) >> 15
+        self.assertLess(t1 * 32767, 2**31)
+        t2 = (t1 * 32767) >> 15
+        contrib = (t2 * self._gi("GL_SYN_DRONE_LVL")) >> 15
+        self.assertEqual(contrib, 1159, "declared contribution ceiling drifted")
+
+    # -- structure: guards, quiet word, kick link, engage discipline -----------
+    def test_engage_discipline_and_quiet_word(self):
+        """gl_drone_on defaults DISALLOWED (0) -> every pre-stage witness stays
+        byte-identical until the button is earned-tapped; engagement is
+        RUNTIME-ONLY (NO gl_mark_sess -- schema v2 frozen); the sustained bed
+        JOINS gl_quiet (on/amp/env/lk all watched) or the silence-gated writer
+        could confirm while a bar-tide retrigger still rings."""
+        self.assertIn("static volatile uint8_t gl_drone_on = 0;", self.SRC)
+        q = re.search(r"static int gl_quiet\(void\)(.*?)\n\}", self.SRC, re.S)
+        self.assertIsNotNone(q, "gl_quiet not found")
+        body = q.group(1)
+        self.assertIn("GL_VP_SYNTH", body)
+        for tok in ("d->on", "d->amp", "d->env", "d->lk"):
+            self.assertIn(tok, body, f"gl_quiet must watch {tok}")
+        # the SEQ handler must NOT touch the session schema -- scanned on the
+        # COMMENT-STRIPPED source: the handler's own prose says "NO
+        # gl_mark_sess()", which a raw scan would misread as a violation
+        h = self.CODE.index("if (pressed & (1u << BTN_SEQ))")
+        e = self.CODE.index("if (pressed & (1u << BTN_EDIT))", h)
+        seg = self.CODE[h:e]
+        self.assertNotIn("gl_mark_sess", seg,
+                         "drone engage leaked into the persisted session")
+        self.assertIn("gl_drone_on ^= 1u", seg)
+        self.assertIn("glp_sel_seen = 255u", seg, "re-engage must force regrow")
+
+    def test_kick_link_and_tick_machine_laws(self):
+        """Kick opens the drone filter (amb.c:1362 vel-capture shape: the hit
+        RAISES lk to the captured level; links always-live while engaged --
+        documented decision, no P_LINKS surface). Tick machine: regrow
+        sentinel re-roots flavour/note on slot change or fresh engage, snaps
+        the note on a fresh grow (amb.c:2104 culture), retriggers the
+        envelope every 4 bars (TRIG_BARS fold onto the bar clock)."""
+        self.assertIn("gl_drone.lk = GL_SYN_DRONE_LKVEL_Q15", self.SRC,
+                      "kick-link capture missing")
+        self.assertIn("glp_tb16 >= GL_SYN_DRONE_TBARS16", self.SRC,
+                      "4-bar envelope tide missing")
+        self.assertIn("gl_drone.env_up = 1", self.SRC)
+        self.assertIn("gl_drone.note_q8 = gl_drone.tgt_q8", self.SRC,
+                      "fresh-grow note snap missing")
+        self.assertIn("gl_drone.flavor = GL_SYN_SLOT_DRONE_FLAVOR[sel]", self.SRC)
+
+    def test_no_wall_clock_in_drone_paths(self):
+        """R2 discipline extension: the drone render body, tick machine and
+        panel handler carry ZERO timing-source tokens -- phase advances off
+        the sample counter, the tide off the tick counter, envelopes off
+        chunk multipliers. Sliced on the COMMENT-STRIPPED source with code
+        anchors (a raw-source slice starting mid-comment would keep prose)."""
+        banned = ["fm1_ms", "clock_gettime", "gettimeofday", "time(", "clock()"]
+        regions = []
+        a = self.CODE.index("const uint8_t drone_run")
+        b = self.CODE.index("#if GL_VP_DRUMS", a)
+        regions.append(self.CODE[a:b])
+        a = self.CODE.index("if (gl_drone_on) {")
+        b = self.CODE.index("flags |= 1u;", a)
+        regions.append(self.CODE[a:b])
+        a = self.CODE.index("if (pressed & (1u << BTN_SEQ))")
+        b = self.CODE.index("if (pressed & (1u << BTN_EDIT))", a)
+        regions.append(self.CODE[a:b])
+        for seg in regions:
+            for tok in banned:
+                self.assertNotIn(tok, seg, f"wall-clock token {tok!r} in drone path")
+
+    def test_drone_block_integer_only(self):
+        """Block-level integer discipline: the drone render body carries no
+        float/double tokens and no division at all (shifts + multiply-only,
+        the two declared int64 sites live in the chip-law budget test)."""
+        a = self.CODE.index("const uint8_t drone_run")
+        b = self.CODE.index("#if GL_VP_DRUMS", a)
+        seg = self.CODE[a:b]
+        self.assertIsNone(re.search(r"\b(float|double)\b", seg),
+                          "float/double token in drone CODE")
+        self.assertNotIn("/", seg, "division appeared in the drone block")
 
 
 if __name__ == "__main__":
