@@ -29,6 +29,17 @@ file here beyond this repo's own GPL-3.0-only terms.
   this wave; the §1 fixed-ring study is what makes reconstruction exact by
   construction. The ghost echo sprite is an authored ASCII reduction of the
   runner art through the same offline-generator discipline (§5 above).
+- Modulation pattern (S1 sound wave): the free-running LFO phase accumulator
+  whose sine scales a pitch offset (`vib_ph` + mod-wheel vibrato in SubCore's
+  own reference engine `firmware/src/dinghy.c`, Dinghy/OberVave lineage —
+  credits below) was STUDIED as the shape of phase-modulation vibrato and
+  re-expressed as GLISER's own shared-LFO design: rate rides the kit tempo at
+  two cycles per beat (dinghy uses a fixed 5.5 Hz), depth is proportional to
+  each note's phase step (constant ~±53 cents at every pitch; dinghy uses a
+  fixed ±½-seitone wheel scale), one accumulator drives TWO destinations
+  (lead vibrato + downward-only master tremolo), tick-domain deterministic.
+  Zero code taken from dinghy.c — the citation is the pattern, per the
+  attribution law.
 - Sprite discipline (authored ASCII → packed bit-table, offline generator with
   drift guard): studied from the same dossier §5 and implemented as
   `scripts/gen_sprite.py`.
