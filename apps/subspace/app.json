@@ -4,7 +4,7 @@
   "version": "0.1",
   "author": "Prometheus lab / subsubl",
   "license": "GPL-3.0-only",
-  "description": "A generative ambient machine for the FM-1, ported 1:1 from AMB-1 onto SubCore with a restyled deep-space UI and subtle sonic updates: stereo orbital pad chorus, warm tape echo saturation, and gentle shimmer air in the reverb tail. Eight pieces, four bell loops, Euclidean pulse, freeze.",
+  "description": "Generative ambient machine for the FM-1, ported 1:1 from AMB-1 onto SubCore with a deep-space UI and subtle sound updates: stereo orbital pad chorus, warm tape echo saturation, and gentle shimmer tail. Eight pieces, four bell loops, Euclidean pulse, freeze.",
   "tagline": "Deep-space generative ambient machine",
   "tags": ["ambient", "generative", "fm", "subcore"],
   "min_subcore": "subcore-v0.3.1",
