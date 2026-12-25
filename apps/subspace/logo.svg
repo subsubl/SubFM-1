@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="SubSpace logo">
+  <defs>
+    <radialGradient id="ss-bg" cx="50%" cy="45%" r="58%">
+      <stop offset="0%" stop-color="#1b1c47"/>
+      <stop offset="65%" stop-color="#0a0c20"/>
+      <stop offset="100%" stop-color="#050611"/>
+    </radialGradient>
+    <linearGradient id="ss-ring1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60e6fa"/>
+      <stop offset="55%" stop-color="#f576c8"/>
+      <stop offset="100%" stop-color="#fab856"/>
+    </linearGradient>
+    <linearGradient id="ss-ring2" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5eeac6"/>
+      <stop offset="100%" stop-color="#60e6fa"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="26" fill="url(#ss-bg)"/>
+  <circle cx="24" cy="28" r="1.4" fill="#eceefc" opacity="0.7"/>
+  <circle cx="98" cy="24" r="1.2" fill="#60e6fa" opacity="0.8"/>
+  <circle cx="106" cy="94" r="1.5" fill="#f576c8" opacity="0.65"/>
+  <circle cx="22" cy="98" r="1.1" fill="#5eeac6" opacity="0.7"/>
+  <ellipse cx="64" cy="64" rx="44" ry="20" transform="rotate(-24 64 64)" fill="none" stroke="url(#ss-ring1)" stroke-width="3.5" opacity="0.9"/>
+  <ellipse cx="64" cy="64" rx="34" ry="15" transform="rotate(32 64 64)" fill="none" stroke="url(#ss-ring2)" stroke-width="2.5" opacity="0.75"/>
+  <circle cx="64" cy="64" r="14" fill="#181b44" stroke="#60e6fa" stroke-width="2.5"/>
+  <circle cx="64" cy="64" r="6" fill="#f576c8"/>
+  <circle cx="99" cy="49" r="3.5" fill="#60e6fa"/>
+  <circle cx="38" cy="48" r="2.6" fill="#5eeac6"/>
+  <circle cx="88" cy="83" r="2.8" fill="#fab856"/>
+</svg>

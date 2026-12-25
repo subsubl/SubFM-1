@@ -1,0 +1,14 @@
+# SubSpace host acceptance script
+wait 2000
+btn rec
+wait 1500
+btn rec
+wait 1500
+btn arp
+wait 1500
+btn seq
+wait 1500
+btn fx
+wait 1500
+btn home
+wait 1000

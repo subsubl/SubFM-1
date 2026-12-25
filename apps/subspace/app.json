@@ -1,0 +1,39 @@
+{
+  "id": "subspace",
+  "name": "SubSpace",
+  "version": "0.1",
+  "author": "Prometheus lab / subsubl",
+  "license": "GPL-3.0-only",
+  "description": "A generative ambient machine for the FM-1, ported 1:1 from AMB-1 onto SubCore with a restyled deep-space UI and subtle sonic updates: stereo orbital pad chorus, warm tape echo saturation, and gentle shimmer air in the reverb tail. Eight pieces, four bell loops, Euclidean pulse, freeze.",
+  "tagline": "Deep-space generative ambient machine",
+  "tags": ["ambient", "generative", "fm", "subcore"],
+  "min_subcore": "subcore-v0.3.1",
+  "channel": "beta",
+  "product": "FM-1_340",
+  "board_prefix": "FM-1_34",
+  "data_family": "SSPC",
+  "screen_name": "SUBSPACE",
+  "screen_colour": "0x0192",
+  "screen_colour2": "0x5FBF",
+  "store_magic": "0x53535043",
+  "package_stem": "subspace",
+  "boards": ["fm1"],
+  "source": "https://github.com/subsubl/SubFM-1/tree/main/apps/subspace",
+  "homepage": "https://subsubl.github.io/SubFM-1/app/subspace/",
+  "credits": "Ported 1:1 in architecture, pieces, modes, and controls from AMB-1 (https://github.com/charlesvestal/fm1-amb) by Charles Vestal, MPL-2.0 (Secondary License compatible with GPL-3.0-only under MPL-2.0 §3.3). AMB-1 built on fm1-base and felucca-bsp from Felucca by Leo Kuroshita (Hügelton Instruments). Inspired by Brian Eno's Music for Airports and Discreet Music; reverb topology after Jon Dattorro's plate (JAES 1997); Euclidean rhythms after Godfried Toussaint / Bjorklund. SubSpace integer-only SubCore port, deep-space UI restyle, and subtle sound updates (stereo orbital chorus, warm tape echo saturation, shimmer tail) © 2026 SubFM-1 contributors. Loader-screen idea by Skiff/illuminus5. Terminus font ter-u16n © Elias Hanzer, SIL OFL 1.1. See LICENSING.md and apps/subspace/CREDITS.md.",
+  "features": [
+    "usb-audio-out",
+    "host-render-tested",
+    "generative",
+    "ambient",
+    "eight-pieces",
+    "freeze",
+    "session-save"
+  ],
+  "_provenance": {
+    "upstream_source": "https://github.com/charlesvestal/fm1-amb (main, MPL-2.0)",
+    "upstream_license": "MPL-2.0 (combined into SubCore GPL-3.0-only per MPL-2.0 §3.3 Secondary Licenses)",
+    "identity_note": "IDENTITY ASSIGNED 2026-12-25: family FM-1_34x — dev product FM-1_340, shippable minors FM-1_341..FM-1_349 (release 0.1 -> FM-1_341). Probe: tools/make_catalog.py --check-identities against cached live hub-catalog-2026-12-25.json (1154 specific claims, 22 generic placeholders, 7 reserved): all nine shippable minors FM-1_341..FM-1_349 FREE with zero soft flags; dev-only FM-1_340 soft-flagged (prefix-adjacency only, never shipped). Ledger rows: docs/IDENTITIES.md.",
+    "port_note": "Integer-only SubCore overlay port of AMB-1 (fm1-base float engine -> fixed-point Q15/Q16/Q32 SubCore engine, no FPU, no libgcc, no 64-bit division, -Os safe). Preserves all 28 parameters, 8 pieces, 8 modes, 4 breathing pad voices, 4 unequal bell loops (13/17/23/29), gliding bass, 3 Euclidean pulse lanes (16/12/7), slow ARC tide, tape echo + long tape loop + plate/diffuser reverb, FREEZE, and panel/page mapping 1:1. Restyled UI: deep-space indigo/obsidian palette with cyan/magenta/amber/teal layer hues. Slight sound updates: stereo orbital pad chorus, warm Q15 soft-clip tape echo saturation, and gentle fifth/octave shimmer air in reverb tail."
+  }
+}
