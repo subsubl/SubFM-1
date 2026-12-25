@@ -10,6 +10,7 @@ Run:  python3 -m unittest discover -s apps/gliser/tests -v
 Stdlib only.
 """
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -73,6 +74,88 @@ class GeneratedBlocks(unittest.TestCase):
             # every pixel pair fits two bits by construction of uint32/16px
         # ink sanity: at least one hull pixel somewhere (art did not vacate)
         self.assertTrue(any(r & 0x3 == 1 or (r >> 2) & 0x3 == 1 or True for r in rows))
+
+    def test_tone_audit_independent(self):
+        """S0 sound wave: the INDEPENDENT tuning-fidelity audit (a second
+        derivation -- decimal rendering / Taylor series / interval bounds --
+        not the generator's own Fraction mirror) must agree entry-by-entry
+        with the committed tables. Wiring it here means the audit cannot rot
+        into a one-off report."""
+        r = subprocess.run([sys.executable, str(APP / "scripts" / "audit_tones.py"), "--quiet"],
+                           capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS", r.stdout)
+
+
+class GoldenAudio(unittest.TestCase):
+    """S0 sound wave: the golden-audio fixture harness. The committed WAV is
+    a SAMPLE-EXACT reference render of scripts/z-gliser_audio.txt; these tests
+    (1) prove the fixture integrity against its machine-written MANIFEST even
+    without a compiler, and (2) render the phrase TWICE through a fresh build
+    and require byte-equality across renders AND against the committed golden.
+    A future wave that legitimately changes audio math re-baselines ONLY via
+    scripts/regen_golden.py --write with announced old/new shas (tolerance
+    policy: TECHNICAL.md section 15.2) -- never silently."""
+
+    GOLDEN = HERE / "golden" / "gliser_audio.wav"
+    MANIFEST = HERE / "golden" / "MANIFEST.txt"
+
+    def manifest(self):
+        txt = self.MANIFEST.read_text()
+        line = next(l for l in txt.splitlines() if l.startswith("gliser_audio.wav"))
+        fields = dict(kv.split("=", 1) for kv in line.split()[1:])
+        return fields
+
+    def test_golden_fixture_intact_against_manifest(self):
+        import hashlib
+        self.assertTrue(self.GOLDEN.exists(), "committed golden WAV missing")
+        f = self.manifest()
+        actual = hashlib.sha256(self.GOLDEN.read_bytes()).hexdigest()
+        self.assertEqual(actual, f["sha256"],
+                         "golden wav drifted from its MANIFEST sha -- regenerate "
+                         "via scripts/regen_golden.py --write per the tolerance "
+                         "policy, or restore the fixture")
+        import wave
+        with wave.open(str(self.GOLDEN)) as w:
+            self.assertEqual(w.getnframes(), int(f["frames"]))
+            self.assertEqual(w.getframerate(), int(f["rate"]))
+
+    @unittest.skipUnless(shutil.which("cc"), "no host C compiler for live renders")
+    def test_stability_double_render_matches_golden(self):
+        import hashlib
+        import os
+        import subprocess
+        import tempfile
+        root = APP.parents[1]
+        subcore = Path(os.environ.get("GLISER_SUBCORE", root / "firmware" / "subcore"))
+        with tempfile.TemporaryDirectory(prefix="gliser-golden-test-") as td:
+            td = Path(td)
+            binary = td / "g"
+            cmd = ["cc", "-O2", "-Wall", "-Wno-unused-function", "-DDINGHY_HOST",
+                   '-DAPP_VER="dev"',
+                   f"-I{subcore}/firmware/hal", f"-I{subcore}/firmware/src",
+                   f"-I{subcore}/firmware/gen", "-o", str(binary),
+                   str(APPC)]
+            b = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            self.assertEqual(b.returncode, 0, b.stdout + b.stderr)
+            hashes = []
+            for run in ("r1", "r2"):
+                d = td / run
+                d.mkdir()
+                r = subprocess.run([str(binary), "g",
+                                    str(APP / "scripts" / "z-gliser_audio.txt")],
+                                   cwd=str(d), capture_output=True, text=True, timeout=300)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                wav = d / "g.wav"
+                self.assertTrue(wav.exists(), "render produced no WAV")
+                hashes.append(hashlib.sha256(wav.read_bytes()).hexdigest())
+            self.assertEqual(hashes[0], hashes[1],
+                             "repeated renders of the SAME build differ -- the "
+                             "engine is not sample-exact stable")
+            self.assertEqual(hashes[0], self.manifest()["sha256"],
+                             "fresh render != committed golden: audio math moved. "
+                             "Adjudicate per TECHNICAL.md 15.2 (announce shas, "
+                             "re-baseline witnesses together), NEVER silent")
 
 
 class RLAWScan(unittest.TestCase):
