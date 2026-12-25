@@ -85,6 +85,12 @@ reads only.
   `ag_kill_fade_step` over `AG_KILL_FADE_FRAMES`, then resumes through the
   lane glides. Full victim-selection policy is engine-duty text for a later
   wave; this POC honours the handshake's shape, not its full semantics.
+- **Modulation surfaces (since the S1 sound wave)**: the shared tick-domain
+  LFO steers the LEAD lane's phase step (vibrato) and scales the post-trim
+  mix (downward-only tremolo); while disengaged the render path executes one
+  predictable branch per sample and stays BIT-IDENTICAL to the pre-S1 engine
+  — the golden-audio fixture (§15.2) witnesses exactly that across waves.
+  Design, bounds and control mapping: §15.3.
 
 ## 4. Renderer + frame governor (R1)
 
@@ -118,10 +124,15 @@ glows dim while queued and pulses solid ONLY when the record truly landed.
 race clock -- one tap = one attempt on REGATTA (countdown of at least three
 beats always starting on a bar edge, four bars of racing, a complete run
 becomes a ghost record; a retap or a stop voids an unfinished run, which is
-never stored). Intentionally unused (each with reason in the block): LFO,
-EDIT, ARP, SEQ -- no editor, no arpeggiator, no sequencer editing; audio-take
-recording remains out of scope (the G1 REC job is the race clock, documented
-here so a future recorder wave knows the surface is spoken for either way).
+never stored). **LFO is mapped since the S1 sound wave** (§15.3): it toggles
+the shared-LFO modulation surfaces (lead vibrato + master tremolo, rate
+following KNOB 1's tempo); KNOB 1 gained DOCUMENTED dual-context behaviour
+(its tempo job unchanged, the LFO rate simply follows it -- never a stolen
+job), and every other knob keeps its exact pre-S1 assignment. Intentionally
+unused (each with reason in the block): EDIT, ARP, SEQ -- no editor, no
+arpeggiator, no sequencer editing; audio-take recording remains out of scope
+(the G1 REC job is the race clock, documented here so a future recorder wave
+knows the surface is spoken for either way).
 HOME doubles as a secondary save trigger: docking arms an automatic commit
 WHEN SOMETHING CHANGED (gates still rule the write; §10) and ends any race in
 progress (§14). MIDI-IN CC / pitch-bend: excluded this wave (documented
@@ -143,7 +154,7 @@ unused under `boards=[fm1]`.
 
 ## 7. Tests + probes
 
-- `apps/gliser/tests/test_gliser.py` (42 tests, house unittest idiom):
+- `apps/gliser/tests/test_gliser.py` (51 tests, house unittest idiom):
   generator drift guards (`--check` ×2, now covering BOTH sprite tables),
   independent exact-rational mirrors of
   GL_INC/GL_SIN, sprite packing sanity, **R3 scan** (forbidden entropy tokens
@@ -176,12 +187,26 @@ unused under `boards=[fm1]`.
   entered at ALL 16 phases, start always on a bar edge with >= three beats;
   wall-clock-free scan of the advance functions with DBG scaffolding stripped),
   **G1 rendering/map mirrors** (`GhostSpriteAndMap`: ghost table distinct from
-  the runner; REC carries a real job while the remaining unused rows keep
-  their reasons and the README list shrank truthfully).
+  the runner; REC AND LFO carry real jobs while the remaining unused rows keep
+  their reasons and the README list shrank truthfully),
+  **S0 audit + golden wiring** (`GeneratedBlocks.test_tone_audit_independent`
+  runs `scripts/audit_tones.py` as a drift guard — §15.1; `GoldenAudio`:
+  fixture integrity vs the machine-written MANIFEST + sample-exact stability
+  across two fresh renders AND against the committed golden — §15.2),
+  **S1 modulation mirrors** (`ModulationLaw`: the rate law recomputed for
+  60..240 BPM within 0.1%; vibrato depth in constant cents per GL_INC entry
+  with the int32 intermediate bound PROVED against the real table; tremolo
+  gain bounds downward-only + unity-capped with the worst-mix product
+  re-derived independently from the oscillator flavours; control-map
+  dual-context + deferral citability; runtime-only persistence deferral
+  ENFORCED structurally — engage flag defaults OFF, absent from the persist
+  block, schema length still 54; probe-hook placement keeps the R3 scan
+  region clean).
 - `scripts/hello.txt` — host acceptance matrix (boot → PLAY → beats → shots →
   keys → end). `scripts/z-gliser_probe.txt` +
-  `scripts/z-gliser_persist.txt` + `scripts/z-gliser_race.txt` and
-  `scripts/probe_gliser.py` — the coupled-core probe: SEVEN witnesses:
+  `scripts/z-gliser_persist.txt` + `scripts/z-gliser_race.txt` +
+  `scripts/z-gliser_mod.txt` and
+  `scripts/probe_gliser.py` — the coupled-core probe: NINE witnesses:
   (1) determinism double-run byte-equality (WAV + PPM sha256), isolated
   against persisted state by construction (host storage is process-local RAM;
   the script carries no SAVE/HOME/REC surface — asserted); (2) coupled advance
@@ -203,10 +228,34 @@ unused under `boards=[fm1]`.
   INCLUDING RACES: UIPROBE build over the race script with the full regatta
   field active (countdown plate, ghost sprites, whitewater bursts, banners):
   worst-case draw pass 180–979 µs across repeated host runs — an order of
-  magnitude under the 40 ms redraw floor (ceiling asserted at 2000 µs).
+  magnitude under the 40 ms redraw floor (ceiling asserted at 2000 µs);
+  (8) MODULATION PRESENCE + DETERMINISM (`scripts/z-gliser_mod.txt`, S1 wave):
+  double-run byte-identical (the LFO phase is tick-domain deterministic),
+  then PAIRED against a control render of the SAME script minus its LFO taps
+  (single source of truth; analysis windows parsed from the script's own tap
+  times): divergence must be engagement-gated (bit-identical before engage,
+  bounded by disengage), carry a measured energy delta (threshold ≥ 0.20 of
+  signal RMS; measured 0.472), ride a pulsating envelope (delta env-CV ≥ 2×
+  control; measured 0.834 vs 0.282), collapse after disengage (≤ 5% of the
+  engaged delta; measured 0.000 — phase-aligned restart + retrigger phase
+  reset make full re-convergence the expected physics), and pin zero rails
+  (headroom intact under modulation). Metric-honesty note recorded here: the
+  first-difference/zero-crossing candidates were MEASURED AND REJECTED as
+  vibrato detectors (ratios 0.873 / 1.000 — the tremolo's amplitude dips
+  cancel the vibrato's spectral spread in those statistics), and envelope
+  autocorrelation is confounded by the beat grid (the kick's 2 Hz dominates);
+  the energy-delta + envelope-pulsation pair is the presence contract;
+  (9) TICK COST INCLUDING MODULATION PATHS: UIPROBE build over the mod script
+  reports BOTH the draw-pass frames AND the new AUDPROBE audio-block timers
+  (clock_gettime idiom beside the existing hook, definitions outside the
+  AUDIO-PATH region so the R3 scan keeps its teeth; compiled out of device
+  builds): measured audio-block max 90 µs / mean 14 µs over 1,998 blocks and
+  draw max 255 µs — both orders of magnitude under the 40 ms floor (ceilings
+  asserted at 1000 µs / 2000 µs).
 - Root-suite wiring: RepoB root discovery stays green and grows (the baseline
-  grew 118 → 122 with the persistence wave, 122 → 124 with the G1 race wave:
-  race-script house format + manifest honesty class; the app suite runs via
+  grew 118 → 122 with the persistence wave, 122 → 124 with the G1 race wave,
+  124 → 127 with the sound wave: sound-wave script house format + golden
+  fixture integrity + manifest honesty class; the app suite runs via
   `python3 -m unittest discover -s apps/gliser/tests`).
 
 ## 8. Identity + builder relay
@@ -400,7 +449,7 @@ determinism runs.
 |---|------|-------------|
 | R1 | unbounded per-tick draw work | **IMPLEMENTED**: dirty flags + 40 ms floor + bounded canvas ops + measured worst-case tick cost (UIPROBE build; §4). |
 | R2 | walk-phase wall-clock drift / MIDI-lock [E] | **OUT OF SCOPE, handled by construction**: state advance is tick-domain exclusively (§6); no wall-clock×BPM walk phase exists. |
-| R3 | RNG feeds audio | **IMPLEMENTED**: zero RNG anywhere (const tables only); AUDIO-PATH marker-region scan test forbids entropy tokens; determinism double-run is the behavioural witness (§7). |
+| R3 | RNG feeds audio | **IMPLEMENTED**: zero RNG anywhere (const tables only); AUDIO-PATH marker-region scan test forbids entropy tokens; determinism double-run is the behavioural witness (§7). The S1 shared LFO keeps this by construction: it reads the SAME const `GL_SIN` table and advances purely from `clk_tempo` + the sample count (§15.3) — witness 8 re-proves byte-identical double-runs WITH modulation active. |
 | R4 | no priority inheritance / ISR size assumption | **INHERITED**: ISR-side additions are O(1) publish (bucket fill + index bump) inside the existing kit_clock cadence; all game logic main-loop; mirrors SubCore P1–P4 encoding; transplant inherits the assumption (survey §7(iv)). |
 | R5 | erase gating | **DISCHARGED** (was: moot by design): session persistence now routes through the platform's silence-gated writer discipline — `settings_save`/`settings_load` only, scan-confined to the GL-PERSIST block; release-on-stop makes the confirmed-silence window reachable; settle + gap + dedupe + bounded retries honour the wear doctrine (§10). Spine gates exercised on spine-era bases via `ag_erase_gate_wait`; engine-side gates carry pre-spine pins. |
 
@@ -629,3 +678,200 @@ coupling rewards to Axis B), hazard VARIETY beyond chop, and multi-boat fields
 beyond the two committed slots are G2/G3 territory per the masterplan ladder.
 This wave ships the tight loop: arm → countdown → bar-aligned race → density-
 fed chop → finish ⇒ ghost candidate + best-run banner.
+
+## 15. Sound wave (S0 tuning-fidelity audit + S1 modulation unlock)
+
+Masterplan Axis-B combined wave (2026-12-25): first prove the instruments are
+IN TUNE and their sound is a checked-in fixture (S0), then let the LFO button
+earn its job with integer-discipline modulation surfaces (S1). This section is
+the engineering home; the musician-voice rows live in README.md.
+
+### 15.1 The tuning-fidelity audit (independent recomputation)
+
+The committed `GL_INC`/`GL_SIN` tables had TWO agreeing derivations before
+this wave: `gen_tones.py`'s exact-Fraction generator and the app suite's
+Fraction mirror. A shared mistake in both would sail through — so S0 adds a
+SECOND verifier, `scripts/audit_tones.py`, implementing the derivations
+DIFFERENTLY and checking the COMMITTED block entry-by-entry:
+
+- **GL_INC** (target `f = 440·2^((m−69)/12)`, step `round_half_up(f·2^32/44100)`):
+  (a) high-precision DECIMAL rendering at 60 significant digits (`Decimal`
+  fractional power, `quantize(ROUND_HALF_UP)`) — a different arithmetic machine
+  from the generator's Fractions; (b) FLOAT INTERVAL membership — every entry
+  within ±½ LSB of the double-precision evaluation (an interval check, not a
+  rounding reproduction: it catches a wrong formula even where a rounding path
+  might coincidentally agree); (c) structural laws — strict monotone rise,
+  every consecutive ratio inside `2^(1/12)·(1±1e-6)`, each entry's RECONSTRUCTED
+  frequency `inc·44100/2^32` within 0.02 cents of equal temperament, u32 range,
+  and the A440 anchor recomputed independently of the sweep.
+- **GL_SIN** (target `32767·sin(2πk/256)`): (a) DECIMAL TAYLOR SERIES at 60
+  digits with a literal π — sine computed from its power recurrence, NO libm
+  involved, algorithmically independent of every float path; (b) float
+  cross-check within ±1 LSB (residual differences would be rounding-path
+  artifacts — reported, never hidden); (c) structural invariants — antisymmetry,
+  int16 bounds, peak `tab[64]==32767`, zero crossings, first-quadrant monotone
+  rise, and the SIGNED-emission source-text check (the uint16 unipolar-render
+  trap class).
+
+**Result (2026-12-25, run against the committed block):** 56/56 GL_INC entries
+agree on decimal half-up (max |committed − exact| = 0.4989 LSB, inside the ½-LSB
+bound — every entry is optimally quantized); max tuned deviation 0.00016 cents;
+A440 anchor 42852281 exact. 256/256 GL_SIN entries agree exactly on the decimal
+Taylor rendering (zero rounding-path mismatches); all structural invariants OK.
+The audit is wired into the app suite (`GeneratedBlocks.test_tone_audit_independent`)
+so it cannot rot into a one-off report, and runs in ~0.2 s.
+
+### 15.2 Golden-audio fixtures + the tolerance policy
+
+**The harness.** `scripts/z-gliser_audio.txt` is a deterministic reference
+phrase (default setup, transport up, pentatonic player melody, octave dip and
+back, dock so the release tail lands inside the fixture — audio-only, no shot
+events). `scripts/regen_golden.py` renders it through a plain host build
+(TWICE, self-stability checked before anything is written) and maintains
+`tests/golden/gliser_audio.wav` + a machine-written `MANIFEST.txt` (sha256,
+frames, rate, script, generating engine sha). Default mode COMPAREs (exit 1 on
+drift); `--write` overwrites — the `gen_tables.py --write` ritual shape. The
+app suite's `GoldenAudio` class asserts fixture integrity against the manifest
+(compiler-free leg) AND sample-exact stability: two fresh renders must be
+byte-identical to each other and to the committed golden.
+
+Committed baseline: sha256 `9b506003d18d40981cb5ede6cb9eeee21550824c9039c2c49d680bc3003ced8f`,
+167,424 frames @ 44100 Hz, generated by engine sha `e10cb678…19845` (the
+bdd714c trunk engine — the provenance pin of that tree).
+
+**Why byte-exact expectations are justified.** The whole audio pipeline is
+integer-only by law (docs/RULES.md chip rules, carried in every wave): phase
+accumulators are u32, oscillators read const int16/uint32 tables, levels are
+Q15 int32, the mix is shifts and adds. NO floating-point value ever enters a
+render, so there is no rounding-mode drift, no fast-math variance, no FMA
+contraction risk — the same input bytes through the same C file MUST produce
+the same output bytes on any conforming compiler. That is what makes a
+sample-exact golden a legitimate contract rather than a brittle snapshot: it
+is asserting the absence of nondeterminism, which the determinism probes
+(witnesses 1, 5, 8) already behaviourally require.
+
+**What happens if a future wave legitimately changes audio math.** The
+regeneration ritual, in order: (1) the wave announces the change and its
+witness impact in its docs/PR body; (2) `python3 scripts/regen_golden.py`
+reports the DRIFT with old vs new sha — adjudicate whether the move is
+intended BEFORE writing anything; (3) re-baseline with
+`python3 scripts/regen_golden.py --write` IN THE SAME COMMIT as the engine
+change, quoting the old/new sha pair; (4) every witness or test that encoded
+the old numbers (probe ceilings sized off render statistics, spectral baselines)
+is re-baselined together with its own rationale. **NEVER a silent golden
+update**: an unannounced `--write` defeats the entire fixture's purpose (it is
+the regression net for "audio math moved when nobody said it should"), so the
+suite's compare leg fails loudly until the ritual is followed. Note the
+asymmetry that keeps this cheap: waves that do NOT touch audio math (persistence,
+race modes, modulation-with-LFO-default-OFF) leave the golden untouched BY
+CONSTRUCTION — the S1 wave proves exactly that (its mod-off render path is
+bit-identical to this baseline, witnessed by the same suite test).
+
+### 15.3 Modulation unlock (S1 — the LFO earns dead-button arc #2)
+
+**The shape chosen (coherent small set, each destination justified).** ONE
+shared LFO drives TWO surfaces — not one LFO per destination, because a single
+tick-domain phase source is cheaper (one accumulator, one table read per
+sample), audibly coherent (both destinations breathe together) and trivially
+deterministic:
+
+1. **Lead-lane vibrato via phase modulation.** The pattern studied (not
+   copied — CREDITS.md citation) is SubCore's own reference engine `dinghy.c`
+   (`vib_ph`: a free-running phase accumulator whose sine scales a pitch
+   offset, cited per attribution law). GLISER's expression differs in every
+   load-bearing constant: the rate RIDES THE MUSIC'S GRID (two cycles per
+   beat, refetched per block from `clk_tempo`) instead of a fixed 5.5 Hz; the
+   depth is PROPORTIONAL TO THE NOTE'S PHASE STEP, so the deviation is a
+   constant ~±53 cents (`GL_VIB_SHIFT` 5) at every pitch instead of a fixed
+   semitone fraction; and it touches only the LEAD lane (the melodic voice),
+   leaving the rhythm section clean. Justification: vibrato belongs on the
+   singing lane — it is the one place a player's ear reads "expression", and
+   proportional depth means low notes sway gently and high notes expressively
+   in the same musical way (cents discipline, the A9 quantisation lesson
+   applied to modulation).
+2. **Master tremolo, downward-only.** A Q15 amplitude pulse on the post-trim
+   mix: gain = `32767 − ((32767+lfo)·GL_TREM_DEPTH_Q15)>>15`, floor ≈ 0.75
+   (−25%). Downward-only is a DELIBERATE headroom decision: the four-lane
+   worst case already sits at ~28.7k of 32767 (§3), so any upward gain could
+   clip; dips never can. Musically it reads as the engine-room pulse under
+   the whole crossing — the "water breathing" counterpart to the lead's sway.
+   Rejected candidates recorded for honesty: a filter-ish tilt was considered
+   and dropped this wave (a state-variable filter adds ISR-domain state +
+   coefficient-slew trap surface for a taste the tremolo already covers; S4
+   owns real filter/oscillator-shape work per the masterplan ladder).
+
+**Rate + depth mapping (all-surface law).** `BTN_LFO` tap toggles engage
+(default OFF — see the deferral verdict below); the HUD carries an LFO lamp
+right of the tempo line so the state is visible before AND after the press
+(discoverability without stealing a slot). RATE follows KNOB 1's tempo at two
+cycles per beat — KNOB 1's job is UNCHANGED (tempo), the LFO simply gains
+documented dual-context follow behaviour (CTRL-MAP row says so; the app suite
+asserts the documentation exists). DEPTH rides the documented defaults above
+(no new knob real estate existed: all four knobs + SELECT/ALGORITHM/PRESETS
+carry live jobs, and hold+encoder combos were judged more collision-prone
+than the fixed musical constants — a future wave with a real editor surface
+can revisit). Every engaged surface is real; the remaining unused rows
+(EDIT/ARP/SEQ) keep their reasons; the README's dead-button list shrank
+truthfully (LFO left it THIS wave).
+
+**Integer discipline + proven bounds (no float anywhere).** Vibrato term
+`((inc >> 11) * lfo) >> 9`: the shift split totals >>20 == (lfo Q15 full
+scale)·2^GL_VIB_SHIFT, and the intermediate `(76354085>>11)·32767 = 1.22e9 <
+2^31` is PROVED per-table-entry by the suite mirror (not asserted in prose).
+Tremolo gain bounded `[32767−2·D, 32767]`; mix product `28.7k·32767 = 9.4e8 <
+2^31` re-derived independently from the oscillator flavours in the suite.
+Phase wrap is the u32 accumulator's natural behaviour (instantaneous step
+stays positive: deviation ≤ inc/32 < inc — the voice never stutters backwards).
+
+**Determinism law HOLDS.** The LFO phase advances purely from `clk_tempo` +
+the sample count: no RNG, no clock read, tick-domain by construction (R3 scan
+region stays clean — the AUDPROBE timing hooks are call-site-only inside
+`app_audio` and DEFINED outside the marker region, compiled out of device
+builds). Phase resets to centre on transport stop (phase-aligned restart).
+Witness 8 double-runs byte-identical WITH modulation active; the paired
+energy-delta metrics (§7 item 8) make the effect measurable, not vibes —
+including the honest negative results (rejected metric candidates recorded
+there rather than quietly dropped).
+
+**PERSISTENCE VERDICT — schema-v3 mod persistence: DEFERRED (pre-authorisation
+exercised; written rationale).** Persisting the engage flag (and any future
+depth/rate parameters) would require schema v3: a length-envelope change
+(54 → 56+ bytes), a migrate-vs-refuse verdict for v2 records, allow-list
+extensions, wear-math re-derivation and suite mirrors of all of it — for a
+ONE-BYTE runtime preference whose loss on power-off is benign (the transport
+always boots halted; modulation resting at boot is the safe, silent default).
+The mission pre-authorized either include-or-defer; the deciding factors:
+(a) the profile tree belongs to a coordination window right now and storage
+spine changes are exactly what that window must ratify, not absorb mid-wave;
+(b) runtime-only scope keeps EVERY pre-S1 witness byte-stable by construction
+(the goldens, the persistence writes [2000, 4600], the ghost traces — all
+re-measured unchanged this wave), which is a stronger delivery evidence than
+a migrated schema would have been; (c) the feature is complete and honest
+without persistence (README + CTRL-MAP say so; the app suite ENFORCES the
+deferral structurally — engage flag defaults OFF, absent from the persist
+block, `GL_SESS_LEN2` still 54). A future wave that lands mod persistence
+rides the FULL v3 ritual (§14.4's verdict template applies verbatim to v2→v3:
+loud refusal of foreign epochs, prefix-identity drift guards, migration on
+the next armed write, never boot-time).
+
+### 15.4 Witnesses + gates (S0/S1 evidence ladder pointers)
+
+- (A) Host probes: NINE witnesses (§7) — legacy 1–7 re-run BYTE-STABLE after
+  the S1 engine edits (witness 4's persistence writes [2000, 4600] ms, tail
+  RMS 0.0, witness 5's 73-line trace identical); new 8 (mod presence +
+  determinism) and 9 (mod-inclusive tick cost: audio-block max 90 µs / mean
+  14 µs over 1,998 blocks; draw max 255 µs — ceilings asserted 1000/2000 µs,
+  both orders under the 40 ms floor). Suites: root 124 → **127 OK**, app 42 →
+  **51 OK** (floors grew at every commit).
+- (B) Golden-audio regression: the S0 fixture (`9b506003…`) renders
+  byte-identically through the POST-S1 engine (suite leg 2 + direct A/B vs
+  the pre-S1 hello.wav hash) — modulation-with-LFO-default-OFF does not move
+  audio math, as designed.
+- (C) Device gates: overlay relay build + residency audit recorded in the PR
+  body (residency SET expected UNCHANGED at 17 names — the wave grows EXISTING
+  resident functions' bytes, adds NO AG_RESIDENT symbol; carve/budget lines
+  re-measured honestly; package sha recorded there).
+- (D) Tuning fidelity: §15.1 audit + its suite wiring; tolerance policy
+  §15.2. No version bump, no tag, no release act in this wave (owner-gated
+  acts remain gated; the published 0.1 binary predates race AND modulation —
+  both ride the next owner-called release, metadata kept honest about that).

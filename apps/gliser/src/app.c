@@ -76,6 +76,16 @@ static void gl_tick(uint32_t tick, uint32_t ofs);   /* defined in the AUDIO PATH
                                                      * hoisted above GL-PERSIST so its DBG
                                                      * lines compile wherever they sit */
 #endif
+#if defined(GLISER_UI_PROBE)
+/* S1 sound-wave witness hooks: audio-BLOCK cost including the modulation
+ * paths, timed with the same CLOCK_MONOTONIC idiom as the draw-pass probe.
+ * Prototypes live here (outside the AUDIO-PATH marker region); definitions
+ * sit beside the other host-probe hooks at the foot of the file -- the
+ * resident closure itself carries no timing tokens, so the R3 scan stays
+ * strict and device builds compile all of this away entirely. */
+void gl_audprobe_begin(void);
+void gl_audprobe_end(void);
+#endif
 #include "platform.c"
 #include "kit_clock.h"                              /* tempo, transport, ticks: the kit facility ridden */
 
@@ -217,6 +227,40 @@ static const uint32_t GL_SPR_GHOST_ROWS[GL_SPR_H] = {
 #define GL_SCORE_HI       999u    /* allow-list ceiling for a stored score    */
 #define GL_GHOST_SLOTS    2u      /* ghost boats kept: BEST + most recent     */
 #define GL_BANNER_MS      2500u   /* finish banner deadline (presentation)    */
+/* ---- modulation (S1 sound wave): the shared LFO ----------------------------
+ * ONE tick-domain LFO phase accumulator drives TWO destinations (design +
+ * justification: TECHNICAL.md section 15.3): lead-lane VIBRATO -- phase
+ * modulation, the LFO steering the lead's phase step with depth proportional
+ * to the step, so the deviation is a constant ~+-53 cents at every pitch --
+ * and a master TREMOLO, a downward-only amplitude pulse whose Q15
+ * gain never rises above unity (the four-lane headroom math survives by
+ * construction; dips only, never boosts). The rate rides the music's own grid:
+ * GL_LFO_CYCLES_PER_BEAT cycles per beat, refetched per block from the kit's
+ * clk_tempo (KNOB 1's job stays intact -- the LFO simply FOLLOWS the tempo,
+ * documented dual-context behaviour, never a stolen job).
+ *
+ * Integer discipline + proven bounds (the app suite mirrors all three):
+ *   vibrato term   ((inc >> GL_VIB_TOP_SHIFT) * lfo) >> GL_VIB_BOT_SHIFT
+ *                  intermediate <= (76354085>>11)*32767 = 1.22e9 < 2^31;
+ *                  total shift TOP+BOT == 15 (lfo Q15 full scale) + GL_VIB_SHIFT
+ *   tremolo gain   32767 - (((32767 + lfo) * GL_TREM_DEPTH_Q15) >> 15)
+ *                  in [32767 - 2*GL_TREM_DEPTH_Q15, 32767]  (downward-only)
+ *   mix scale      s * gain, |s| <= ~28.7k post-trim => <= 9.4e8 < 2^31
+ * R3 discipline: the LFO reads the SAME const GL_SIN table as every oscillator
+ * and advances purely from clk_tempo + the sample count -- no RNG, no clock
+ * read, TICK-DOMAIN deterministic by construction (double-run witnesses stay
+ * byte-identical; witness 8 measures the mod-on/off spectral delta). */
+#define GL_LFO_CYCLES_PER_BEAT 2u  /* musical rate law: two cycles per beat   */
+#define GL_LFO_INC_K     3246u     /* per-BPM phase step: round(2^32 * cycles
+                                    * BPM / (60 * 44100)) = 3246 (-0.012% off
+                                    ideal; overflow-safe to BPM 1.3M)         */
+#define GL_VIB_SHIFT     5u        /* vibrato depth law: inc >> 5 ~= +-53 cents
+                                    * peak (comparable to the studied +-1/2-
+                                    * semitone ceiling, our own constant)     */
+#define GL_VIB_TOP_SHIFT 11u       /* overflow-split halves of the >>20 total */
+#define GL_VIB_BOT_SHIFT 9u        /* 11 + 9 == 15 (lfo Q15) + GL_VIB_SHIFT   */
+#define GL_TREM_DEPTH_Q15 4096u    /* tremolo dip depth, Q15: gain floor
+                                    * 32767 - 2*4096 = 24575 (~0.75, -25%)    */
 
 /* ---- palette-indirect inks (theme-neutral; owner skinnable later) ----------
  * Screen RGB565 via the gfx RGB() macro. Every pixel routes through these
@@ -327,6 +371,13 @@ static uint8_t gl_sea_state = 2;                    /* KNOB 2: shimmer rows 3..7
 static uint8_t gl_hud_page = 0;                     /* SEL button: meter / about pages */
 static uint8_t gl_fx_on = 1;                        /* FX button: spray + wake toggle */
 static uint8_t gl_preset = 1;                       /* PRESETS: session bundle index */
+static volatile uint8_t gl_mod_on = 0;              /* BTN_LFO: modulation engage (S1 sound wave).
+                                                     * Main-loop-written, ISR-read (same culture as
+                                                     * gl_pat_sel). Runtime-only BY DESIGN this wave:
+                                                     * it deliberately does NOT join the saved session
+                                                     * (schema-v3 persistence deferred with written
+                                                     * rationale, TECHNICAL.md section 15.3) -- default
+                                                     * OFF keeps every pre-S1 witness byte-stable. */
 
 /* ---- boat + scenery state (main-loop domain, derived from buckets) -------- */
 static uint16_t gl_cell;                            /* boat cell 0..GL_CELLS-1 */
@@ -399,7 +450,7 @@ static uint8_t gl_gx_live[GL_GHOST_SLOTS];
  * BTN_FX: spray/wake effects toggle
  * BTN_SEL: HUD page cycle (meter / about)
  * BTN_ENV: held = lead lane sustains (release ramp extended while held)
- * BTN_LFO: unused: modulation surfaces have no meaning in a 3-pattern POC instrument; reserved for a later wave
+ * BTN_LFO: modulation engage (S1 sound wave -- dead-button arc #2 earned): tap toggles the shared LFO; lead-lane vibrato (phase modulation, ~+-53 cents, depth proportional to pitch) + master tremolo (downward-only soft pulse); rate follows KNOB 1 tempo at two cycles per beat; HUD lamp shows the engaged state; runtime-only this wave -- engagement deliberately does NOT join the saved session (schema-v3 deferral rationale: TECHNICAL.md section 15.3)
  * BTN_EDIT: unused: there is no editor in the POC; pattern selection lives on KNOB 3
  * BTN_GLO: tap tempo (kit clock_tap; the tapped tempo joins the saved session)
  * BTN_HOME: stop the transport and bring the boat back to the dock; docking arms an automatic session save WHEN SOMETHING CHANGED (gates still rule the write); docking also ENDS any race in progress -- an unfinished run is never stored
@@ -410,7 +461,7 @@ static uint8_t gl_gx_live[GL_GHOST_SLOTS];
  * BTN_REC: arm/disarm the race clock (G1): on REGATTA, one tap = one attempt -- a countdown of at least three beats that ALWAYS starts on a bar edge, four bars of racing under the density-fed regatta law, then a bar-aligned finish; a complete run becomes a ghost boat (schema v2) and arms the gated save chain; a retap or a stop voids an unfinished run (never stored) and the armed intent dies with it -- a fresh attempt taps REC again
  * ENC_SELECT: palette cycle (three water skins, owner-brandable later; the chosen skin joins the saved session)
  * ENC_ALGORITHM: lane-mute cycle (ALL -> kick -> hat -> bass -> lead -> ALL; the mute state joins the saved session)
- * ENC_KNOB1: tempo 60..180 BPM (kit latches per beat: C5-safe; persisted)
+ * ENC_KNOB1: tempo 60..180 BPM (kit latches per beat: C5-safe; persisted; since S1 the LFO rate ALSO follows this tempo at two cycles per beat -- documented dual-context behaviour, the knob's own job unchanged)
  * ENC_KNOB2: sea state (shimmer rows + spray density; persisted)
  * ENC_KNOB3: pattern select (HARBOR / OPEN WATER / REGATTA density ladder; persisted; REGATTA is the race pattern -- arm the race clock with REC)
  * ENC_KNOB4: lead lane trim (level 0..100%; persisted)
@@ -505,18 +556,39 @@ AG_RESIDENT static void gl_voice_on(gl_voice_t *v, uint8_t note, uint8_t wave, u
 static uint32_t gl_shed_left;                     /* P2 fade-out frames remaining */
 #endif
 
+/* ---- the shared LFO (S1 sound wave; ISR domain only) -----------------------
+ * One phase accumulator, advanced per rendered sample WHILE ENGAGED: phase
+ * spans 2^32 per cycle and reads through the SAME const GL_SIN table as every
+ * oscillator -- no new entropy source, no clock read, R3 holds by construction.
+ * gl_lfo_inc is refetched per block from the kit's own clk_tempo (volatile,
+ * written main-loop by KNOB 1 / presets / tap): the modulation rides the
+ * music's grid at GL_LFO_CYCLES_PER_BEAT cycles per beat. The engage flag is
+ * main-loop-written (gl_panel); while disengaged NOTHING below executes beyond
+ * one predictable branch -- the mod-off render path stays bit-identical to the
+ * pre-S1 engine (the golden-audio fixture witnesses exactly that). */
+static uint32_t gl_lfo_ph;                           /* LFO phase (ISR domain) */
+static uint32_t gl_lfo_inc;                          /* per-sample step, from clk_tempo */
+
 AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
 {   /* the mix: four mono lanes added into the zeroed stereo buffer (L = R),
      * trimmed >>1 for four-lane headroom; under a shed request the master mix
-     * fades through the platform's own kill-fade helper, then resumes */
+     * fades through the platform's own kill-fade helper, then resumes. With
+     * the LFO engaged the lead lane carries vibrato and the master carries a
+     * downward-only tremolo (bounds proven in the tunables block above). */
     uint32_t i;
     uint32_t k;
 #if GLISER_SPINE
     if (!gl_shed_left && ag_shed_take(&ag_ring))
         gl_shed_left = AG_KILL_FADE_FRAMES;       /* P2 in shape: the ladder asked */
 #endif
+    gl_lfo_inc = clk_tempo * GL_LFO_INC_K;         /* per-block rate refetch: two cycles per beat */
     for (i = 0; i < n; i++) {
         int32_t s = 0;
+        int32_t lfo = 0;                           /* the shared mod signal; 0 while disengaged */
+        if (gl_mod_on) {
+            gl_lfo_ph += gl_lfo_inc;
+            lfo = GL_SIN[gl_lfo_ph >> 24];
+        }
         for (k = 0; k < 4u; k++) {
             gl_voice_t *v = &gl_v[k];
             if (v->dip) {                                 /* retrigger dip: level to zero */
@@ -534,12 +606,28 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
             } else if (v->note) {
                 v->amp = gl_slew(v->amp, v->amp_tgt, 4); /* attack/release glide, floored */
                 s += (gl_osc(v, v->ph) * v->amp) >> 15;
-                v->ph += v->inc;
+                if (gl_mod_on && k == GL_L_LEAD) {
+                    /* VIBRATO: the LFO steers the lead's phase step. Depth is
+                     * proportional to the step (a constant ~+-53 cents at every
+                     * pitch); the shift split (>>11 then >>9 == >>20 total ==
+                     * lfo Q15 full scale * 2^GL_VIB_SHIFT) keeps the intermediate
+                     * product under 2^31 -- bound mirrored in the app suite. */
+                    v->ph += v->inc + (int32_t)(((int32_t)(v->inc >> GL_VIB_TOP_SHIFT) * lfo)
+                                                >> GL_VIB_BOT_SHIFT);
+                } else {
+                    v->ph += v->inc;
+                }
             } else if (v->amp) {
                 v->amp = gl_slew(v->amp, 0, 4);           /* released: fade out, then rest */
             }
         }
         s >>= 1;                                         /* four-lane headroom trim */
+        if (gl_mod_on) {
+            /* TREMOLO: downward-only amplitude pulse -- the Q15 gain never rises
+             * above unity, so the four-lane headroom math (~28.7k worst case <
+             * 32767) survives untouched; dips only, never boosts. */
+            s = (s * (int32_t)(32767 - (((32767 + lfo) * (int32_t)GL_TREM_DEPTH_Q15) >> 15))) >> 15;
+        }
 #if GLISER_SPINE
         if (gl_shed_left) {
             int32_t g = ag_kill_fade_step(GL_LVL, gl_shed_left--);
@@ -643,10 +731,19 @@ AG_RESIDENT static void app_audio(int32_t *out, uint32_t n)
      * sounding at the stop edge would hold their level forever (measured:
      * RMS pinned post-HOME), and the confirmed-silence gate could only ever
      * expire into the platform's forced-erase escape. Idempotent per block;
-     * inlined here (no new symbol) so the residency set is untouched. */
+     * inlined here (no new symbol) so the residency set is untouched.
+     * S1 sound wave: the shared LFO restarts PHASE-ALIGNED after a stop (a
+     * re-engaged vibrato always begins from its centre), and under the
+     * GLISER_UI_PROBE host-measurement build the whole block is timed --
+     * modulation paths included (witness 9); device builds compile the
+     * timing hooks away entirely. */
+#if defined(GLISER_UI_PROBE)
+    gl_audprobe_begin();
+#endif
     clock_audio(n);
     if (!clk_run) {
         uint32_t k;
+        gl_lfo_ph = 0;                              /* S1: phase-aligned restart */
         for (k = 0; k < 4u; k++) {
             gl_v[k].note = 0;
             gl_v[k].pend_note = 0;
@@ -655,6 +752,9 @@ AG_RESIDENT static void app_audio(int32_t *out, uint32_t n)
         }
     }
     gl_render(out, n);
+#if defined(GLISER_UI_PROBE)
+    gl_audprobe_end();
+#endif
 }
 
 /* ============================= AUDIO PATH END =============================== */
@@ -1605,6 +1705,13 @@ static void gl_draw_hud(void)
         draw_text_box(200u + k * 10u, 208u, 8, &FONT_S, ch, GLC_DIM, 0);
     }
     if (gl_busy) draw_text_box(140, 212, 94, &FONT_S, "BUSY +1", GLC_METER_HOT, 0);
+    /* S1 modulation lamp (discoverability: the LFO's state visible before and
+     * after the press -- all-surface law). Right of the tempo line, beside the
+     * mute lamps column; two bounded fills + one short text box, governor-safe
+     * (witness 7/9 re-measure the draw pass with it in place). */
+    lcd_fill(228u, 222u, 8u, 8u, gl_mod_on ? GLC_LAMP_ON : GLC_LAMP_OFF);
+    draw_text_box(200u, 222, 26, &FONT_S, "LFO",
+                  gl_mod_on ? GLC_TEXT : GLC_DIM, 0);
 }
 
 static void gl_draw_about(void)
@@ -1793,6 +1900,16 @@ static void gl_panel(void)
     }
     if (pressed & (1u << BTN_GLO)) { clock_tap(); gl_mark_hud(); gl_mark_sess(); }
     if (pressed & (1u << BTN_FX)) { gl_fx_on ^= 1u; gl_mark_field(); gl_mark_sess(); }
+    if (pressed & (1u << BTN_LFO)) {
+        /* S1 sound wave: modulation engage/disengage -- dead-button arc #2
+         * earned. Main-loop write, ISR read (volatile; same culture as
+         * gl_pat_sel). NO gl_mark_sess(): runtime-only BY DESIGN this wave
+         * (TECHNICAL.md section 15.3 deferral verdict -- the LFO's sway lives
+         * for the current power-on; schema-v3 persistence was pre-authorized
+         * as a documented deferral and judged not-worth-the-sprawl here). */
+        gl_mod_on ^= 1u;
+        gl_mark_hud();                             /* the lamp shows the state */
+    }
     if (pressed & (1u << BTN_SEL)) { gl_hud_page = (uint8_t)(gl_hud_page ^ 1u); gl_mark_hud(); }
     if (pressed & (1u << BTN_OCT_DOWN) && gl_oct_shift > 0u) { gl_oct_shift--; gl_mark_sess(); }
     if (pressed & (1u << BTN_OCT_UP) && gl_oct_shift < (uint8_t)GL_OCT_HI) { gl_oct_shift++; gl_mark_sess(); }
@@ -2002,5 +2119,29 @@ __attribute__((destructor)) static void gl_probe_summary(void)
     if (gl_probe_n)
         fprintf(stderr, "GLISER UIPROBE SUMMARY frames=%u max_us=%u mean_us=%u\n",
                 gl_probe_n, gl_probe_max_us, gl_probe_sum_us / gl_probe_n);
+}
+/* S1 sound-wave witness 9: AUDIO-BLOCK cost including the modulation paths --
+ * same host-measurement idiom as the draw-pass probe above (CLOCK_MONOTONIC via
+ * gl_probe_now_ns), compiled out of device builds and normal host renders
+ * entirely. Definitions live OUTSIDE the AUDIO-PATH marker region on purpose:
+ * the resident closure carries no timing tokens (the R3 scan stays strict);
+ * app_audio merely calls the two hooks under the same build flag. */
+static uint64_t gl_aud_n;
+static uint32_t gl_aud_max_us, gl_aud_sum_us;
+static long gl_aud_t0_ns;
+void gl_audprobe_begin(void) { gl_aud_t0_ns = gl_probe_now_ns(); }
+void gl_audprobe_end(void)
+{
+    uint32_t us = (uint32_t)((gl_probe_now_ns() - gl_aud_t0_ns) / 1000);
+    gl_aud_n++;
+    if (us > gl_aud_max_us) gl_aud_max_us = us;
+    gl_aud_sum_us += us;
+}
+__attribute__((destructor)) static void gl_audprobe_summary(void)
+{
+    if (gl_aud_n)
+        fprintf(stderr, "GLISER AUDPROBE SUMMARY blocks=%llu max_us=%u mean_us=%u\n",
+                (unsigned long long)gl_aud_n, gl_aud_max_us,
+                (uint32_t)(gl_aud_sum_us / gl_aud_n));
 }
 #endif

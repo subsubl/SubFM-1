@@ -34,10 +34,11 @@ brain on this hardware — the machinery first, the polish later.
 | **FX** | spray and wake on / off |
 | **SEL** | HUD page: activity meter / about |
 | **ENV** (hold) | the lead keeps ringing while you hold it |
+| **LFO** | gentle motion on demand: tap once and the lead line sways with vibrato while the whole mix breathes with a soft pulse; tap again to let it rest. Its rate follows your tempo — and its switch lives for the current power-on only |
 | **MASTER** | volume (as always) |
 | MIDI in | notes play like the keys; a DAW's clock and transport lead the boat |
 
-A few buttons (LFO, EDIT, ARP, SEQ) deliberately do nothing in this
+A few buttons (EDIT, ARP, SEQ) deliberately do nothing in this
 version — there is no editor, no arpeggiator, no sequencer editing and no
 audio-take recording yet. They are listed with their reasons in
 `TECHNICAL.md` so nothing is silently missing.
@@ -68,6 +69,17 @@ a fresh record flashes **NEW BEST** across the sea. Stop mid-race, change the
 pattern, or tap REC again and the attempt simply doesn't count — nothing
 half-finished is ever stored.
 
+## Feeling the motion
+
+Tap **LFO** and the tune starts to breathe: the lead line picks up a gentle
+sway (vibrato) while the whole mix pulses softly together (tremolo), at a
+rate that follows your tempo — two sways per beat, so faster music shakes
+faster. The little LFO lamp beside the tempo readout shows when it is awake;
+tap LFO again and everything settles back to still. What the LFO does is not
+remembered between power-ons — this version keeps it a moment-by-moment
+choice, and the reasoning (including why saving it waits for a later schema
+decision) lives in `TECHNICAL.md`.
+
 ## Honesty corner
 
 - This is version **0.1**, a proof of concept, shipped as **beta**. It proves
@@ -79,9 +91,10 @@ half-finished is ever stored.
   back as ghost boats. The SAVE lamp glows while it waits for a quiet moment
   and flashes once it has truly stored them — it never writes over your music.
   What is NOT kept: your position mid-crossing, your laps and the wake behind
-  you — every power-on starts a fresh crossing from the dock, by design. The
-  engineering story (and why saving waits for silence on this hardware) lives
-  in `TECHNICAL.md`.
+  you — every power-on starts a fresh crossing from the dock, by design — and
+  the LFO's engage switch rests too (tap it again each visit; a deliberate
+  choice for this version, reasoned in `TECHNICAL.md`). The engineering story
+  (and why saving waits for silence on this hardware) lives in `TECHNICAL.md`.
 - The scene survey found no speedboat-themed app among the 583 FM-1 firmwares
   catalogued on 2026-12-24 (the nearest neighbour was SURF SLOOP, a surf game
   riding music waves). GLISER claims that empty lane with entirely original

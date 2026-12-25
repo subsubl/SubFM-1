@@ -1,0 +1,22 @@
+# GLISER golden-audio reference phrase (S0 sound wave, masterplan Axis B).
+# The deterministic fixture render: DEFAULT setup (nothing persisted, LFO
+# disengaged by construction), transport up at 200 ms, a pentatonic player
+# melody over the OPEN WATER groove, one octave dip and back, then DOCK (stop)
+# so the release tail lands inside the golden -- the same release-on-stop path
+# the persistence silence gate depends on. AUDIO-ONLY: no shot events (the
+# hello.txt matrix owns the screen proofs; goldens stay small and focused).
+#
+# Every line carries the '<ms>' prefix per the house shot-script law (bare
+# keywords are silently skipped by the host rig). Regenerate the committed
+# golden ONLY through scripts/regen_golden.py --write (documented ritual,
+# TECHNICAL.md section 15.2); never hand-edit tests/golden/*.
+200 btn 12
+700 midi 0x90 69 100
+1200 midi 0x90 72 100
+1700 midi 0x90 74 100
+2200 btn 0
+2400 midi 0x90 76 100
+2900 btn 1
+3100 midi 0x90 79 100
+3400 btn 12
+3800 end
