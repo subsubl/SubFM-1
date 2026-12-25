@@ -35,13 +35,14 @@ brain on this hardware — the machinery first, the polish later.
 | **SEL** | HUD page: activity meter / crossing log / about — turn cycles forward through all three |
 | **ENV** (hold) | the lead keeps ringing while you hold it |
 | **LFO** | gentle motion on demand: tap once and the lead line sways with vibrato while the whole mix breathes with a soft pulse; tap again to let it rest. Its rate follows your tempo — and its switch lives for the current power-on only |
+| **ARP** | the squalling acid line: tap once and a snaking, filter-swept bass melody weaves over the groove — its length and character follow the water you're sailing (calm harbor lines loop evenly, open water wanders against the bar, regatta drives hard); slides glide from note to note without re-attacking, and the hi-hats poke accents into it. Tap again to let it rest. Like the other switches, it lives for the current power-on only |
 | **EDIT** | the workbench: each tap applies the next tweak in a fixed cycle — slide every lane's notes one beat around the bar, play the bar backwards, tune the bass and lead notes up to a semitone sharper or flatter, stamp a little drum fill into the last beat, or hand everything back. A star after the pattern name on the tempo line shows the bench holding your edit; switching pattern, preset or docking puts it down |
 | **MASTER** | volume (as always) |
 | MIDI in | notes play like the keys; a DAW's clock and transport lead the boat |
 
-A few buttons (ARP, SEQ) deliberately do nothing in this
-version — there is no arpeggiator and no step-by-step sequencer editing yet.
-They are listed with their reasons in
+A few buttons (SEQ) deliberately do nothing in this
+version — there is no step-by-step sequencer editing yet.
+It is listed with its reason in
 `TECHNICAL.md` so nothing is silently missing.
 
 ## Watching the coupling

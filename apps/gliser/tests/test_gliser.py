@@ -1345,8 +1345,14 @@ class GhostSpriteAndMap(unittest.TestCase):
         edit = cm.get("BTN_EDIT", "")
         self.assertIn("bench", edit.lower(), "EDIT must carry the tool-bench job")
         self.assertNotIn("unused", edit.lower())
+        # S2 sound wave: ARP earned dead-button arc #4 -- the acid line took
+        # the row (truthful shrink, same owner law; README's unused list
+        # shrank with it)
+        arp = cm.get("BTN_ARP", "")
+        self.assertIn("acid", arp.lower(), "ARP must carry the acid-line job")
+        self.assertNotIn("unused", arp.lower())
         # the deliberately-unused rows that REMAIN still carry reasons
-        for k in ("BTN_ARP", "BTN_SEQ"):
+        for k in ("BTN_SEQ",):
             self.assertIn(k, cm)
             self.assertIn("unused", cm[k].lower())
         # README's unused list shrank truthfully with each feature landing
@@ -1354,8 +1360,10 @@ class GhostSpriteAndMap(unittest.TestCase):
         line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
         self.assertNotIn("REC", line)
         self.assertNotIn("LFO", line, "LFO is mapped since S1 -- the list must shrink")
+        self.assertNotIn("ARP", line, "ARP is mapped since S2 -- the list must shrink")
         self.assertIn("**REC**", readme, "README control table must gain the REC row")
         self.assertIn("**LFO**", readme, "README control table must gain the LFO row")
+        self.assertIn("**ARP**", readme, "README control table must gain the ARP row")
 
 
 class ModulationLaw(unittest.TestCase):
@@ -2891,9 +2899,26 @@ class VpDrumEngines(unittest.TestCase):
         hat = ((16384 * 32767) >> 15) * hlvl >> 15
         hat = (hat * t_hat) >> 15               # shipped: hat engine trim
         s += kick + hat
+        pre_acid = s
+        # S2 sound wave: the acid line joins the ledger. Declared bound chain
+        # (tunables block): stage-2 output clamped +-32767 -> amp/vel unity ->
+        # staged (t>>3)*g>>12 at the largest real g (Driven 47514 verbatim) ->
+        # *LVL>>15. Every intermediate proven < 2^31 here too.
+        alvl = int(re.search(r"#define GL_SYN_ACID_LVL\s+(\d+)", self.SRC).group(1))
+        fm = re.search(r"GL_SYN_ACID_FLAVOR\[7\]\s*=\s*\{(.*?)\};", self.SRC, re.S)
+        self.assertIsNotNone(fm, "flavor table not found")
+        gmax = max(int(x[2]) for x in re.findall(r"\{\s*(\d+),\s*(\d+),\s*(\d+),", fm.group(1)))
+        self.assertEqual(gmax, 47514, "largest level g must stay Driven 1.45 verbatim")
+        acid_worst = ((((32767 * 32767) >> 15) * 32767 >> 15) >> 3) * gmax >> 12
+        self.assertLess(acid_worst, 2**31, "acid pre-LVL intermediate overflow")
+        acid_contrib = (acid_worst * alvl) >> 15
+        s += acid_contrib
         out = (s * gmix) >> 15
         self.assertLess(out, 32767, f"VP headroom ledger breached: {out} >= 32767")
         self.assertLessEqual(out, 24000, "ledger grew past its documented planning band")
+        self.assertEqual(out, 11196,
+                         "shipped ledger drift: stage-2 acid changed the worst case "
+                         "(re-derive via vp_ledger_s2.py mirror, then update THIS pin)")
 
     def test_duck_depth_within_studied_law(self):
         row = self._row("GL_KIT_DUCK")
@@ -2923,6 +2948,291 @@ class VpDrumEngines(unittest.TestCase):
         for token in ("gl_kick.on", "gl_hat.on", "gl_duck_q24"):
             sites = [mm.start() for mm in re.finditer(re.escape(token), self.SRC)]
             self.assertTrue(sites, f"{token} has no render site")
+
+
+class StageTwoAcidLaw(unittest.TestCase):
+    """S2 sound-wave mirrors (stage 2, acid line): every derived constant in
+    app.c's GL_VP_SYNTH blocks recomputed INDEPENDENTLY here from the studied
+    laws (fm1-HYP1 @ 825bf72, app/dsp/amb.c -- svf_coefs 766-773, acid_step
+    1095-1176, acid_note 997-1004, render_acid 2727-2858, ACID_SOUND
+    653-666) -- the house drift-guard discipline. Integer Q-format stance
+    continued: no float enters the engine; the mirrors use math only here."""
+
+    SRC = src()
+    SR = 44100.0
+
+    def _body(self, fn_name: str) -> str:
+        """Extract a static function's body (up to the column-0 closing brace),
+        tolerating the AG_RESIDENT storage prefix this house puts on resident
+        engines (gl_render is 'AG_RESIDENT static void ...' -- the bare ^static
+        anchor of the sibling helper would miss it)."""
+        t = self.SRC
+        m = re.search(rf"^(?:AG_RESIDENT\s+)?static\s+[^\n]*\b{re.escape(fn_name)}\(",
+                      t, re.M)
+        if m is None:
+            raise AssertionError(f"{fn_name} not found")
+        j = t.index("\n}", m.end())
+        return t[m.end():j]
+
+    @staticmethod
+    def _q15(x):
+        """Q15 round-half-up via Decimal -- EXACTLY the generator's method
+        (scripts/gen_synth_tables.py), so tie cases can never split the
+        drift guard from the shipped table."""
+        from decimal import Decimal, ROUND_HALF_UP
+        return int((Decimal(repr(float(x))) * Decimal(32768)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP))
+
+    @staticmethod
+    def _q24(x):
+        """Q24 round-half-even via builtin round -- the synconsts.py method
+        that produced the shipped EDEC constants (mirrored faithfully)."""
+        return int(round(float(x) * 16777216))
+
+    def _svf_row(self, f, k):
+        """Exact mirror of amb.c:766-773 svf_coefs (TPT, tan-warp preweighted),
+        quantised Q15 like the shipped tables (scripts/gen_synth_tables.py)."""
+        import math
+        fc = min(max(f, 40.0), 16000.0)
+        g = math.tan(math.pi * fc / self.SR)
+        c0 = 1.0 / (1.0 + g * (g + k))
+        c1 = g * c0
+        c2 = g * c1
+        return (self._q15(c0), self._q15(c1), self._q15(c2), self._q15(k))
+
+    def _acid_table(self):
+        m = re.search(r"GL_SYN_SVF_ACID\[32\]\[8\]\s*=\s*\{(.*?)\n\};", self.SRC, re.S)
+        self.assertIsNotNone(m, "GL_SYN_SVF_ACID not found")
+        rows = re.findall(r"\{([^}]*)\}", m.group(1))
+        self.assertEqual(len(rows), 32)
+        return [[int(x) for x in re.findall(r"-?\d+", r)] for r in rows]
+
+    def test_svf_acid_tables_derivation_exact(self):
+        """All 32 buckets x both stages recomputed from the amb.c coefficient
+        law: bucket b <-> cutoff octave-space q4 = -4+4b over the 60 Hz base
+        (clamp band amb.c:2740), stage 1 k1 = 1.45-1.38*res @ res authored
+        0.35 (amb.c:2735), stage 2 = fc*1.15, k=1.2 (amb.c:2740-2741)."""
+        import math
+        k1 = 1.45 - 1.38 * 0.35
+        tbl = self._acid_table()
+        for b in range(32):
+            oct_rel = (-4.0 + 4.0 * b) / 16.0
+            fc = min(max(60.0 * (2.0 ** oct_rel), 50.0), 14000.0)
+            want = list(self._svf_row(fc, k1)) + list(self._svf_row(fc * 1.15, 1.2))
+            self.assertEqual(tbl[b], want, f"acid SVF bucket {b} (fc={fc:.1f}) drift")
+
+    def test_svf_product_bounds_under_state_clamp(self):
+        """Bound-chain proof data: largest coefficient that can ever meet a
+        clamped state (+/-32767) keeps every product < 2^31, and the prescaled
+        oscillator domain (raw <= 62260 declared, >>2) bounds v3 <= 55522."""
+        tbl = self._acid_table()
+        cmax = max(abs(v) for row in tbl for v in row[:3] + row[4:7])
+        self.assertLessEqual(cmax, 32768, "LP coefficients exceed Q15 unity")
+        self.assertLess(cmax * (32767 + 15565), 2**31, "coef x v3 product overflow")
+        self.assertLess(32768 * 32767, 2**31, "coef x state product overflow")
+
+    def test_flavor_rows_verbatim_from_acid_sound(self):
+        """Drive/normalise/level rows re-derived from ACID_SOUND (amb.c:653-666)
+        subset: Saw/Square adrv1.0 g1.0, Driven adrv1.5 g1.45, Sub 1.1/0.95,
+        Bleep 0.9/0.85, Fifth 1.1/0.85, Organ 1.0/0.95. Drive gain law
+        (1.6+1.5*res)*adrv @ res 0.35 in Q12; normalisation 1/min(adrv,1.3)
+        (amb.c:2836) in Q15."""
+        m = re.search(r"GL_SYN_ACID_FLAVOR\[7\]\s*=\s*\{(.*?)\};", self.SRC, re.S)
+        self.assertIsNotNone(m)
+        rows = [[int(x) for x in re.findall(r"\d+", r)[:3]]
+                for r in re.findall(r"\{([^}]*)\}", m.group(1))]
+        want = [(1.0, 1.0), (1.0, 1.0), (1.5, 1.45), (1.1, 0.95),
+                (0.9, 0.85), (1.1, 0.85), (1.0, 0.95)]
+        for (adrv, g), row in zip(want, rows):
+            drv = int(round((1.6 + 1.5 * 0.35) * adrv * 4096))
+            nrm = self._q15(1.0 / min(adrv, 1.3))
+            gg = self._q15(g)
+            self.assertEqual(row, [drv, nrm, gg],
+                             f"flavor row (adrv={adrv}, g={g}) drift from ACID_SOUND")
+
+    def test_mask_threshold_probabilities(self):
+        """Gate/accent/slide/mutate thresholds are the studied fractions on the
+        byte scale: density 0.55 (+0.3 step-0 bias capped at 1.0), chord-tone
+        0.8, octave-zero 0.55, accent 0.3, slide 50*0.007=0.35, mutate
+        40*0.0025+0.05*0.5 midpoint=0.125 -> byte 32."""
+        def dv(name):
+            mm = re.search(r"#define %s\s+(\d+)u?" % name, self.SRC)
+            self.assertIsNotNone(mm, name)
+            return int(mm.group(1))
+        self.assertEqual(dv("GL_SYN_DENS"), round(0.55 * 256))
+        self.assertEqual(dv("GL_SYN_DENS_HI"), round(min(0.55 + 0.3, 1.0) * 256))
+        self.assertEqual(dv("GL_SYN_CHORD"), round(0.8 * 256))
+        self.assertEqual(dv("GL_SYN_OCTZ"), round(0.55 * 256))
+        self.assertEqual(dv("GL_SYN_ACCP"), round(0.3 * 256))
+        self.assertEqual(dv("GL_SYN_SLIDEP"), round(50 * 0.007 * 256))
+        self.assertEqual(dv("GL_SYN_MUTP"), round((40 * 0.0025 + 0.05 * 0.5) * 256))
+        self.assertEqual(dv("GL_SYN_LKHAT_Q15"), self._q15(0.6))
+
+    def test_note_fold_window_c2_to_b2(self):
+        """acid_note fold (amb.c:997-1004 shape): anchors {C2,D2,E2}=36/38/40,
+        chord-tone offsets DEG {0,2,..,14} or random 0..11, octave draws 0..3
+        -- EVERY combination folds into [36,47] (C2..B2) and lands inside the
+        GL_INC window [24,79] (indices 12..23 of 56). Exhaustive over the
+        whole draw space, not sampled."""
+        deg = [0, 2, 4, 6, 8, 10, 12, 14]
+        for anchor in (36, 38, 40):
+            for off in deg + list(range(12)):
+                for oct_draw in range(4):
+                    n = anchor + off + 12 * oct_draw
+                    while n > 47:
+                        n -= 12
+                    while n < 36:
+                        n += 12
+                    self.assertTrue(36 <= n <= 47, f"fold escaped C2..B2: {n}")
+                    self.assertTrue(24 <= n <= 79, "fold outside GL_INC window")
+
+    def test_envelope_decay_constants_q24(self):
+        """edec mirrors synconsts.py exactly: dec midpoint 0.06*2^(50*0.05)
+        s (P authored 50, no surface -- documented), accent variant x0.6,
+        per-32-sample decay exp(-6.9*32/(dec*SR)) in Q24 (accumulating
+        quantity -> the GL_KIT_ADEC24 integer precedent, ONE declared int64
+        multiply site)."""
+        import math
+        dec = 0.06 * (2 ** (50 * 0.05))
+        want_n = self._q24(math.exp(-6.9 * 32.0 / (dec * self.SR)))
+        want_a = self._q24(math.exp(-6.9 * 32.0 / (dec * 0.6 * self.SR)))
+        mn = re.search(r"#define GL_SYN_EDEC_Q24\s+(\d+)", self.SRC)
+        ma = re.search(r"#define GL_SYN_EDEC_ACC_Q24\s+(\d+)", self.SRC)
+        self.assertIsNotNone(mn and ma)
+        self.assertEqual(int(mn.group(1)), want_n)
+        self.assertEqual(int(ma.group(1)), want_a)
+
+    def test_edge_glide_velocity_laws(self):
+        """Amplitude edge 0.006/sample (~4 ms, amb.c:2843), slide glide
+        0.0012/sample (~50 ms, amb.c:2749), velocity law 0.75 base + 0.25 span
+        toward unity on accent (amb.c:2736 shape; the midi-vel 120:90 message
+        at amb.c:1160 has no GLISER MIDI-out leg -- audio gain carries the
+        accent weight, documented deviation)."""
+        def dv(name):
+            mm = re.search(r"#define %s\s+(\d+)" % name, self.SRC)
+            self.assertIsNotNone(mm, name)
+            return int(mm.group(1))
+        self.assertEqual(dv("GL_SYN_EDGE_Q15"), self._q15(0.006))
+        self.assertEqual(dv("GL_SYN_GLIDE_Q15"), self._q15(0.0012))
+        vn, vs = dv("GL_SYN_VEL_N_Q15"), dv("GL_SYN_VEL_SPAN_Q15")
+        self.assertEqual(vn, self._q15(0.75))
+        self.assertLessEqual(vs, self._q15(0.25))
+        # monotone in acc, stays under unity for every legal acc
+        for acc in (0, 19661, 32767):
+            vel = vn + ((acc * vs) >> 15)
+            self.assertTrue(vn <= vel <= 32767, f"velocity law breached at acc={acc}")
+
+    def test_gate_arithmetic_zero_five_five(self):
+        """Gate length 0.55 x step_len (amb.c:1164) computed at runtime as
+        (step_samples * 18022) >> 15 with the SAME tempo clamp as the duck
+        recovery (60..180 BPM, 661500/bpm samples per sixteenth)."""
+        self.assertIn("18022", self.SRC, "gate fraction constant missing")
+        for bpm in (60, 90, 120, 180):
+            sl = 661500 // bpm
+            gate = (sl * 18022) >> 15
+            self.assertLessEqual(abs(gate - 0.55 * sl), 1.0,
+                                 f"gate drift at {bpm} BPM: {gate} vs {0.55*sl:.1f}")
+            self.assertTrue(0 < gate < sl * 2, "gate outside plausible range")
+
+    def test_nosynth_control_build_contract(self):
+        """Attribution culture (mirrors the NOVP contract pin): GLISER_NOSYNTH
+        compiles the whole synth out -- gate text present, engage handler
+        guarded, and the sustained-source fields have render sites."""
+        m = re.search(r"#if defined\(GLISER_NOSYNTH\)\s*\n#define GL_VP_SYNTH 0u", self.SRC)
+        self.assertIsNotNone(m, "GLISER_NOSYNTH control gate missing")
+        for token in ("gl_acid.on", "gl_acid.amp", "gl_acid.env", "gl_acid.gate_left"):
+            sites = [mm.start() for mm in re.finditer(re.escape(token), self.SRC)]
+            self.assertTrue(sites, f"{token} has no render site")
+        # quiet discipline: sustained sources JOIN the engine's word
+        q = re.search(r"static int gl_quiet\(void\)\s*\{(.*?)\n\}", self.SRC, re.S)
+        self.assertIsNotNone(q)
+        self.assertIn("GL_VP_SYNTH", q.group(1), "acid line absent from gl_quiet")
+        self.assertIn("a->gate_left", q.group(1), "slide-held sentinel unwatched")
+
+    def test_synth_region_integer_only_single_int64_site(self):
+        """Chip law, stage-2 delta form: comments stripped file-wide -> no
+        float/double tokens, no 64-bit division, ZERO uint64 casts (baseline
+        count preserved), and the declared int64 multiply budget moves from 9
+        to EXACTLY 10 -- the one new site being the Q24 envelope decay inside
+        the acid render block. Any further growth is a declaration event."""
+        code = re.sub(r"/\*.*?\*/", "", self.SRC, flags=re.S)
+        code = re.sub(r"//[^\n]*", "", code)
+        self.assertIsNone(re.search(r"\b(float|double)\b", code),
+                          "float/double token in CODE (comments excluded)")
+        self.assertEqual([], [d for d in re.findall(r"in(?:t64|64_t)\)?[^;\n]*/[^;/]", code)
+                              if "t64" in d], "64-bit division appeared")
+        self.assertNotIn("(uint64_t)", code, "undeclared uint64 cast appeared")
+        total = len(re.findall(r"\(int64_t\)", code))
+        self.assertEqual(total, 10,
+                         f"int64 multiply-site budget breached: {total} != 10 "
+                         "(9 baseline + 1 declared acid envelope decay)")
+        # locate the acid render block in the RAW source (the marker lives in
+        # a comment -- stripping first would erase it), then strip that region
+        raw_s = self.SRC.index("ACID LINE voice")
+        raw_e = self.SRC.index("#if GL_VP_DRUMS", raw_s)
+        seg = re.sub(r"/\*.*?\*/", "", self.SRC[raw_s:raw_e], flags=re.S)
+        seg = re.sub(r"//[^\n]*", "", seg)
+        sites = re.findall(r"\(int64_t\)[^;]*", seg)
+        self.assertEqual(len(sites), 1, f"acid block int64 sites: {sites}")
+        self.assertIn("gl_acid.env", sites[0], "the lone site must be the envelope decay")
+
+    def test_determinism_seed_carried_no_clock_leaks(self):
+        """Mask stream is seed-carried (GL_SYN_AR_SEED, NR canonical LCG
+        constants shared with the house streams) and advanced ONLY in the tick
+        domain -- gl_ar/GL_AC_* never appear in the acid RENDER block (the
+        clk_run read there is the engine release guard, the kick/hat
+        precedent, not a timing leak into generated content)."""
+        seed = re.search(r"#define GL_SYN_AR_SEED\s+(0x[0-9A-Fa-f]+)u", self.SRC)
+        self.assertIsNotNone(seed)
+        self.assertEqual(int(seed.group(1), 16), 0x3D4E5F60)
+        mul = re.search(r"#define GL_NZ_MUL\s+(\d+)u", self.SRC)
+        add = re.search(r"#define GL_NZ_ADD\s+(\d+)u", self.SRC)
+        self.assertEqual((int(mul.group(1)), int(add.group(1))), (1664525, 1013904223))
+        body = self._body("gl_render")
+        i = body.index("ACID LINE voice")
+        j = body.index("#if GL_VP_DRUMS", i)
+        acid_part = body[i:j]
+        self.assertNotIn("gl_ar", acid_part, "mask stream touched in RENDER domain")
+        self.assertNotIn("GL_AC_", acid_part, "mask macro expanded in RENDER domain")
+
+    def test_slot_maps_and_lengths(self):
+        """Slot tables: lengths HARBOR 12 / OPEN WATER 7 ODD (turns against
+        the bar BY CONSTRUCTION -- the polyrhythm signature) / REGATTA 16;
+        flavors Organ/Saw/Driven-Squelch; anchors C2/D2/E2. SLOT_LEN stores
+        the length macros by name -- resolved through their defines here."""
+        def macro(name):
+            mm = re.search(r"#define %s\s+(\d+)u?" % name, self.SRC)
+            self.assertIsNotNone(mm, name)
+            return int(mm.group(1))
+        m = re.search(r"GL_SYN_SLOT_LEN\[3\]\s*=\s*\{([^}]*)\}", self.SRC)
+        self.assertIsNotNone(m)
+        names = re.findall(r"GL_SYN_LEN_\w+", m.group(1))
+        self.assertEqual(names, ["GL_SYN_LEN_HARBOR", "GL_SYN_LEN_WATER",
+                                 "GL_SYN_LEN_REGATTA"], "slot length order drifted")
+        lens = [macro(n) for n in names]
+        self.assertEqual(lens, [12, 7, 16])
+        self.assertEqual(lens[1] % 2, 1, "OPEN WATER length must stay ODD (polyrhythm)")
+
+        def rowvals(name):
+            mm = re.search(re.escape(name) + r"\[3\]\s*=\s*\{([^}]*)\}", self.SRC)
+            self.assertIsNotNone(mm, name)
+            return [int(x.rstrip("u")) for x in re.findall(r"\d+", mm.group(1))]
+        self.assertEqual(rowvals("GL_SYN_SLOT_FLAVOR"), [6, 0, 2])
+        self.assertEqual(rowvals("GL_SYN_SLOT_ANCHOR"), [38, 36, 40])
+
+    def test_ctrlmap_arp_row_earned_truthfully(self):
+        """All-surface law: ARP left the deliberately-unused list THIS wave
+        with a real job row; SEQ remains unused WITH its reason (truthful
+        shrink, owner law)."""
+        cm = re.search(r"CTRL-MAP BEGIN(.*?)CTRL-MAP END", self.SRC, re.S)
+        self.assertIsNotNone(cm, "CTRL-MAP block not found")
+        arp = re.search(r"BTN_ARP:([^\n]*)", cm.group(1))
+        self.assertIsNotNone(arp)
+        self.assertIn("acid", arp.group(1).lower())
+        self.assertNotIn("unused", arp.group(1).lower())
+        seq = re.search(r"BTN_SEQ:([^\n]*)", cm.group(1))
+        self.assertIsNotNone(seq)
+        self.assertIn("unused", seq.group(1).lower())
 
 
 if __name__ == "__main__":
