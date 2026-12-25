@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-25T14:45:43Z",
+  "updated": "2026-12-25T15:19:36Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
   "firmwares": [
@@ -39,10 +39,10 @@
     {
       "id": "subspace",
       "name": "SubSpace",
-      "version": "0.1",
+      "version": "0.2",
       "author": "Prometheus lab / subsubl",
       "license": "GPL-3.0-only",
-      "description": "Generative ambient machine for the FM-1, ported 1:1 from AMB-1 onto SubCore with a deep-space UI and subtle sound updates: stereo orbital pad chorus, warm tape echo saturation, and gentle shimmer tail. Eight pieces, four bell loops, Euclidean pulse, freeze.",
+      "description": "Generative ambient machine for the FM-1, ported 1:1 from AMB-1 onto SubCore with a 7-page canvas GUI, pseudo-3D UFO SpeedBoat voyage, stereo orbital chorus, warm tape saturation, and shimmer tail. Eight pieces, four bell loops, Euclidean pulse, freeze.",
       "tags": [
         "ambient",
         "generative",
@@ -50,16 +50,16 @@
         "subcore"
       ],
       "artifact": {
-        "url": "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.1/subspace-0.1.fwsc",
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.2/subspace-0.2.fwsc",
         "urls": [
-          "https://subsubl.github.io/SubFM-1/fw/subspace-0.1.fwsc",
-          "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.1/subspace-0.1.fwsc"
+          "https://subsubl.github.io/SubFM-1/fw/subspace-0.2.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.2/subspace-0.2.fwsc"
         ],
-        "sha256": "1bda74e9742cfe12c5e2504222ee1db17e42e4212c587840297630721990e4ce",
+        "sha256": "6545ea20b3ea32d785524c327ec55d6f2edd84821a641d6850cebf7ad706ba7c",
         "size_bytes": 612280,
         "format": "fwsc"
       },
-      "identity": "FM-1_341",
+      "identity": "FM-1_342",
       "min_subcore": "subcore-v0.3.1",
       "boards": [
         "fm1"
