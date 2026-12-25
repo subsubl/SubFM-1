@@ -1,9 +1,41 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-23T20:42:52Z",
+  "updated": "2026-12-25T00:25:18Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
   "firmwares": [
+    {
+      "id": "gliser",
+      "name": "GLISER Sound System",
+      "version": "0.1",
+      "author": "Prometheus lab / subsubl",
+      "license": "GPL-3.0-only",
+      "description": "A speedboat rides your tune: press PLAY and a little internally-clocked loop plays while the boat crosses the water one wake-cell per beat, faster when the music is busy. SAVE remembers your setup for next time. Proof-of-concept coupled overlay on SubCore.",
+      "tags": [
+        "game",
+        "overlay",
+        "rhythm",
+        "poc"
+      ],
+      "artifact": {
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/gliser-v0.1/gliser-0.1.fwsc",
+        "urls": [
+          "https://subsubl.github.io/SubFM-1/fw/gliser-0.1.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/gliser-v0.1/gliser-0.1.fwsc"
+        ],
+        "sha256": "9d88dfdbe63fa27ebb42fc5de7e00b03876e18a9452cc6568a8c53f2b8c78eb7",
+        "size_bytes": 612276,
+        "format": "fwsc"
+      },
+      "identity": "FM-1_171",
+      "min_subcore": "subcore-v0.3.1",
+      "boards": [
+        "fm1"
+      ],
+      "source": "https://github.com/subsubl/SubFM-1/tree/main/apps/gliser",
+      "channel": "beta",
+      "homepage": "https://subsubl.github.io/SubFM-1/app/gliser/"
+    },
     {
       "id": "subtest",
       "name": "SUBTEST",
