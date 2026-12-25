@@ -61,6 +61,17 @@ file here beyond this repo's own GPL-3.0-only terms.
   Licence-posture detail per ingredient: TECHNICAL.md section 16.5.
 - Chip deltas / conversion plan / risk register R1–R5 framing:
   `DT-DEEP-STUDY.md` §6–§7 and `REPORT.md` §7.
+- Milestone-cadence shape (G2 progression wave): the STUDIED pattern is the
+  dossier §1.6 boss/level-up/floor-descent trigger structure — rewards gated
+  by honest progress thresholds rather than grind time, a celebration at the
+  moment of earning ("LEVEL UP: Ln"), and rewards that couple to identity
+  (the stairs / the floor effect travel WITH the player). Re-expressed as
+  GLISER's own derived-gear economy: two fixed score thresholds over the
+  standing persisted best (gold wake at 20, night livery at 32 == the provable
+  quiet-race ceiling), gear DERIVED at render time and never stored, session
+  telemetry RAM-only by crossing-state doctrine. Zero code, tables or values
+  copied from Dungeon-Tracker; the citation is the cadence shape, per the
+  attribution law.
 - Empty-lane claim: the scene survey established [V-absence, 2026-12-24] that
   no speedboat-named/themed app exists among the 583 catalogued FM-1
   firmwares; nearest neighbour SURF SLOOP (a surf game riding music waves) was

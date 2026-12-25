@@ -1077,3 +1077,257 @@ provenance note vs committed MANIFEST must agree).
 - Device gate: FM1_OVERLAY=gliser relay build rc0 + package sha recorded;
   overlay proof legs re-passed (residency set equality, carve re-measured,
   L2 tamper refusal, stock parity) — numbers in the PR body.
+
+## 17. Progression & scoring (G2 wave — masterplan Axis A)
+
+Masterplan Axis-A G2 row = contract (session stats, local records board,
+milestone unlocks coupling rewards to Axis B; studied shape: DT dossier §1.6
+trigger pacing — cited in CREDITS.md, zero copied code). Built on verified
+baseline origin/main `2b0150e`. Three design goals shipped as three surfaces;
+the storage clause was decided-and-documented FIRST (section 17.6). Musician-
+voice rows live in README.md ("Keeping score"); this section is the
+engineering home.
+
+### 17.1 What shipped (contract mapping)
+
+| Goal | Surface | Mechanism | Persisted bytes added |
+|---|---|---|---|
+| Session stats | CROSSING LOG page (SEL middle page) | `gl_stats_beat(d, step)` consumed at exactly two sites; chain law + saturations; signed PB delta | ZERO |
+| Records board | log-page headline row + two gear lamps | READ-VIEW over the EXISTING schema-v2 ghost slots (`gl_gh_*` mirrors) | ZERO |
+| Milestone unlocks | gold wake trail + night-livery boat | `gl_gear_bits()` DERIVED purely from the standing persisted best | ZERO |
+
+Schema v2 remains FROZEN at its recomputed 54-byte envelope; the full verdict
+and the v3 sketch are section 17.6.
+
+### 17.2 Session-stat architecture (consume-only by construction)
+
+- TWO consumption points, structurally pinned by the suite: the ordinary
+  advance path (`gl_apply` passes the booked beat total + the applied step)
+  and the regatta law (`gl_race_beat` passes the raced density `d` + the
+  law-computed step). A third site would double-book; the suite fails on it.
+- CHAIN LAW (density-weighted streaks on busy passages): a beat with
+  `d >= GL_BUSY_ON` (6) links +1; `d >= GL_RUSH_ON` (12, whitewater-density)
+  links +2; a quiet bar BREAKS the chain to 0. Session top (`gl_combo_best`)
+  tracks the longest streak independently of breaks. Saturation: chains at
+  `GL_COMBO_CAP` (999), distance at `GL_STAT_DIST_MAX` (99999) — the readouts
+  are 3-/5-digit by construction and the glyph budget is proven (17.5).
+- Personal-best delta: `int16_t`, computed `score - prev_best` only when a
+  previous best stood; magnitude bounded by `GL_SCORE_HI` (999) so it can
+  never wrap (proven exhaustively in the suite over the reachable domain).
+  Honest placeholders: `FIRST` for a first-ever finish, `--` before any race.
+- DOCK RHYTHM: `gl_stats_dock()` zeroes EXACTLY the six session counters
+  (distance, chain, combo-best, race count, delta, first-flag) and NEVER
+  touches the `gl_gh_*` record mirrors — called at boot and at every HOME
+  dock alongside the existing beats/laps reset. Records and gear stand; the
+  session log resets with the boat (crossing-state doctrine, same as
+  position/laps/wake — section 10).
+- BINDING REGRESSION LAWS hold BY CONSTRUCTION: scoring reads only
+  already-computed quantities (beat totals, the race-law step), writes
+  nothing back into the tick domain (ring/recorder/ghost/cell/wake/pattern/
+  tempo state — structurally scanned by the suite), introduces no randomness
+  and no clock reads, and emits trace lines only under `GLISER_DBG`. The
+  suite ALSO enforces the consume-only property statically: the scoring /
+  gear / dock / formatter bodies contain no tick-domain writes and no
+  `settings_`/`area_` calls. Live confirmation on the final engine: witness
+  [5] ordered-trace byte-identical double-run (trace lines=73,
+  identical=True, commits=3, echo-beats=32, writes=[54, 54] with the v2
+  length recomputed=54) and witness [6] conservation HOLDS on all 32 raced
+  beats (quiet accr=0 chops=0 score=32 vs dense accr=36 chops=6 score=26,
+  best-rule 1/0) — both RE-PASSED with the progression stack active.
+
+### 17.3 Records board: a read-view over the G1 slots
+
+The board renders the standing persisted best straight from the existing
+slot-0 mirror (score, pattern context via the signature, steps-presence) plus
+session-side run count and last delta. It writes NOTHING: ghost recording,
+the strict-improvement best rule and ghost replay arithmetic are untouched —
+ghost boats still replay byte-identically (witness [5]). INTEROP WITH G1 is
+therefore read-only by construction: the board cannot corrupt a ghost, and a
+refused/corrupt record simply shows the empty state (`NO RUNS YET`).
+
+NAVIGATION (all-surface law): the SEL HUD-page cycle EXTENDED from two pages
+to three (activity meter → CROSSING LOG → about; `(gl_hud_page + 1) %
+GL_PAGE_N`). This is the mission's sanctioned extension of an existing job,
+not a new button grab; CTRL-MAP rows for BTN_SEL/BTN_HOME document the grown
+jobs, and every page stays reachable. No encoder/button took a new assignment
+this wave; the deliberately-unused list (EDIT/ARP/SEQ) is unchanged and still
+truthful.
+
+LAW #8 COMPLIANCE: every rendered string on the new surfaces is pure
+telemetry or musical wording — `DIST n`, `BEATS n`, `CHAIN xN`, `TOP xN`,
+`RUNS n`, `PB ±n/FIRST/--`, `BEST n <PATTERN>`, `NO RUNS YET`, `SPRINT +1`
+(unchanged) — ZERO system-wait/theater wording anywhere; internal density
+terminology stays in code/comments only.
+
+### 17.4 Milestone unlocks: the derived-gear economy
+
+- `gl_gear_bits()` is a PURE function of the standing persisted best:
+  bit0 (GOLD WAKE) when `gl_gh_steps[0]` stands and
+  `gl_gh_score[0] >= GL_UNLOCK_WAKE` (20); bit1 (NIGHT LIVERY) when
+  `gl_gh_score[0] >= GL_UNLOCK_LIVERY` (32). Monotone in the score, O(1)
+  (two compares, no tables), recomputed per render, NEVER stored — so nothing
+  can desync from the record, and the five refusal layers extend to rewards
+  for free: an empty/corrupt record yields gear 0 (refusal culture applies
+  to what it governs).
+- CEILING CERTIFICATE (why 32 is the right threshold): the quiet-race maximum
+  is provable — 16 raced beats × 2 cells (the busy-but-flat rung of the
+  shared race law) − 0 chop penalties = 32, and the rush rung is STRICTLY
+  WORSE for score (+1 cell − `GL_CHOP_PEN` 2 = net −1 vs busy-flat). The
+  clean REGATTA groove sits busy-but-flat on every bar (suite-proved
+  exhaustively over the parsed pattern tables under the mute rule), so the
+  quiet race ATTAINS 32 exactly: NIGHT LIVERY is the perfect-four-bars
+  certificate, attainable by playing clean, never by grinding. GOLD WAKE at
+  20 tiers below it (roughly two-thirds of a clean race — earnable early,
+  honestly).
+- RENDERING DISCIPLINE: gold wake recolours only the freshest two foam cells
+  (`GLC_WAKE_GOLD`), older cells keep `GLC_SEA_HI`, same bounded rect count;
+  the night livery is a THIRD authored table (`GL_SPR_ROWS_NIGHT`) produced
+  by the `gen_sprite.py` marker approach, distinct art in BOTH directions
+  (suite-pinned), drawn through palette-indirect ink tokens
+  (`GLC_NIGHT_HULL/DECK/SAIL` — a skin wave swaps VALUES, never code) inside
+  the existing 16×8 bounded pixel loop (same op count as the runner table).
+- RAM-HONESTY PRECEDENT RESPECTED: no wider texture/grain families unlocked
+  (the P3 word-sized-bound exclusion stands); liveries reuse the existing
+  2-bit packed-table machinery; zero new resident symbols; no new RAM beyond
+  the six session-stat variables (+16 B `.data`, see 17.5).
+- NO DARK PATTERNS: no timers, no randomness (RNG never feeds audio, scoring
+  or unlocks — gear derivation is deterministic from the stored best), no
+  purchasables, no moving targets. The owner is the user AND the audience;
+  the economy states its rules on the screen.
+
+### 17.5 Rendering budgets + residency/carve statement
+
+- GLYPH BUDGET (SPRINT precedent applied to every new string): worst-case
+  row widths RECOMPUTED against the platform `FONT_S_ADV` table by the suite
+  (parsed advances, parsed box widths, parsed pattern names): row1
+  theoretical max `DIST 99999  BEATS 4294967295` = 205 px ≤ 224 box; row2
+  `CHAIN x999  TOP x999` = 146 ≤ 180; row3 `RUNS 255  PB -999` = 124 ≤ 224
+  (plus `FIRST`/`--` placeholders); row4 `BEST 999  OPEN WATER` = 156 ≤ 224
+  (`NO RUNS YET` = 89). All fit with headroom at the saturating bounds.
+- FRAME-GOVERNOR IDIOM PRESERVED: all new drawing is bounded work inside the
+  existing passes (four governed text boxes + two lamp rects + one sprite
+  table swap + up to two wake-cell recolours). Measured over the progression
+  witness script with EVERYTHING active (LOG page visits, lamps lit, night
+  livery, gold wake): draw-pass max = 253 µs vs the 40 000 µs floor (~158×
+  under); the NEW logic-pass probe (brackets panel input + race poll +
+  consumption incl. the stat sites + persist poll, per iteration) max =
+  29 µs mean ≈ 0, with a ≥50 µs slow-tail gate that stayed SILENT on the
+  witnessed runs; audio-block max = 96 µs (path untouched).
+- RESIDENCY / CARVE (reported honestly beside the prior figure, per the
+  residency law): ZERO new `AG_RESIDENT` marks and ZERO resident-function
+  source edits (diff-hunk survey: docs/constants/main-loop/renderer/
+  probe-hook domains only); residency SET stable at 17 names — device
+  audit-extraction placed==listed equality PASSED on both the G2 run and a
+  same-harness origin/main baseline run. CARVE (.audio_text, resident
+  closure only): 2344 B measured on the G2 engine beside 2352 B on the
+  baseline run through the IDENTICAL harness — minus 8 B with no resident
+  source change, i.e. compiler layout/packing shift around the unchanged
+  closure; reported beside the prior rather than hidden. RAM `.data+.bss`
+  18864 → 18880 B (+16 B: the six session-stat variables, alignment-padded —
+  main-loop domain, outside the carve). Image 67884 → 69068 B (+1184 B
+  main-loop/renderer growth). Window 5276 → 5268 B. No STOP-AND-REPORT
+  condition triggered (no new resident symbols, no set change).
+
+### 17.6 STORAGE-STANCE VERDICT (decided-and-documented FIRST, per the clause)
+
+**VERDICT: RUNTIME-ONLY + DERIVED-FROM-EXISTING-RECORD. Schema v2 stays
+FROZEN at its recomputed 54-byte envelope; this wave adds ZERO persistent
+bytes.** Enforcement is behavioural, not merely documented: probe witness 11
+arms gated writes on BOTH runs of the progression script and every write lands
+at EXACTLY the recomputed v2 length ([54, 54] twice per run), and the suite
+structurally pins the stance (zero progression tokens anywhere in the
+GL-PERSIST block; the LEN2 formula recompute == 54; the scoring bodies make
+no storage calls).
+
+Why NOT a clean v3 now (the clause's other branch, weighed and rejected):
+(a) NOTHING persist-worthy is new — the records board reads slots G1 already
+writes, gear DERIVES from the standing best, and session telemetry is
+GAME-live crossing state by the section-10 doctrine (position/laps/wake are
+RAM-only; persisting their cousins would contradict it); (b) a clean v3
+carries real costs the fence cannot absorb: length-envelope skip discipline
+(the proven v1→v2 prefix-compat pattern re-proved for v3), a migrate-vs-refuse
+verdict on the §14.4 template, sector-wear math re-derived BEFORE
+implementation, ghost-slot compatibility analysis, and a re-pricing of every
+LEN2 assertion in three suites — all storage-spine work the profile-tree
+coordination window owns (S1/S3 deferral precedent: spine changes are ratified
+there, not absorbed mid-wave); (c) the wear math shows NO win: every new byte
+would ride the SAME coalesced silence-gated write path (erase cadence
+unchanged — writes stay armed by parameter changes and race finishes only),
+so v3 buys migration complexity and pin churn for read-mostly figures the
+derivation already covers. Sprawl is not acceptable; sprawl avoided.
+
+**V3 DESIGN SKETCH (for a later wave that owns the spine):** were a future
+wave to add genuinely persist-worthy history (e.g. a cross-session career
+mode), v3 would carry: per-pattern-context best distances (three u16 fields,
+one per pattern), lifetime session totals (u32 distance / beats / chains), and
+— ONLY if derivation ever proved insufficient — an unlock-flag byte (it
+should not: derivation is the honest default). Envelope: epoch 3, length
+54 → ~72 B; the v2 prefix (epoch+length+eight parameters+slot epoch+both
+ghost records+CRC position semantics) stays byte-identical at its current
+offsets so OLD readers refuse v3 LOUDLY by epoch/length (the §10 refusal
+layers, unchanged) and NEW readers accept v2 with compiled defaults for the
+absent fields (skip-forward discipline per the v1→v2 pattern). Migration:
+whole-record on the next ARMED write, never boot-time (§14.4 verdict template
+applies verbatim). Ghost slots: header-last commit keeps the slot region
+stable INSIDE the extended envelope; a slot-offset change would need the
+compatibility analysis done before implementation, not after. Wear: +~18 B
+per write on the existing path — sector-erase count unchanged (arming rules
+untouched), so the §14.5 budget math extends by payload size alone. REOPEN
+CONDITION: a wave that adds persist-worthy gameplay history beyond ghost
+replay AND the coordination window ratifies spine changes. Until then the
+deferral stands and the suite enforces it structurally.
+
+### 17.7 Witnesses + gates (G2 evidence ladder pointers)
+
+- Probe witness 11 (`scripts/z-gliser_prog.txt`, three-phase script: casual
+  busy-crossing chain build AND break + LOG-page visits; REGATTA QUIET
+  ceiling race + first finish + HOME dock; REGATTA DIRTY sub-best finish +
+  resumed gold-wake crossing): determinism double-run BYTE-IDENTICAL
+  (outputs + ordered instrumented trace, 139 lines, identical=True);
+  stat-law python mirror EXACT on all 61 consumed beats (distance/chain/top
+  recomputed from parsed constants incl. dock resets); chain shown growing on
+  busy passages and breaking on quiet bars; fin arithmetic witnessed (quiet
+  ceiling score=32, had=0 first=1 delta=32, gear 0→3 BOTH milestones at once;
+  dirty finish score=30 < best 32 → strict-improvement HOLD, best slot kept,
+  signed delta −2, gear monotone); behavioural storage freeze ([54, 54] both
+  runs); PIXEL witnesses on MEASURED 565 triples — gear lamps
+  LAMP_OFF(57,68,82) → lit WAKE_GOLD(255,206,82) + NIGHT_DECK(255,178,65);
+  records-headline ink ABSENT pre-best / PRESENT post-best; night hull
+  (41,44,74) + deck replace the runner hull (238,242,246) post-unlock with
+  the runner ink gone; gold wake 0 px pre-unlock → 38 px on the resumed
+  crossing once the foam ring wraps; tick cost INCLUDING the scoring
+  consumption points and the unlock rendering (draw max 253 µs, logic-probe
+  max 29 µs, audio max 96 µs — all far under the 40 ms floor; HOST-measured,
+  compiled out of device builds).
+- Regression witnesses [5]/[6] RE-PASSED on the progression engine (numbers
+  in 17.2); witnesses 1–4 and 7–10 re-passed unchanged — full driver run:
+  PROBE: ALL WITNESSES PASS (RC=0), eleven legs.
+- Suites GREW, never shrank: root 130 → 133 OK (GliserProgressWave wiring:
+  progression-script house format + manifest honesty without identity drift +
+  golden-announcement agreement untouched), app 62 → 73 OK (ProgressionLaw ×
+  11: chain boundaries + saturation, gear purity/monotonicity/refusal-safety,
+  ceiling-certificate coupling, signed-delta bounds, storage-stance
+  structural enforcement, dock-rhythm exactness, consume-only containment,
+  glyph budget recomputed, night-livery table discipline, palette-indirect
+  gear inks, CTRL-MAP row truth).
+- GOLDEN AUDIO UNCHANGED: `regen_golden.py` COMPARE re-verified
+  byte-identical (sha256 25b96b95e36cc38f8b67718bc4fe9ceed21b511269436cd53a16
+  c8739285ce5e, frames 167424 @ 44100 Hz) — the wave consumes state WITHOUT
+  perturbing tick-domain streams, so NO re-baseline ritual was invoked and
+  the announcement↔MANIFEST agreement pins stand as the P3 wave left them
+  (§15.2 tolerance policy honoured: silence where nothing moved).
+- Device gate: `FM1_OVERLAY=gliser` relay build rc0 — package
+  `build/gliser.fwsc` 612 276 B, sha256
+  `a459dd987ef560ec4888c009c6206aca01913145471d74664bb157e8d0bd4e27`,
+  identity FM-1_170 (dev identity normal). Overlay proof legs ALL PASS
+  against THIS engine: L1 declared-overlay build rc0 with residency judged
+  on the OVERLAY list 17/17 + audit-extraction placed==listed equality; L2
+  tamper-drop refusal (exit 6, offender gl_render named); L7 undeclared
+  stock build rc0 with rebuilt image sha == frozen fm1 golden
+  (2450bde7…) — additive-only posture intact inside the same harness.
+  Baseline attribution run (origin/main engine, identical harness) recorded
+  for the carve/RAM/image deltas in 17.5.
+- Fence review: `git diff --stat origin/main..HEAD` touches apps/gliser/**
+  ONLY (+ the sanctioned root-test wiring `tests/test_gliser_app.py`);
+  guarantee spine, web/site/catalog/registry/subcore trees untouched; no
+  tags/releases/version acts (owner-gated; next public drop awaits his call).
