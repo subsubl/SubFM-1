@@ -262,6 +262,111 @@ static const uint32_t GL_SPR_GHOST_ROWS[GL_SPR_H] = {
 #define GL_TREM_DEPTH_Q15 4096u    /* tremolo dip depth, Q15: gain floor
                                     * 32767 - 2*4096 = 24575 (~0.75, -25%)    */
 
+/* ---- HYP-flavour slice (P3 wave): grain bed + chord drift ------------------
+ * Owner-directed contained slice of the studied HYP-1 sound architecture
+ * (P3-INTEGRATION-BLUEPRINT.md path A, slice 1 = A1 + A2; A3 deferred,
+ * section 16.4). ORIGINAL integer implementations informed by the studied
+ * architecture -- no code or tables copied from the GPL-3.0 source (license
+ * posture per item: CREDITS.md + section 16.5). Everything below lives in
+ * EXISTING resident functions (gl_render / gl_tick / app_audio): zero new
+ * AG_RESIDENT symbols, residency SET stays 17 names (device gate re-measures
+ * the carve; section 16.3).
+ *
+ * TWO fixed-seed integer recurrences stand in for the studied noise engine:
+ * the classic multiplier/increment pair (public-domain canonical constants,
+ * Numerical-Recipes lineage -- the same family the studied engine uses, KB
+ * section 2.5) is OUR instantiation with OUR seeds. Neither is an entropy
+ * source: both states are pure functions of the render/tick history, so the
+ * R3 law holds in strengthened form (no clock, no OS randomness, byte-identical
+ * double-runs witnessed by probes 1/10). Token discipline: the audio-path
+ * region names no banned entropy token, in code OR comments.
+ *
+ * A1 grain bed: white + pink-cascade + brown-depth + impulse-crackle (4 of
+ * the studied 8 colour families -- subset rationale in section 16.2) mixed
+ * into ONE texture layer under the lanes, shaped by TWO fixed-seed recurrences
+ * and THREE floor-guarded envelopes (all slews reuse the resident gl_slew
+ * primitive -> exact-zero arrival, no dead-zone stall). Level and grain
+ * density ride the PERSISTED sea state (KNOB2 dual-context, documented in the
+ * CTRL-MAP), and a kick-only pump ducks the bed downward-only (KB 2.5: the
+ * pump ducks harder than the master duck -- our master carries no duck at
+ * all, so a bed-only duck is strictly harder; the four-lane headroom proof
+ * survives because pump and tremolo and shed can only REDUCE).
+ * PROVEN bounds (app-suite SliceLaw simulates the exact expressions against
+ * adversarial streams AND the algebraic arguments hold by induction):
+ * |white| <= 32768; cascade stages are convex glides toward their input =>
+ * |gp|,|gq| <= 32768 invariant from zero; brown's leaky recurrence has input
+ * in [-2048,2047] and gain 64 => gr invariant on [-131072,131008]; crackle
+ * <= 128 (envelope-scaled +-1..128); texture total <= 4736. Bed contribution
+ * = (tex * ducked_env) >> 12 with ducked_env <= env <= L(sea) = 600+4*450 =
+ * 2400 => |bed| <= 4736*2400>>12 = 2775, declared as GL_BED_MAX = 2800.
+ * Headroom: the trimmed lane mix is ASYMMETRIC (arithmetic-shift floors bite
+ * on the negative side): worst positive 28665 (kick 15999 + hat 5333 + bass
+ * 15999 + lead 19999 = 57330, >>1); worst negative -28667 (kick -16000 +
+ * hat -5334 + bass -16000 + lead -20000 = -57334, >>1). With the bed:
+ * |mix+bed| <= 28667 + 2800 = 31467 < 32767 (margin 1300); tremolo product
+ * 31467*32767 = 1.031e9 < 2^31; pump/tremolo/shed only reduce. Every
+ * intermediate stays word-sized (checked per expression in SliceLaw).
+ *
+ * A2 chord drift: at each bar edge a tick-domain timer decides whether the
+ * harmonic centre moves; the move draws from OWN weighted tables (near moves
+ * favoured -- the studied weighted-progression principle, KB section 2.1,
+ * re-expressed with our own integers and masks; no division anywhere). The
+ * offset transposes the PATTERN bass+lead notes only (clamped into the note
+ * window, rests preserved): kick/hat stay frozen ("the floor stays", KB
+ * section 2.6) and PLAYER notes stay raw (expressive sovereignty). Event
+ * COUNTS are invariant under pitch transposition, so the density ladder, the
+ * race conservation identity and the ghost-replay arithmetic are untouched
+ * by construction. Runtime-only: drift state is performance state (like the
+ * boat cell), RAM-only by design -- schema stays v2/54 bytes (section 16.3).
+ *
+ * GLISER_NOSLICE: host-witness control build flag ONLY (probe driver; the
+ * same culture as GLISER_UI_PROBE / GLISER_DBG -- never defined by the device
+ * builder). It compiles the slice contribution to zero so witness 10 can pair
+ * a control render against the slice render and measure the ingredients'
+ * acoustic presence; device builds always take the GL_SLICE_ON path. */
+#define GL_NZ_SEED       0x1F2E3D4Cu   /* texture-stream seed (ours)          */
+#define GL_HR_SEED       0x5A6B7C8Du   /* event-stream seed (ours)            */
+#define GL_NZ_MUL        1664525u      /* canonical LCG multiplier (public    */
+#define GL_NZ_ADD        1013904223u   /*  constants; see note above)         */
+#define GL_GRAIN_LVL_BASE 600u         /* bed envelope target at sea 0        */
+#define GL_GRAIN_LVL_STEP 450u         /* per sea-state step (0..4 => <=2400) */
+#define GL_BED_MAX      2800           /* PROVEN worst-case |bed contribution|*/
+                                       /*  (tex<=4736 * env<=2400 >>12 = 2775) */
+#define GL_IMP_LVL      4096u          /* impulse-crackle envelope ceiling    */
+#define GL_PUMP_MAX     12000u         /* kick-pump envelope ceiling          */
+#define GL_PUMP_DEPTH_Q15 24000u       /* downward-only duck depth (<=27% at  */
+                                       /*  the ceiling; gain never rises)     */
+#define GL_DRIFT_INIT     2u           /* bars of held centre before the FIRST */
+                                       /*  harmonic move (then GL_DRIFT_TAB)  */
+#define GL_DRIFT_TAB_SZ   4u           /* power-of-two: {2,2,4,2} via mask    */
+#define GL_OFF_TAB_SZ     8u           /* power-of-two weighted offset table  */
+/* Offset table values: {0,0,0,0,+3,-2,+5,-4} -- own weighting informed by
+ * the studied near-move-favoured principle (P(hold)=1/2, small moves 1/4,
+ * larger excursions 1/4); range [-4,+5] semitones keeps every transposed
+ * pattern note inside the GL_INC window after the existing clamp. */
+static const int8_t GL_OFF_TAB[GL_OFF_TAB_SZ] = { 0, 0, 0, 0, 3, -2, 5, -4 };
+static const uint8_t GL_DRIFT_TAB[GL_DRIFT_TAB_SZ] = { 2, 2, 4, 2 };
+
+/* Slice ingredient gates (host-witness build flags ONLY -- the device builder
+ * defines neither, so device builds always take the full-slice path):
+ *   GLISER_NOSLICE     -> the ENTIRE slice compiles out (state included):
+ *                         the control render IS the pre-slice engine, byte
+ *                         for byte -- the strongest possible attribution base
+ *   GLISER_NOSLICE_A2  -> chord drift off, grain bed on: state machinery
+ *                         advances as usual, only A2's output contribution is
+ *                         gated, so the pair isolates each ingredient's
+ *                         acoustic footprint (probe witness 10) */
+#if defined(GLISER_NOSLICE)
+#define GL_SLICE_A1 0u
+#define GL_SLICE_A2 0u
+#elif defined(GLISER_NOSLICE_A2)
+#define GL_SLICE_A1 1u
+#define GL_SLICE_A2 0u
+#else
+#define GL_SLICE_A1 1u
+#define GL_SLICE_A2 1u
+#endif
+
 /* ---- palette-indirect inks (theme-neutral; owner skinnable later) ----------
  * Screen RGB565 via the gfx RGB() macro. Every pixel routes through these
  * tokens, so a skin wave swaps values, not code. */
@@ -367,7 +472,10 @@ static volatile uint8_t gl_oct_shift = 2;           /* BTN_OCT +/-: biased 0..4,
 static volatile uint8_t gl_lead_trim = 80;          /* KNOB 4: lead level percent 0..100 */
 static volatile uint8_t gl_sustain = 0;             /* ENV held: the lead lane rings on */
 static uint8_t gl_palette = 0;                      /* SELECT: three water skins */
-static uint8_t gl_sea_state = 2;                    /* KNOB 2: shimmer rows 3..7 */
+static volatile uint8_t gl_sea_state = 2;               /* KNOB 2: shimmer rows 3..7
+                                                         * (volatile since the P3 slice:
+                                                         * the audio ISR now reads it for
+                                                         * the grain-bed level/density) */
 static uint8_t gl_hud_page = 0;                     /* SEL button: meter / about pages */
 static uint8_t gl_fx_on = 1;                        /* FX button: spray + wake toggle */
 static uint8_t gl_preset = 1;                       /* PRESETS: session bundle index */
@@ -462,7 +570,7 @@ static uint8_t gl_gx_live[GL_GHOST_SLOTS];
  * ENC_SELECT: palette cycle (three water skins, owner-brandable later; the chosen skin joins the saved session)
  * ENC_ALGORITHM: lane-mute cycle (ALL -> kick -> hat -> bass -> lead -> ALL; the mute state joins the saved session)
  * ENC_KNOB1: tempo 60..180 BPM (kit latches per beat: C5-safe; persisted; since S1 the LFO rate ALSO follows this tempo at two cycles per beat -- documented dual-context behaviour, the knob's own job unchanged)
- * ENC_KNOB2: sea state (shimmer rows + spray density; persisted)
+ * ENC_KNOB2: sea state (shimmer rows + spray density; persisted; since the P3 slice the GRAIN BED's level AND onset density ALSO ride this state -- documented dual-context behaviour exactly like KNOB1/tempo-LFO in S1, the knob's own job unchanged)
  * ENC_KNOB3: pattern select (HARBOR / OPEN WATER / REGATTA density ladder; persisted; REGATTA is the race pattern -- arm the race clock with REC)
  * ENC_KNOB4: lead lane trim (level 0..100%; persisted)
  * ENC_PRESETS: session preset cycle (CALM / RUN / REGATTA bundles: pattern+tempo+octave; the bundles themselves stay in RAM, the parameters they set join the saved session)
@@ -569,6 +677,30 @@ static uint32_t gl_shed_left;                     /* P2 fade-out frames remainin
 static uint32_t gl_lfo_ph;                           /* LFO phase (ISR domain) */
 static uint32_t gl_lfo_inc;                          /* per-sample step, from clk_tempo */
 
+/* ---- HYP-slice state (P3 wave; ISR domain only, section 16.2) --------------
+ * TWO fixed-seed recurrences stand in for the studied noise engine (KB 2.5):
+ * the texture stream (advanced once per RENDERED SAMPLE inside gl_render) and
+ * the event stream (advanced once per SIXTEENTH inside gl_tick). Neither is an
+ * entropy source -- both states are pure functions of the render/tick history,
+ * so double-run witnesses stay byte-identical (R3 strengthened form: no clock
+ * read, no OS variability, seed-carried by construction). The envelope states
+ * are volatile because the main-loop quiet-check reads them (same aligned-load
+ * culture as the voice-state cast there); the stream/drift states never leave
+ * the ISR.
+ * Bounds on every quantity below are proven in the app suite's SliceLaw
+ * mirrors (adversarial simulation of the exact expressions) and summarized in
+ * the tunables block. */
+static uint32_t gl_nz = GL_NZ_SEED;                      /* texture-stream state */
+static uint32_t gl_hr = GL_HR_SEED;                      /* event-stream state   */
+static int32_t  gl_gp, gl_gq;                         /* pink-cascade states   */
+static int32_t  gl_gr;                                /* brown-depth state     */
+static volatile int32_t gl_bed_env;                   /* bed envelope (slewed) */
+static volatile int32_t gl_pump_env;                  /* kick-pump envelope    */
+static volatile int32_t gl_imp_env;                   /* crackle-grain envelope*/
+static int8_t   gl_drift_off;                         /* harmonic-centre offset*/
+static uint8_t  gl_drift_bars = (uint8_t)GL_DRIFT_INIT;/* bars left until move */
+static uint32_t gl_bar_ct;                            /* bars consumed (trace) */
+
 AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
 {   /* the mix: four mono lanes added into the zeroed stereo buffer (L = R),
      * trimmed >>1 for four-lane headroom; under a shed request the master mix
@@ -622,6 +754,38 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
             }
         }
         s >>= 1;                                         /* four-lane headroom trim */
+#if GL_SLICE_A1
+        {   /* HYP slice A1: the grain bed -- a bounded noise-grain texture
+             * UNDER the lanes (KB 2.5, re-expressed as ORIGINAL integer
+             * code; bounds proven in the tunables block + SliceLaw:
+             * |bed| <= GL_BED_MAX keeps 28667 + 2800 = 31467 < 32767). Added
+             * pre-tremolo so the master pulse breathes WITH the bed
+             * (one coherent destination), and pre-shed so the P2 fade
+             * silences it too. Every envelope reuses the resident
+             * floor-guarded glide -> exact-zero arrival, C5-safe. */
+            uint32_t sea = gl_sea_state;                 /* volatile: ISR reads */
+            int32_t lvl, duck_q15, ducked, tex, wht, crk;
+            if (sea > GL_SEA_HI) sea = GL_SEA_HI;        /* defensive clamp */
+            lvl = (int32_t)(GL_GRAIN_LVL_BASE + sea * GL_GRAIN_LVL_STEP);
+            gl_bed_env = gl_slew(gl_bed_env, clk_run ? lvl : 0, 6);
+            gl_pump_env = gl_slew(gl_pump_env, 0, 10);   /* ~218 ms pump tail */
+            gl_imp_env = gl_slew(gl_imp_env, 0, 5);      /* ~6 ms grains      */
+            gl_nz = gl_nz * GL_NZ_MUL + GL_NZ_ADD;       /* texture recurrence */
+            wht = (int32_t)(gl_nz >> 16) - 32768;        /* [-32768, 32767]    */
+            gl_gp += (wht - gl_gp) >> 5;                 /* pink cascade stage 1 */
+            gl_gq += (gl_gp - gl_gq) >> 6;               /* pink cascade stage 2 */
+            gl_gr += (wht >> 4) - (gl_gr >> 6);          /* brown depth         */
+            /* crackle: envelope-scaled spark, sign held per sixteenth by the
+             * event stream (bit 24 -- disjoint from the onset/offset/interval
+             * bit-fields documented in gl_tick) */
+            crk = (((gl_hr >> 24) & 1u) ? 1 : -1) * (int32_t)(gl_imp_env >> 5);
+            tex = (wht >> 4) + (gl_gp >> 5) + (gl_gq >> 6)
+                + (gl_gr >> 7) + crk;                    /* |tex| <= 4736       */
+            duck_q15 = (int32_t)(((uint32_t)gl_pump_env * GL_PUMP_DEPTH_Q15) >> 15);
+            ducked = gl_bed_env - ((gl_bed_env * duck_q15) >> 15); /* downward-only */
+            s += (tex * ducked) >> 12;                   /* |bed| <= 2775       */
+        }
+#endif
         if (gl_mod_on) {
             /* TREMOLO: downward-only amplitude pulse -- the Q15 gain never rises
              * above unity, so the four-lane headroom math (~28.7k worst case <
@@ -671,6 +835,47 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
     const uint8_t *pb = p[GL_L_BASS];
     const uint8_t *pl = p[GL_L_LEAD];
     uint8_t on = 0, w = 0, flags = 0;
+#if GL_SLICE_A1 || GL_SLICE_A2
+    {   /* HYP slice event stream: ONE fixed-seed recurrence advanced per
+         * sixteenth (pure function of tick history -- R3 strengthened form,
+         * no clock read). Bit-fields are DISJOINT by design:
+         *   [7:0]   reserved          [15:8]  grain-onset lottery
+         *   [18:16] offset-table idx  [20:19] drift-interval idx
+         * [23:21] reserved          [24]    crackle-sign hold (gl_render)
+         * Under GLISER_NOSLICE this whole block compiles out (control = the
+         * pre-slice engine); under GLISER_NOSLICE_A2 it still advances so
+         * witness 10 can attribute each ingredient separately. */
+        uint32_t sea = gl_sea_state;
+        if (sea > GL_SEA_HI) sea = GL_SEA_HI;        /* defensive clamp */
+        gl_hr = gl_hr * GL_NZ_MUL + GL_NZ_ADD;
+        /* grain onsets: density rides the persisted sea state (KNOB2
+         * dual-context, documented in the CTRL-MAP). Calm water sprinkles;
+         * choppy water crackles. Each onset re-arms the grain envelope;
+         * gl_render slews it down to EXACT zero (floor-guarded, C5). */
+        if (((gl_hr >> 8) & 0xFFu) < (8u + sea * 24u))
+            gl_imp_env = (int32_t)GL_IMP_LVL;
+    }
+#endif
+#if GL_SLICE_A2
+    if ((s16 & 15u) == 0u) {                         /* bar edge: drift timer */
+        gl_bar_ct++;
+        if (gl_drift_bars == 0u) {
+            /* weighted near-move draw: OWN integer tables (KB 2.1 principle
+             * re-expressed -- no division, masks only; P(hold)=1/2, small
+             * moves 1/4, larger excursions 1/4). The harmonic centre moves
+             * under the loop instead of sitting on one chord forever. */
+            gl_drift_off = GL_OFF_TAB[(gl_hr >> 16) & (GL_OFF_TAB_SZ - 1u)];
+            gl_drift_bars = GL_DRIFT_TAB[(gl_hr >> 19) & (GL_DRIFT_TAB_SZ - 1u)];
+#ifdef GLISER_DBG
+            fprintf(stderr, "DBG DRIFT bar=%lu off=%d next=%u\n",
+                    (unsigned long)gl_bar_ct, (int)gl_drift_off,
+                    (unsigned)gl_drift_bars);
+#endif
+        } else {
+            gl_drift_bars--;
+        }
+    }
+#endif
     /* consume player requests at the boundary (payload-before-index protocol) */
     while (gl_req_r != gl_req_w) {
         gl_req_t r = gl_req[gl_req_r % GL_REQ_N];
@@ -684,8 +889,50 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
     }
     /* lane triggers from the pattern step (mute cycle skips a lane's fires) */
     uint8_t kn = pk[s16], hn = ph[s16], bn = pb[s16], ln = pl[s16];
+#if GL_SLICE_A2
+    if (gl_drift_off) {                             /* HYP slice A2: the harmonic
+                                                     * centre transposes the
+                                                     * PATTERN bass+lead notes
+                                                     * only -- kick/hat stay
+                                                     * frozen ("the floor stays",
+                                                     * KB 2.6) and PLAYER notes
+                                                     * stay raw (expressive
+                                                     * sovereignty). Rests stay
+                                                     * rests and the clamp range
+                                                     * [GL_NOTE_LO, GL_NOTE_HI]
+                                                     * excludes 0, so NONZERO
+                                                     * COUNTS are invariant:
+                                                     * the density ladder, the
+                                                     * race conservation identity
+                                                     * and the ghost-replay
+                                                     * arithmetic are untouched
+                                                     * by construction. */
+        int32_t t;
+        if (bn) {
+            t = (int32_t)bn + gl_drift_off;
+            if (t < (int32_t)GL_NOTE_LO) t = (int32_t)GL_NOTE_LO;
+            if (t > (int32_t)GL_NOTE_HI) t = (int32_t)GL_NOTE_HI;
+            bn = (uint8_t)t;
+        }
+        if (ln) {
+            t = (int32_t)ln + gl_drift_off;
+            if (t < (int32_t)GL_NOTE_LO) t = (int32_t)GL_NOTE_LO;
+            if (t > (int32_t)GL_NOTE_HI) t = (int32_t)GL_NOTE_HI;
+            ln = (uint8_t)t;
+        }
+    }
+#endif
     if (kn && gl_mute != 1u) {
         gl_voice_on(&gl_v[GL_L_KICK], kn, 0, GL_LVL);
+#if GL_SLICE_A1
+        gl_pump_env = (int32_t)GL_PUMP_MAX;         /* KB 2.5: the kick pumps --
+                                                     * downward-only duck on the
+                                                     * bed alone (our master
+                                                     * carries NO duck, so a
+                                                     * bed-only duck is strictly
+                                                     * harder than the studied
+                                                     * pump-vs-master ratio) */
+#endif
         on = (on < 255u) ? (uint8_t)(on + 1u) : on;
         w = (uint8_t)((w + GL_W_KICK > 255u) ? 255u : w + GL_W_KICK);
     }
@@ -744,12 +991,22 @@ AG_RESIDENT static void app_audio(int32_t *out, uint32_t n)
     if (!clk_run) {
         uint32_t k;
         gl_lfo_ph = 0;                              /* S1: phase-aligned restart */
-        for (k = 0; k < 4u; k++) {
+#if GL_SLICE_A2
+        gl_drift_off = 0;                           /* P3 slice: the harmonic   */
+        gl_drift_bars = (uint8_t)GL_DRIFT_INIT;     /*  centre re-centres per   */
+#endif                                             /*  run -- phase-aligned     */
+        for (k = 0; k < 4u; k++) {                  /*  restart, S1 culture)    */
             gl_v[k].note = 0;
             gl_v[k].pend_note = 0;
             gl_v[k].dip = 0;
             gl_v[k].amp_tgt = 0;
         }
+        /* NOTE: the grain-bed envelopes (gl_bed_env / gl_pump_env /
+         * gl_imp_env) are deliberately NOT hard-zeroed here -- gl_render
+         * slews them to their floor through the same resident floor-guarded
+         * glide as the voice releases (C5: no step discontinuity, no click;
+         * exact-zero arrival keeps the engine's quiet-word honest and the
+         * tail-RMS witness at 0.0). */
     }
     gl_render(out, n);
 #if defined(GLISER_UI_PROBE)
@@ -1132,6 +1389,16 @@ static int gl_quiet(void)
         v = &gl_v[k];
         if (v->note || v->amp || v->dip || v->pend_note || v->amp_tgt) return 0;
     }
+#if GL_SLICE_A1 || GL_SLICE_A2
+    if (gl_bed_env || gl_pump_env || gl_imp_env) return 0; /* P3 slice: the
+                                              * grain-bed envelopes are still
+                                              * gliding to their floor -- the
+                                              * engine's word must include
+                                              * them or the silence-gated
+                                              * writer could confirm while
+                                              * texture still sounds. Same
+                                              * aligned-load premise as above. */
+#endif
 #if GLISER_SPINE
     if (gl_shed_left) return 0;             /* the P2 fade is still running */
 #endif

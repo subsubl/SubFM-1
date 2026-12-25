@@ -225,5 +225,77 @@ class GliserSoundWave(unittest.TestCase):
                       "be written down, not improvised")
 
 
+class GliserSliceWave(unittest.TestCase):
+    """Root-level wiring for the P3 HYP-flavour sound slice: the things the
+    ROOT must know without duplicating the app's deep suite -- the new witness
+    script's house format (+ its isolation claim), manifest honesty about the
+    two new sound features, and the ANNOUNCED golden re-baseline pair (the
+    regen ritual demands the old/new shas be written down somewhere durable;
+    the root enforces that the provenance announcement and the committed
+    MANIFEST agree). Identity/version fields stay untouched: NO publish acts."""
+
+    def test_slice_script_house_format_and_isolation(self):
+        p = APP / "scripts" / "z-gliser_slice.txt"
+        self.assertTrue(p.exists(), "HYP-slice witness script missing")
+        events = [l for l in p.read_text().splitlines()
+                  if l.strip() and not l.strip().startswith("#")]
+        self.assertTrue(events)
+        for line in events:
+            self.assertRegex(line.strip(), r"^\d+\s+\S+",
+                             f"{p.name}: event line lacks the '<ms>' prefix "
+                             f"(silently skipped): {line!r}")
+        self.assertTrue(events[-1].strip().endswith("end"),
+                        f"{p.name} must end with 'end'")
+        text = "\n".join(events)
+        # surfaces the slice witness relies on: transport, KNOB2 sea taps,
+        # player melody ...
+        for needle in ("btn 12", "enc 3", "midi 0x90"):
+            self.assertIn(needle, text, f"{p.name} must exercise {needle!r}")
+        # ... and NOTHING that arms persistence or racing (the probe driver
+        # asserts the same isolation at runtime; the root pins the script):
+        for forbidden in ("btn 8", "btn 9", "btn 13"):
+            self.assertNotIn(forbidden, text,
+                             f"{p.name} must stay persistence/race-neutral "
+                             f"(no {forbidden!r})")
+
+    def test_manifest_declares_hyp_slice_without_identity_drift(self):
+        aj = json.loads((APP / "app.json").read_text())
+        for feat in ("grain-bed", "chord-drift"):
+            self.assertIn(feat, aj["features"],
+                          "the shipped slice features must be honest manifest rows")
+        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
+        self.assertEqual(aj["data_family"], "GLSR")
+        self.assertEqual(aj["product"], "FM-1_170",
+                         "assigned identity family FM-1_17x must not drift")
+        note = aj["_provenance"].get("hyp_slice_note", "")
+        self.assertTrue(note, "the slice-wave provenance note must exist")
+        self.assertIn("defer", note.lower(),
+                      "the A3 + persistence deferral verdicts must be WRITTEN "
+                      "DOWN, not improvised")
+
+    def test_golden_rebaseline_pair_is_announced_and_consistent(self):
+        """The regen ritual's documentation half: engine_source must announce
+        the OLD->NEW golden sha pair, and the committed MANIFEST must carry
+        the NEW sha (a silent golden update is a suite violation; an
+        UNANNOUNCED one is worse)."""
+        import hashlib
+        aj = json.loads((APP / "app.json").read_text())
+        src = aj["_provenance"]["engine_source"]
+        m = re.search(r"old sha256 ([0-9a-f]{8})\.\.\. -> new ([0-9a-f]{8})\.\.\.", src)
+        self.assertIsNotNone(m,
+                             "engine_source must ANNOUNCE the golden re-baseline "
+                             "pair (regen ritual, TECHNICAL.md 15.2)")
+        manifest = APP / "tests" / "golden" / "MANIFEST.txt"
+        line = next(l for l in manifest.read_text().splitlines()
+                    if l.startswith("gliser_audio.wav"))
+        fields = dict(kv.split("=", 1) for kv in line.split()[1:])
+        self.assertTrue(fields["sha256"].startswith(m.group(2)),
+                        "committed golden sha disagrees with the announced NEW sha")
+        golden = APP / "tests" / "golden" / "gliser_audio.wav"
+        self.assertEqual(hashlib.sha256(golden.read_bytes()).hexdigest(),
+                         fields["sha256"], "golden wav drifted from its MANIFEST")
+
+
 if __name__ == "__main__":
     unittest.main()

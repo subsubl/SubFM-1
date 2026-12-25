@@ -1,0 +1,41 @@
+# GLISER HYP-flavour slice witness script (P3 wave, probe witness 10).
+# Boots DEFAULT (sea state 2), plays the OPEN WATER groove with player melody
+# through the whole span so the bar-edge drift timer takes SEVERAL decisions
+# (first move at bar 3, intervals 2..4 bars => >= 2 moves inside 16 s), and
+# exercises the KNOB2 dual-context TWICE: sea 2 -> 0 (calm: bed level drops to
+# base, grain onsets thin) then 0 -> 4 (choppy: bed rides high, crackle thick).
+# Octave buttons exercise the player-note sovereignty claim (player notes stay
+# RAW under chord drift). Ends with DOCK so the release tail lands inside the
+# render: the grain-bed envelopes must reach EXACT zero (quiet-word honesty).
+# AUDIO-ONLY: no shot events. NO SAVE/HOME/REC surfaces (btn 8/9/13 absent --
+# persistence- and race-neutral, asserted by the probe driver). Every line
+# carries the '<ms>' prefix per the house shot-script law.
+200 btn 12
+600 enc 3 -2
+1000 midi 0x90 69 100
+1600 midi 0x90 72 100
+2200 midi 0x90 74 100
+2800 enc 3 4
+3200 midi 0x90 76 100
+3800 midi 0x90 79 100
+4400 midi 0x90 72 100
+5000 midi 0x90 69 100
+5600 btn 0
+5900 midi 0x90 60 100
+6500 btn 1
+6800 midi 0x90 76 100
+7400 midi 0x90 79 100
+8000 midi 0x90 74 100
+8600 midi 0x90 72 100
+9200 midi 0x90 69 100
+9800 midi 0x90 76 100
+10400 midi 0x90 79 100
+11000 midi 0x90 74 100
+11600 midi 0x90 72 100
+12200 midi 0x90 69 100
+12800 midi 0x90 76 100
+13400 midi 0x90 79 100
+14000 midi 0x90 74 100
+14600 midi 0x90 72 100
+15200 btn 12
+15800 end
