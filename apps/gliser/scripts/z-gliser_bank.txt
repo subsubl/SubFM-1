@@ -1,0 +1,53 @@
+# GLISER pattern-bank witness script (S2 wave).
+# One continuous story, four phases. TIMELINE ARITHMETIC (default 120 BPM =>
+# beat = 500 ms, bar = 2000 ms; heat law: quiet +1/beat, cost 12, grace 4 bars):
+#   CASUAL -- PLAY at 200 on the default OPEN WATER shelf (quiet groove: beat
+#     totals 4,4,4,5 -- all < GL_BUSY_ON => uniform +1 heat). Evolution step 1
+#     lands at beat 13 (t~6700: bars=4 grace satisfied, heat=13>=12), step 2 at
+#     beat 25 (t~12700, heat reset then recharged). BOTH steps precede the
+#     first EDIT tap -- asserted by count + trace order below.
+#   BENCH  -- six taps at 14000..17000 (600 ms apart, distinct edges) walk the
+#     fixed wheel SHIFT->REVERSE->HUMANIZE->FILL->RESET->SHIFT (engine-owned
+#     cursor). Tap 5 (RESET @16400) stands the bench down; tap 6 (@17000)
+#     re-seeds. HEAT-GAP ARITHMETIC: heat is frozen at ~2 while the bench holds
+#     (gate: !bench_live), so neither the RESET-to-reseed gap (16400-17000) nor
+#     the stand-down-to-arm gap (21000-22000) can admit another step (heat
+#     <= ~6 << cost 12 in both) -- asserted: ZERO evo lines after the first
+#     verb trace.
+#   RECORD ECONOMY -- REC @20000 while the bench holds MUST be refused
+#     ('DBG TOOL refuse reason=3', no arm); KNOB 3 @21000 stands the bench down
+#     ('DBG TOOL clear') AND moves the slot to REGATTA; REC @22000 now arms
+#     (bench down + REGATTA + transport running). The countdown rides the bar
+#     edge, a QUIET four-bar race finishes by ~34200 worst-case at the provable
+#     ceiling (conservation osum==d on every raced beat; fin arithmetic mirrors
+#     ProgressionLaw: score=32, had=0, first=1, delta=32, gear 0->3 -- both
+#     milestones at once because 32 >= WAKE 20 and >= LIVERY 32). The ghost
+#     commit is session-dirtying; the slot turn dirtied it earlier too.
+#   DOCK   -- HOME (btn 8) @36000 (>=1800 ms past the worst-case finish):
+#     transport STOPS, the session log resets, the bench (already down since
+#     21000) stands silently, and the gated save arms -- landing EXACTLY ONE
+#     write at the recomputed v2 length inside the settle+release+silence
+#     window before the 44000 'end'. (House mapping reminder: HOME=btn 8,
+#     SAVE=btn 9 per platform.c -- this script docks, it does not hand-save;
+#     the dock's arm-if-dirty path is what witnesses the write.)
+# ISOLATION: this script carries persistence/race surfaces BY DESIGN (same
+#   culture as witnesses 5 and 11) -- its own double-run IS the isolation
+#   evidence (process-local RAM blank slate; deterministic evolution + bench
+#   state => byte-identical outputs and ordered traces). Declared surfaces
+#   ONLY: btn 12 (PLAY), btn 6 (EDIT), btn 13 (REC), btn 8 (HOME), enc 4
+#   (KNOB 3). No SEL page cycles, no MIDI, no shots (audio+trace witness;
+#   pixel culture belongs to the gear/livery legs where solid-fill inks make
+#   counting exact). Every line carries the '<ms>' prefix per the house
+#   shot-script law.
+200 btn 12
+14000 btn 6
+14600 btn 6
+15200 btn 6
+15800 btn 6
+16400 btn 6
+17000 btn 6
+20000 btn 13
+21000 enc 4 1
+22000 btn 13
+36000 btn 8
+44000 end
