@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-25T18:27:11Z",
+  "updated": "2026-12-25T19:17:27Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
   "firmwares": [
@@ -39,7 +39,7 @@
     {
       "id": "subspace",
       "name": "SubSpace",
-      "version": "0.5",
+      "version": "0.6",
       "author": "Prometheus lab / subsubl",
       "license": "GPL-3.0-only",
       "description": "Generative ambient machine for the FM-1, ported 1:1 from AMB-1 onto SubCore with a 7-page canvas GUI, pseudo-3D UFO SpeedBoat voyage, stereo orbital chorus, warm tape saturation, and shimmer tail. Eight pieces, four bell loops, Euclidean pulse, freeze.",
@@ -50,16 +50,16 @@
         "subcore"
       ],
       "artifact": {
-        "url": "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.5/subspace-0.5.fwsc",
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.6/subspace-0.6.fwsc",
         "urls": [
-          "https://subsubl.github.io/SubFM-1/fw/subspace-0.5.fwsc",
-          "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.5/subspace-0.5.fwsc"
+          "https://subsubl.github.io/SubFM-1/fw/subspace-0.6.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.6/subspace-0.6.fwsc"
         ],
-        "sha256": "2139afbe00d7e7a00b90a17a65a135dd9d6a941af9d6918fbdd3eb50e779e8fd",
+        "sha256": "e252ad1285fb1560cc93539c4fb3b17c52bc471fd0f604e4c83fc55f20dbf09b",
         "size_bytes": 612280,
         "format": "fwsc"
       },
-      "identity": "FM-1_345",
+      "identity": "FM-1_346",
       "min_subcore": "subcore-v0.3.1",
       "boards": [
         "fm1"
