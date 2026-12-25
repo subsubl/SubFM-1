@@ -162,6 +162,12 @@ class SubSpaceTests(unittest.TestCase):
             re.search(r"out\[[^\]]+\]\s*=.*<<\s*8", nc),
             "app_audio must output raw Q15 (no << 8 shift on out[])",
         )
+        self.assertIn("static volatile uint8_t e_ready", nc)
+        self.assertIn("if (!e_ready)", nc)
+        audio_m = re.search(r"static void app_audio\([^)]*\)\s*\{(.*?)\n\}", nc, flags=re.S)
+        self.assertIsNotNone(audio_m, "app_audio function not found")
+        self.assertNotIn("note_inc_tuned", audio_m.group(1),
+                         "app_audio must use cached shim_inc, not per-sample note_inc_tuned")
 
     def test_compile_dsp_persistence_ui_and_determinism(self):
         driver = r"""
@@ -236,6 +242,15 @@ int main(void) {
     int has_pylon = 0, has_arch = 0, has_wave = 0;
     char cname[16];
 
+    /* 0. Boot-race safety: app_audio() BEFORE engine_init() must output silence and never fault */
+    assert(e_ready == 0);
+    memset(buf, 0, sizeof(buf));
+    for (i = 0; i < 4; i++) {
+        uint32_t j;
+        app_audio(buf, 256);
+        for (j = 0; j < 512; j++) assert(buf[j] == 0);
+    }
+
     /* 1. All 8 pieces valid within param bounds */
     for (i = 0; i < (int)SS_NPIECES; i++) {
         ss_slot_t s;
@@ -274,7 +289,7 @@ int main(void) {
     proj_load();
     assert(proj.piece == 0 && proj.magic == SS_PROJ_MAGIC);
 
-    /* 5. Raw Q15 audio audit across all 8 pieces (~2s each) */
+    /* 5. Raw Q15 audio audit across all 8 pieces (~4s each) */
     for (i = 0; i < (int)SS_NPIECES; i++) {
         ss_slot_t s;
         audio_stats_t st;
@@ -282,7 +297,9 @@ int main(void) {
         piece_recipe(i, &s);
         proj_take(&s);
         sync_engine_params();
+        e_ready = 0;
         engine_init();
+        e_ready = 1;
         st = run_audio_measure(690, 0, 0, 0);
         printf("PIECE %d (%s): peak=%d rms=%.1f clipped=%d mean=%.1f max_diff=%d\n",
                i, PIECES[i].name, st.peak, st.rms, st.clipped, st.mean, st.max_diff);
@@ -304,7 +321,9 @@ int main(void) {
         proj.par[P_PADTONE] = 1;
         proj.par[P_PAD] = 85;
         sync_engine_params();
+        e_ready = 0;
         engine_init();
+        e_ready = 1;
         st = run_audio_measure(690, 0, 0, 0);
         printf("VOICES: peak=%d rms=%.1f clipped=%d mean=%.1f max_diff=%d\n",
                st.peak, st.rms, st.clipped, st.mean, st.max_diff);
@@ -321,7 +340,9 @@ int main(void) {
         int32_t pl = 0, pr = 0;
         audio_stats_t pre, fade_head, fade_tail;
         proj_defaults();
+        e_ready = 0;
         engine_init();
+        e_ready = 1;
         pre = run_audio_measure(690, &pl, &pr, 0); /* 4s warm-up */
         e_playing = 0;
         fade_head = run_audio_measure(172, &pl, &pr, 1); /* first ~1s after pause */
@@ -342,7 +363,9 @@ int main(void) {
         proj_defaults();
         e_playing = 1;
         e_frozen = 0;
+        e_ready = 0;
         engine_init();
+        e_ready = 1;
         (void)run_audio_measure(690, &pl, &pr, 0); /* 4s warm-up */
         e_frozen = 1;
         s1 = run_audio_measure(172, &pl, &pr, 1); /* sec 1 */

@@ -106,7 +106,7 @@
 
 <script setup lang="ts">
 useSeoMeta({
-  title: 'Backup & rescue — SubFM-1',
-  description: 'Backup-first norm, USB rescue route (hold OCT- at power-on), m-flasher web known limits, and the UC25HQ80 newer-flash-chip caveat for the M-VAVE FM-1.',
+  title: 'Backup & Rescue — SubFM-1',
+  description: 'Backup-first workflow, OCT- USB rescue route, web flasher limits, and UC25HQ80 flash chip notes for the M-VAVE FM-1.',
 })
 </script>

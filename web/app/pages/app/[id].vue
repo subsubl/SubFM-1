@@ -136,7 +136,7 @@ const channelExplanation = computed(() => {
 
 useSeoMeta({
   title: () => (entry.value ? `${entry.value.name} v${entry.value.version} — SubFM-1` : 'App — SubFM-1'),
-  description: () => (entry.value ? entry.value.description.slice(0, 150) : 'App details — SubFM-1 community firmware hub for the M-VAVE FM-1.'),
+  description: () => (entry.value ? entry.value.description.slice(0, 150) : 'Open-source firmware details — SubFM-1 for the M-VAVE FM-1.'),
 })
 
 const copied = ref(false)

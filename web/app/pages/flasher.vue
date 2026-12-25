@@ -56,8 +56,8 @@
 
 <script setup lang="ts">
 useSeoMeta({
-  title: 'Web flasher — SubFM-1',
-  description: 'Back up, restore and install community firmware on an M-VAVE FM-1 over USB MIDI, straight from the browser. Hash-verified packages, nothing leaves your device.',
+  title: 'Web Flasher — SubFM-1',
+  description: 'Back up, restore, and flash SHA-256-verified open-source firmware to your M-VAVE FM-1 over USB MIDI.',
 })
 
 const config = useRuntimeConfig()

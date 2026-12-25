@@ -80,8 +80,8 @@ import { snapshotCatalog } from '~/composables/useCatalog'
 import { buildEmbedSrc, isTelemetryReadout, playerFeatures, resolvePlayTarget } from '~/composables/usePlayer'
 
 useSeoMeta({
-  title: 'Play in the browser — SubFM-1',
-  description: 'SubFM-1 self-hosted browser player: the app’s actual firmware image running under chip-level emulation (vendored fm1-emu runtime, MIT © Joakim Eriksson) — same-origin from our verified mirror.',
+  title: 'Browser Player — SubFM-1',
+  description: 'Run released SubFM-1 firmware images directly in your browser under chip-level emulation (fm1-emu, MIT © Joakim Eriksson).',
 })
 
 const config = useRuntimeConfig()

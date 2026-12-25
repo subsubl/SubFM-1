@@ -4781,7 +4781,7 @@ static void st_draw_head(uint32_t zone, uint32_t state)
     uint32_t ww, cw, mw, xr = 218u;
     uint16_t tone;
     cv_begin(240, 28, st_tok(ST_PANEL));
-    cv_text(8, 6, &FONT_S, "SUBTEST", st_tok(ST_TEXT));
+    cv_text(6, 6, &FONT_S, "SUBTEST", st_tok(ST_TEXT));
     word[0] = 0;
     if (state & 4u) { scat(word, "SWAP"); tone = st_tok(ST_SUN); }
     else if (state & 16u) { scat(word, "HOLD"); tone = st_tok(ST_SEL); }   /* A1 freeze */
@@ -4811,17 +4811,17 @@ static void st_draw_head(uint32_t zone, uint32_t state)
     }
     ww = (uint32_t)text_w(&FONT_S, word);
     cv_text((int32_t)xr - (int32_t)ww, 6, &FONT_S, word, tone);
-    xr -= ww + 8u;
+    xr -= ww + (menu_on ? 5u : 8u);
     if (menu_on) {
         num[0] = 0;
         fmt_u(num, ui_page + 1u);
         scat(num, "/");
         fmt_u(num + slen(num), NPAGES);
         cw = (uint32_t)st_chip_w((const char *)num);
-        xr -= cw + 6u;
+        xr -= cw + 4u;
         st_chip((int32_t)xr, 5, (int32_t)cw, 18, (const char *)num, ST_T_INFO);
         mw = (uint32_t)st_chip_w("MENU");
-        xr -= mw + 6u;
+        xr -= mw + 4u;
         st_chip((int32_t)xr, 5, (int32_t)mw, 18, "MENU", ST_T_CHANNEL);
     } else {
         cw = (uint32_t)st_chip_w(ZONE_NAME[(zone < NZONES) ? zone : 0]);
@@ -5231,14 +5231,14 @@ static void st_glyph_tone(void)                  /* TONE: fader mirror + the ban
                                                     (P1 noise-glyph respace precedent: same canvas,
                                                     same elements, tighter rhythm — nothing dropped). */
 {
-    uint32_t fw = KN[1] * 168u / 127u;
+    uint32_t fw = KN[1] * 154u / 127u;
     char db[12];
     uint32_t dw;
     cv_begin(240, 48, st_tok(ST_BG));
-    st_edge_label("-48", 10, 2);                             /* the track's own scale ends */
-    st_edge_label("0 dB", 196, 2);
-    cv_rect(36, 4, 168, 8, st_tok(ST_BG_DEEP));
-    st_box(36, 4, 168, 8, st_tok(ST_RULE));
+    st_edge_label("-48", 6, 1);                              /* the track's own scale ends */
+    st_edge_label("0 dB", 196, 1);
+    cv_rect(36, 4, 154, 8, st_tok(ST_BG_DEEP));
+    st_box(36, 4, 154, 8, st_tok(ST_RULE));
     if (fw > 1u) {
         cv_rect(37, 5, (int32_t)fw - 1, 6, st_tok(ST_SEL));
         cv_rect(36 + (int32_t)fw - 2, 4, 2, 8, st_tok(ST_TEXT));
@@ -5246,11 +5246,11 @@ static void st_glyph_tone(void)                  /* TONE: fader mirror + the ban
     fmt_dbx10(db, DBX10[KN[1]]);
     scat(db, " dB");
     dw = (uint32_t)text_w(&FONT_S, db);
-    cv_text((int32_t)((240 - (int32_t)dw) / 2), 18, &FONT_S, db, st_tok(ST_MID));
+    cv_text((int32_t)((240 - (int32_t)dw) / 2), 17, &FONT_S, db, st_tok(ST_MID));
     {
         const char *adv = st_advice_for(st_fx_now());
         uint32_t aw = (uint32_t)text_w(&FONT_S, adv);
-        cv_text((int32_t)((240 - (int32_t)aw) / 2), 32, &FONT_S, adv, st_tok(ST_MID));
+        cv_text((int32_t)((240 - (int32_t)aw) / 2), 33, &FONT_S, adv, st_tok(ST_MID));
     }
     cv_blit(0, 156);                                          /* A5: under the 3-row note strip,
                                                                  clear of the footer ramp at 206 */
@@ -5657,7 +5657,7 @@ static void st_draw_info(void)
         /* the identity string for support conversations: stamped WITH the release act, never
          * silently (docs/IDENTITIES.md minor-digit rule; duty flagged in TECHNICAL.md §identity).
          * v0.2 shipped FM-1_652; this act re-points to FM-1_653 at tag subtest-v0.3. */
-        const char *s = "SUPPORT ID FM-1_653";
+        const char *s = "SUPPORT ID FM-1_654";
         uint32_t sw = (uint32_t)text_w(&FONT_S, s);
         cv_text(st_center_x(sw), 1, &FONT_S, s, st_tok(ST_MID));
     }

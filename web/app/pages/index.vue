@@ -19,30 +19,30 @@
         <circle cx="74" cy="34" r="26" fill="none" stroke="url(#motif-ramp)" stroke-width="3.5" opacity="0.65" />
       </svg>
       <div class="hero-content">
-        <p class="eyebrow"><span class="spark" aria-hidden="true">✦</span> two operators · one horizon <span class="spark" aria-hidden="true">✦</span></p>
-        <h1 id="hero-title" class="display-title">Community firmware hub + open web flasher for the M-VAVE&nbsp;FM-1</h1>
+        <p class="eyebrow">OPEN FIRMWARE FOR THE M-VAVE FM-1</p>
+        <h1 id="hero-title" class="display-title">SubFM-1</h1>
         <p class="max-w-[46rem]">
-          Every app here builds on the same
+          Open-source synths, generative instruments, and audio test tools built on
           <a href="https://github.com/subsubl/fm-1-subcore" rel="noopener" class="text-mag hover:underline">SubCore</a>
-          base and ships as a hash-verified package you can install straight from your browser over USB&nbsp;MIDI —
-          nothing leaves your device. Back up your unit first; the
-          <NuxtLink to="/rescue/" class="text-mag hover:underline">rescue guide</NuxtLink> takes two minutes.
+          for the M-VAVE&nbsp;FM-1. Play any release live in your browser emulator, or flash
+          SHA-256-verified <code>.fwsc</code> packages straight over USB&nbsp;MIDI.
         </p>
         <p class="note max-w-[46rem]">
-          Apps appear below automatically when a release is published. New here?
-          <NuxtLink to="/play/" class="text-mag hover:underline">Play an app in your browser first</NuxtLink> — no cable needed.
+          Back up your unit first with the
+          <NuxtLink to="/rescue/" class="text-mag hover:underline">rescue guide</NuxtLink>, or
+          <NuxtLink to="/play/" class="text-mag hover:underline">launch the browser player</NuxtLink> with no cable needed.
         </p>
       </div>
     </section>
 
     <!-- FLASH & BACKUP -->
     <section class="panel panel-accent mt-6" aria-labelledby="flash-title">
-      <h2 id="flash-title" class="text-xl font-extrabold mb-2 text-balance"><span aria-hidden="true">⚡</span> Flash &amp; backup</h2>
+      <h2 id="flash-title" class="text-xl font-extrabold mb-2 text-balance">Flash &amp; backup</h2>
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mb-2.5">
-        <NuxtLink to="/flasher/" class="btn">Open the web flasher</NuxtLink>
+        <NuxtLink to="/flasher/" class="btn">Open web flasher</NuxtLink>
         <p class="m-0">
-          Back up your unit first, always —
-          <NuxtLink to="/rescue/" class="text-mag hover:underline">read the rescue guide</NuxtLink> before your first flash.
+          Always back up before flashing —
+          <NuxtLink to="/rescue/" class="text-mag hover:underline">read the rescue guide</NuxtLink> first.
         </p>
       </div>
       <p id="midi-note" class="note m-0" role="status">{{ midiNote }}</p>
@@ -56,7 +56,7 @@
 
     <!-- APPS -->
     <section id="apps" class="mt-8" aria-labelledby="apps-title">
-      <h2 id="apps-title" class="text-xl font-extrabold mb-1 text-balance"><span aria-hidden="true">🎛️</span> Apps for your FM-1</h2>
+      <h2 id="apps-title" class="text-xl font-extrabold mb-1 text-balance">Published apps</h2>
       <p class="note mb-3" role="status">{{ statusNote }}</p>
 
       <div v-if="tags.length > 1" class="flex flex-wrap gap-1.5 mb-4" role="group" aria-label="Filter apps by tag">
@@ -82,8 +82,7 @@
 
       <div v-if="loadFailed" class="panel mt-3">
         <p class="note note-warn m-0">
-          The app shelf couldn’t load right now. Your connection may be offline, or the list is
-          being refreshed — try reloading. Meanwhile, every app’s source and releases live on
+          The app shelf couldn’t load right now. Try reloading — source and releases remain on
           <a href="https://github.com/subsubl/SubFM-1" rel="noopener" class="text-mag hover:underline">GitHub</a>.
         </p>
       </div>
@@ -96,10 +95,10 @@
 import type { CatalogEntry } from '~/composables/useCatalog'
 
 useSeoMeta({
-  title: 'SubFM-1 — community firmware hub for the M-VAVE FM-1',
-  description: 'Community firmware hub + open web flasher for the M-VAVE FM-1: app cards with real device-screen renders, hash-verified installs over USB MIDI, browser player, backup & rescue guidance.',
-  ogTitle: 'SubFM-1 — community firmware hub for the M-VAVE FM-1',
-  ogDescription: 'App cards, web flasher over USB MIDI, browser player and rescue guidance for the M-VAVE FM-1 pocket synth.',
+  title: 'SubFM-1 — Open Firmware for M-VAVE FM-1',
+  description: 'Open-source synths, generative instruments, and audio test tools for the M-VAVE FM-1 — play in your browser or flash SHA-256-verified builds over USB MIDI.',
+  ogTitle: 'SubFM-1 — Open Firmware for M-VAVE FM-1',
+  ogDescription: 'Open-source FM-1 firmwares built on SubCore, with browser emulation, Web MIDI flashing, and backup/rescue docs.',
 })
 
 const catalog = shallowRef<CatalogEntry[] | null>(null)
@@ -121,9 +120,9 @@ const gallery = useState<Record<string, { screens: string[]; highlights: string[
 }
 
 const statusNote = computed(() => {
-  if (!catalog.value) return loadFailed.value ? '' : 'Loading the app shelf…'
-  if (!catalog.value.length) return 'No apps are published yet — the shelf fills itself when the first release lands.'
-  return `${catalog.value.length} app${catalog.value.length === 1 ? '' : 's'} published · each one installs over USB MIDI with a verified package.`
+  if (!catalog.value) return loadFailed.value ? '' : 'Loading apps…'
+  if (!catalog.value.length) return 'No releases published yet.'
+  return `${catalog.value.length} release${catalog.value.length === 1 ? '' : 's'} · SHA-256-verified · browser-playable & USB-MIDI flashable.`
 })
 
 const tags = computed(() => {

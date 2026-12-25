@@ -428,7 +428,9 @@ static void ss_chord_name(const int *pcs, int n, char *buf)
 {
     uint32_t iv = 0;
     int i, k = 0, third, fifth;
-    const char *q = "", *r = NOTE_NAME[pcs[0] % 12];
+    const char *q = "", *r;
+    if (n <= 0) { buf[0] = '-'; buf[1] = 0; return; }
+    r = NOTE_NAME[((pcs[0] % 12) + 12) % 12];
     for (i = 1; i < n; i++) iv |= 1u << ((pcs[i] - pcs[0] + 12) % 12);
     third = ((iv >> 4) & 1u) ? 4 : (((iv >> 3) & 1u) ? 3 : 0);
     fifth = ((iv >> 7) & 1u) ? 7 : (((iv >> 6) & 1u) ? 6 : (((iv >> 8) & 1u) ? 8 : 0));
@@ -539,6 +541,7 @@ static void proj_save(void)
  * ========================================================================= */
 static volatile int16_t e_par[P_NPARAMS];
 static volatile uint16_t e_pool = 0x05ADu;
+static volatile uint8_t e_ready = 0;
 static volatile uint8_t e_playing = 1;
 static volatile uint8_t e_frozen = 0;
 static volatile uint8_t e_cmd_next = 0;
@@ -720,6 +723,7 @@ static dl_t dl[L_N];
 static int32_t pl_bw = 0, pl_damp_l = 0, pl_damp_r = 0;
 static uint32_t pl_lfo_ph = 0;
 static uint32_t shim_ph = 0;
+static uint32_t shim_inc = 0;
 static int32_t shim_env = 0;
 
 static inline int32_t dl_tap(const dl_t *d, int k)
@@ -792,6 +796,7 @@ static void plate_init(void)
 static inline void plate_step(int32_t in_q15, int32_t *ol_q15, int32_t *or_q15)
 {
     int32_t x, a, b, fb_l, fb_r, mod_s_q8, mod_c_q8, sl, sr;
+    if (!dl[0].b) { *ol_q15 = *or_q15 = 0; return; }
     dl_push(&dl[L_PRE], in_q15 >> 1); /* store at Q14 for tank headroom */
     x = dl_tap(&dl[L_PRE], PRE_N);
     pl_bw += m15(x - pl_bw, 19661);   /* 0.6 input bandwidth LP */
@@ -1314,11 +1319,15 @@ static void ss_apply(int p, int v)
         echo_time_update();
         break;
     case P_ROOT:
+        shim_inc = (note_inc_tuned(72 + s_par[P_ROOT], s_par[P_TUNE]) * 3u) >> 1;
         if (ss_nsteps) {
             pad_retarget();
             pad_handoff();
             bass_to_pc(chord_pcs[0], 0);
         }
+        break;
+    case P_TUNE:
+        shim_inc = (note_inc_tuned(72 + s_par[P_ROOT], s_par[P_TUNE]) * 3u) >> 1;
         break;
     default: break;
     }
@@ -1404,6 +1413,7 @@ static void engine_init(void)
         e_par[i] = proj.par[i];
         ss_apply(i, proj.par[i]);
     }
+    shim_inc = (note_inc_tuned(72 + s_par[P_ROOT], s_par[P_TUNE]) * 3u) >> 1;
     pl_decay_q15 = pl_decay_t_q15;
     engine_regrow();
     for (i = 0; i < (int)SS_NPAD; i++) {
@@ -1648,6 +1658,11 @@ static void render_pad_block(uint32_t n)
         v->inc = (uint32_t)(((uint64_t)note_inc_tuned(v->note, s_par[P_TUNE]) * (uint32_t)(32768 + det_q15)) >> 15);
         br_q15 = pad_breath_curve(v->t_q20);
         tgt_q15 = m15(m15(m15(br_q15, v->peak_q15), pad_gain_q15), v->hf_q15);
+        if (v->amp_q15 < 4 && tgt_q15 == 0) {
+            v->amp_q15 = 0;
+            ui_pad_amp[i] = 0;
+            continue;
+        }
         idx_q15 = m15(1311 + m15(3277, bright_q15) + m15(3277, br_q15),
                       32768 + m15(13107, arcm_q15)); /* Rhodes bloom */
 
@@ -1864,6 +1879,7 @@ static void render_drums_block(uint32_t n)
  * ========================================================================= */
 static void app_audio(int32_t *out, uint32_t n)
 {
+    if (!e_ready) return;
     while (n > 0u) {
         uint32_t k = (n > SS_BLK) ? SS_BLK : n;
         uint32_t j;
@@ -1898,7 +1914,7 @@ static void app_audio(int32_t *out, uint32_t n)
             int32_t shim = 0;
             echoes_step(m15(esend[j], eg_q15), &el, &er, &xl, &xr);
             if (shim_env > 16 && !e_frozen) {
-                shim_ph += (note_inc_tuned(72 + s_par[P_ROOT], s_par[P_TUNE]) * 3u) >> 1;
+                shim_ph += shim_inc;
                 shim = m15(sn(shim_ph), shim_env >> 3);
                 shim_env -= (shim_env >> 10) + 1;
             }
@@ -3250,8 +3266,10 @@ static void app_main(void)
     uint32_t next_draw = 0;
     int i;
 
+    e_ready = 0;
     proj_load();
     engine_init();
+    e_ready = 1;
     ui_voyage_init();
     ui_draw();
 

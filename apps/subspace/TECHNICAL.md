@@ -63,6 +63,8 @@ SubCore `a2860a4` (`subcore-v0.3.1`) provides 96 KiB RAM and 336 KiB `.pool` (`3
 ## 6. SubCore constraints & collision avoidance
 
 - Raw Q15 audio output contract: `app_audio()` writes raw `±32767` samples (no `<< 8` shift; SubCore `platform.c` applies `master_q12` scaling and `<< 7`).
+- Boot-race safety (`e_ready`): `platform.c:fm1_cstart()` enables `isr_alnk0` before calling `app_main()`. `app_audio()` returns silence immediately until `proj_load()` and `engine_init()` complete and set `e_ready = 1` (preventing NULL `dl[].b` dereferences on boot); `plate_step()` also defends against `!dl[0].b`.
+- Precomputed shimmer increment (`shim_inc`): updated on `P_ROOT` / `P_TUNE` changes and in `engine_init()` (no per-sample `note_inc_tuned()` call inside `app_audio()`).
 - Zero floating-point operations in `src/app.c`.
 - Zero 64-bit integer divisions (`/` on `int64_t`/`uint64_t`).
 - Zero per-sample divisions or modulos inside `app_audio()` / `render_*()` hot loops.

@@ -1,7 +1,7 @@
 {
   "id": "subspace",
   "name": "SubSpace",
-  "version": "0.3",
+  "version": "0.4",
   "author": "Prometheus lab / subsubl",
   "license": "GPL-3.0-only",
   "description": "Generative ambient machine for the FM-1, ported 1:1 from AMB-1 onto SubCore with a 7-page canvas GUI, pseudo-3D UFO SpeedBoat voyage, stereo orbital chorus, warm tape saturation, and shimmer tail. Eight pieces, four bell loops, Euclidean pulse, freeze.",
@@ -33,7 +33,7 @@
   "_provenance": {
     "upstream_source": "https://github.com/charlesvestal/fm1-amb (main, MPL-2.0)",
     "upstream_license": "MPL-2.0 (combined into SubCore GPL-3.0-only per MPL-2.0 §3.3 Secondary Licenses)",
-    "identity_note": "IDENTITY ASSIGNED 2026-12-25: family FM-1_34x — dev product FM-1_340, shippable minors FM-1_341..FM-1_349 (release 0.1 -> FM-1_341 shipped, release 0.2 -> FM-1_342 shipped, release 0.3 -> FM-1_343). Probe: tools/make_catalog.py --check-identities against cached live hub-catalog-2026-12-25.json (1154 specific claims, 22 generic placeholders, 7 reserved): all nine shippable minors FM-1_341..FM-1_349 FREE with zero soft flags; dev-only FM-1_340 soft-flagged (prefix-adjacency only, never shipped). Ledger rows: docs/IDENTITIES.md.",
+    "identity_note": "IDENTITY ASSIGNED 2026-12-25: family FM-1_34x — dev product FM-1_340, shippable minors FM-1_341..FM-1_349 (release 0.1 -> FM-1_341 shipped, release 0.2 -> FM-1_342 shipped, release 0.3 -> FM-1_343 shipped, release 0.4 -> FM-1_344). Probe: tools/make_catalog.py --check-identities against cached live hub-catalog-2026-12-25.json (1154 specific claims, 22 generic placeholders, 7 reserved): all nine shippable minors FM-1_341..FM-1_349 FREE with zero soft flags; dev-only FM-1_340 soft-flagged (prefix-adjacency only, never shipped). Ledger rows: docs/IDENTITIES.md.",
     "port_note": "Integer-only SubCore overlay port of AMB-1 (fm1-base float engine -> fixed-point Q15/Q16/Q32 SubCore engine, no FPU, no libgcc, no 64-bit division, zero per-sample div/mod, raw Q15 output contract, -Os safe). Preserves all 28 parameters, 8 pieces, 8 modes, 4 breathing pad voices, 4 unequal bell loops (13/17/23/29), gliding bass, 3 Euclidean pulse lanes (16/12/7), slow ARC tide, 13-line Dattorro plate reverb, quarter-rate 5.6 s dual-head tape loop, Echoplex slap, FREEZE, and panel/page mapping 1:1. Restyled UI: deep-space indigo/obsidian palette with cyan/magenta/amber/teal layer hues, cached sky/water LUTs, static Setup/Help dirty-hash gating, and 10 FPS redraw cadence. Slight sound updates: stereo orbital pad chorus, unity-gain odd-symmetric cubic soft_tape limiting, and gentle fifth/octave shimmer air in reverb tail."
   }
 }
