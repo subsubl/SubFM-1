@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-25T20:31:49Z",
+  "updated": "2026-12-25T20:56:37Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
   "firmwares": [
@@ -103,26 +103,26 @@
     {
       "id": "twoop",
       "name": "TWOOP",
-      "version": "0.5",
+      "version": "0.6",
       "author": "Prometheus lab / subsubl",
       "license": "GPL-3.0-only",
-      "description": "Two-operator FM, eight voices — now with a 3-view canvas GUI: live twin-operator FM oscilloscope, ADSR envelope curve with 8 voice meters, keyboard strip, 270° rotary dials, 4 curated patches, octave shift, and soft-limited polyphonic output.",
+      "description": "Two-operator FM, eight voices — all 27 keys (F3..G5 + octave shift), 3-view canvas GUI (FM Scope, Envelope, 27-key keyboard), 32-step phrase recorder, arpeggiator, Hold/Latch, 5.5 Hz vibrato LFO, stereo chorus, scale snap, flash save, and idle-skip main loop.",
       "tags": [
         "synth",
         "fm",
         "two-op"
       ],
       "artifact": {
-        "url": "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.5/twoop-0.5.fwsc",
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.6/twoop-0.6.fwsc",
         "urls": [
-          "https://subsubl.github.io/SubFM-1/fw/twoop-0.5.fwsc",
-          "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.5/twoop-0.5.fwsc"
+          "https://subsubl.github.io/SubFM-1/fw/twoop-0.6.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.6/twoop-0.6.fwsc"
         ],
-        "sha256": "d18115c62f4d890b6cd34b02a65dd94ca7b24a62cdc836b0076d83ac525a40ce",
+        "sha256": "9210273b758e8ab1e98e365d504235610c186cea75dee62ada667b0ea6483058",
         "size_bytes": 612276,
         "format": "fwsc"
       },
-      "identity": "FM-1_655",
+      "identity": "FM-1_656",
       "min_subcore": "subcore-v0.3.1",
       "boards": [
         "fm1"
