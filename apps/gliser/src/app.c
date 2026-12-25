@@ -1704,7 +1704,14 @@ static void gl_draw_hud(void)
         char ch[2] = { LANE_CH[k], 0 };
         draw_text_box(200u + k * 10u, 208u, 8, &FONT_S, ch, GLC_DIM, 0);
     }
-    if (gl_busy) draw_text_box(140, 212, 94, &FONT_S, "BUSY +1", GLC_METER_HOT, 0);
+    /* LAW #8 (owner, 2026-12-25): no busy sign on a live performance
+     * instrument. The RENDERED reading is performance language -- the boat
+     * sprints an extra cell when the beat earns it. INTERNAL density
+     * terminology (GL_BUSY_ON, gl_busy, "the music is busy") deliberately
+     * stays: the law targets performer-visible system-wait readings, not
+     * engineering vocabulary (TECHNICAL.md section 16.1). Meter ink colour
+     * is untouched -- that semantic sits on the owner-adjudication list. */
+    if (gl_busy) draw_text_box(140, 212, 94, &FONT_S, "SPRINT +1", GLC_METER_HOT, 0);
     /* S1 modulation lamp (discoverability: the LFO's state visible before and
      * after the press -- all-surface law). Right of the tempo line, beside the
      * mute lamps column; two bounded fills + one short text box, governor-safe

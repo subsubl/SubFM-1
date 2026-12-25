@@ -1362,5 +1362,36 @@ class ModulationLaw(unittest.TestCase):
         self.assertIn("AUDPROBE SUMMARY", tail)
 
 
+class LawEightLabel(unittest.TestCase):
+    """LAW #8 drift guards (owner directive, 2026-12-25): the performer-visible
+    density reading renders as musical wording ("SPRINT +1"), never as a
+    system-wait sign; the INTERNAL density terminology (GL_BUSY_ON constant,
+    gl_busy variable, engineering prose) deliberately stays -- the law targets
+    what the performer SEES, not what the engine calls things. Both directions
+    are pinned so neither side can regress silently."""
+
+    def test_rendered_label_is_musical_wording(self):
+        t = src()
+        self.assertIn('"SPRINT +1"', t,
+                      "the performer-visible density reading must render as "
+                      "musical wording (law #8)")
+        self.assertNotIn('"BUSY +1"', t,
+                         "the old system-wait rendering regressed back into "
+                         "the draw path -- law #8 forbids it")
+        # the README row mirrors the shipped label (player-facing truthfulness)
+        readme = (APP / "README.md").read_text()
+        self.assertIn("SPRINT +1", readme)
+        self.assertNotIn("BUSY +1", readme)
+
+    def test_internal_density_terminology_retained(self):
+        """The relabel is RENDER-ONLY: the constant, the flag and the
+        engineering vocabulary must survive untouched (a future wave that
+        renames internals for cosmetics would break every mirror suite)."""
+        t = src()
+        self.assertRegex(t, r"#define GL_BUSY_ON\s+6u")
+        self.assertIn("static uint8_t gl_busy;", t)
+        self.assertIn("gl_busy = (gl_onsum >= GL_BUSY_ON)", t)
+
+
 if __name__ == "__main__":
     unittest.main()

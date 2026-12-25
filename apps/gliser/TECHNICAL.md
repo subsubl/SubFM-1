@@ -875,3 +875,50 @@ the next armed write, never boot-time).
   §15.2. No version bump, no tag, no release act in this wave (owner-gated
   acts remain gated; the published 0.1 binary predates race AND modulation —
   both ride the next owner-called release, metadata kept honest about that).
+
+## 16. HYP-flavour sound slice + LAW #8 label fix (P3 wave, 2026-12-25)
+
+Masterplan Axis-B directed wave: execute the P3 integration blueprint's
+contained slice (`~/workspace/hyp1-study/P3-INTEGRATION-BLUEPRINT.md` path A,
+slice 1 = ingredients A1 + A2, A3 conditional) on top of the S0/S1 trunk
+(9472902), together with the owner's LAW #8 directive ("no busy sign on live
+performance instruments"). This section is the engineering home; the
+musician-voice rows live in README.md.
+
+### 16.1 LAW #8 fix — the rendered density reading
+
+**The change:** the performer-visible HUD string `"BUSY +1"` (app.c draw-hud
+path) renders as `"SPRINT +1"`. Same trigger (a beat whose note-event count
+crosses `GL_BUSY_ON` earns the boat one extra wake cell), same ink
+(`GLC_METER_HOT`), same box geometry — the RENDERED WORDS changed, nothing
+about the coupling semantics moved. Glyph budget checked against the FONT_S
+advance table before shipping: 65 px inside the 94 px box.
+
+**Why the internal terminology stays (the reasoning the mission asked to be
+documented):** LAW #8 targets *performer-visible system-wait readings* — a
+live instrument must never show a "the machine is waiting/busy" sign. The
+engine's INTERNAL density vocabulary (`GL_BUSY_ON` constant, `gl_busy` flag,
+comments saying "the music is busy", the suite's busy-test mirrors) names a
+*MUSICAL property* — how packed a beat is — not a system state. Renaming
+internals would (a) touch every mirror suite for zero player-visible gain,
+(b) obscure the density-ladder law the race modes are built on, and (c) risk
+drift in the ghost-replay arithmetic that consumes `gl_busy`. So: render-layer
+relabel only; internals frozen; both directions pinned by the app suite
+(`LawEightLabel`) so neither side regresses silently.
+
+**What was deliberately NOT touched (owner-adjudication list respected):**
+meter ink colour (`GLC_METER_HOT` usage beyond the relabelled string), the
+transport-stop wording on the status line, SAVE-glow queued-vs-landed
+semantics — all stay as they were pending the owner's ruling (P1 audit items
+F3/F6 class).
+
+**Sweep list (everything that referenced the old rendered string):**
+- `src/app.c` draw-hud line: old string → `"SPRINT +1"` (+ rationale comment).
+- `README.md` "Watching the coupling" row: rewritten in musician voice around
+  the new label.
+- `tests/test_gliser.py`: new `LawEightLabel` guards (new string present, old
+  string absent from code AND README; internals retained).
+- No test or script asserted the OLD string's pixels/bytes (the probe drivers
+  witness coupling behaviourally via bucket counts, never via the rendered
+  word) — verified by repo-wide grep for the old rendered string after the
+  edit: zero hits outside this section's historical citation.

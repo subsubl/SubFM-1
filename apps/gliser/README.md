@@ -47,10 +47,10 @@ audio-take recording yet. They are listed with their reasons in
 
 The bottom strip shows an **activity meter**: it rises when more is sounding
 and falls when the music thins out. Four little lamps mark the beats. When a
-beat was busy, the word **BUSY +1** flashes — that beat moved the boat two
-cells instead of one. Try it: switch to REGATTA and watch the meter; switch to
-HARBOR and watch the boat slow to a crawl. Play a few keys mid-bar and see the
-meter jump.
+beat is packed with notes, the boat takes off — the word **SPRINT +1**
+flashes and that beat moves the boat two cells instead of one. Try it: switch
+to REGATTA and watch the meter; switch to HARBOR and watch the boat slow to a
+crawl. Play a few keys mid-bar and see the meter jump.
 
 ## Racing on REGATTA
 
