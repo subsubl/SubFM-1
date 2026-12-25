@@ -79,6 +79,31 @@ file here beyond this repo's own GPL-3.0-only terms.
   no code or assets from it appear here.
 - Canvas-contract lesson (pin strip height before platform.c): the repo's own
   `apps/subtest` GUI-wave record, cited per attribution law.
+- Pattern-bank scope + refusal culture (S2 pattern-bank wave): the Fune study
+  KB (`~/workspace/fune-study/FUNE-KB.md`) was consulted STUDY-ONLY for two
+  things: its sequencer feature list (step-grid editing, per-step values,
+  fill/humanize-style transformations) informed WHICH generative verbs are
+  worth a contained surface on a coupled-minimum instrument (shift / reverse /
+  retune / fill / hand-back -- implemented as original integer transforms), and
+  its KRSG record-culture notes (identifiers-not-indices, untrusted-load
+  refusal, commit-record-last durability) shaped the refusal-safe derivation
+  discipline this wave re-expressed: the earned take tier is DERIVED from the
+  standing persisted best through the existing gear function (never stored, so
+  it can never desync), and every new state defaults to compiled values that
+  stand until proven otherwise. Zero code, tables or values copied; the Fune
+  upstream is MPL-2.0 and was read, not linked. The bench recurrence reuses the
+  SAME canonical public-domain multiplier/increment pair already cited above
+  for the grain streams (Numerical Recipes lineage), with our own seed.
+- VARY dice-discipline adaptation (S2): Dungeon-Tracker dossier's rolling
+  discipline ("every roll starts from the ORIGINAL so rolling never drifts",
+  DT-DEEP-STUDY.md) was studied for the HUMANIZE verb and adapted with an
+  honest divergence noted here rather than hidden: GLISER's bench jitter
+  re-derives from the CURRENT working copy each press, bounded to ±1 semitone
+  per cell, clamped into the audited note window, with drums untouched and
+  RESET handing the factory take back -- because bench space is player agency
+  (bounded cumulative semantics) while race space refuses edits outright
+  (TECHNICAL.md §18.5). The citation is the discipline shape, per the
+  attribution law; zero code copied.
 
 ## Platform lineage (inherited, verbatim credits)
 

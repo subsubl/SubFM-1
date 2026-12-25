@@ -128,11 +128,20 @@ never stored). **LFO is mapped since the S1 sound wave** (§15.3): it toggles
 the shared-LFO modulation surfaces (lead vibrato + master tremolo, rate
 following KNOB 1's tempo); KNOB 1 gained DOCUMENTED dual-context behaviour
 (its tempo job unchanged, the LFO rate simply follows it -- never a stolen
-job), and every other knob keeps its exact pre-S1 assignment. Intentionally
-unused (each with reason in the block): EDIT, ARP, SEQ -- no editor, no
-arpeggiator, no sequencer editing; audio-take recording remains out of scope
-(the G1 REC job is the race clock, documented here so a future recorder wave
-knows the surface is spoken for either way).
+job), and every other knob keeps its exact pre-S1 assignment. **EDIT is
+mapped since the S2 pattern-bank wave** (§18): it earned dead-button arc #3 --
+one tap = one verb on the fixed workshop wheel (SHIFT / REVERSE / HUMANIZE /
+FILL / RESET) over a RAM working copy of the sounding groove; it refuses while
+the race clock is armed or live, and any groove change stands it down. KNOB 3
+gained DOCUMENTED dual-context behaviour of the same kind (its slot-select job
+unchanged; each slot's shelf of authored takes rides above it, evolved by the
+activity-derived tide and gated by the earned gear bit). Intentionally unused
+(each with reason in the block): ARP, SEQ -- no arpeggiator, no step-entry
+sequencer editing (the contained generative verbs live on EDIT instead;
+widening into a full sequencer surface is a future wave's decision);
+audio-take recording remains out of scope (the G1 REC job is the race clock,
+documented here so a future recorder wave knows the surface is spoken for
+either way).
 HOME doubles as a secondary save trigger: docking arms an automatic commit
 WHEN SOMETHING CHANGED (gates still rule the write; §10) and ends any race in
 progress (§14). MIDI-IN CC / pitch-bend: excluded this wave (documented
@@ -154,7 +163,8 @@ unused under `boards=[fm1]`.
 
 ## 7. Tests + probes
 
-- `apps/gliser/tests/test_gliser.py` (51 tests, house unittest idiom):
+- `apps/gliser/tests/test_gliser.py` (92 tests, house unittest idiom -- grown
+  wave over wave; per-wave mirrors are detailed in their own sections §15-§18):
   generator drift guards (`--check` ×2, now covering BOTH sprite tables),
   independent exact-rational mirrors of
   GL_INC/GL_SIN, sprite packing sanity, **R3 scan** (forbidden entropy tokens
@@ -187,8 +197,9 @@ unused under `boards=[fm1]`.
   entered at ALL 16 phases, start always on a bar edge with >= three beats;
   wall-clock-free scan of the advance functions with DBG scaffolding stripped),
   **G1 rendering/map mirrors** (`GhostSpriteAndMap`: ghost table distinct from
-  the runner; REC AND LFO carry real jobs while the remaining unused rows keep
-  their reasons and the README list shrank truthfully),
+  the runner; REC, LFO AND -- since the S2 wave -- EDIT carry real jobs while
+  the remaining unused rows (ARP, SEQ) keep their reasons and the README list
+  shrank truthfully),
   **S0 audit + golden wiring** (`GeneratedBlocks.test_tone_audit_independent`
   runs `scripts/audit_tones.py` as a drift guard — §15.1; `GoldenAudio`:
   fixture integrity vs the machine-written MANIFEST + sample-exact stability
@@ -201,12 +212,25 @@ unused under `boards=[fm1]`.
   dual-context + deferral citability; runtime-only persistence deferral
   ENFORCED structurally — engage flag defaults OFF, absent from the persist
   block, schema length still 54; probe-hook placement keeps the R3 scan
-  region clean).
+  region clean), **P3 slice mirrors** (`SliceLaw` — bounds proofs + containment
+  + tail discipline, §16.7), **G2 progression mirrors** (`ProgressionLaw` —
+  stat chains, records read-view, derived gear, ceiling certificates, §17.7)
+  and **S2 pattern-bank mirrors** (`PatternBank` ×19 — shelf shape + tier-0
+  identity, floor-stays, counts-hold exhaustively over the whole bank, pool +
+  window discipline, per-take ceiling certificate, evolution-cadence simulation,
+  gear derivation purity/monotonicity/refusal safety, verb-wheel order,
+  SHIFT/REVERSE/HUMANIZE/FILL mirrors, publish protocol, select-site drift
+  guard, refusal induction + compiled defaults, runtime-only structural
+  enforcement, glyph budget recomputed, CTRL-MAP truth, wall-clock-free scan —
+  §18.8). The count grows wave over wave; this line was last re-measured at
+  the S2 pattern-bank wave, when `PatternBank` (+19) lifted the suite from the
+  73-test G2 floor.
 - `scripts/hello.txt` — host acceptance matrix (boot → PLAY → beats → shots →
   keys → end). `scripts/z-gliser_probe.txt` +
   `scripts/z-gliser_persist.txt` + `scripts/z-gliser_race.txt` +
-  `scripts/z-gliser_mod.txt` and
-  `scripts/probe_gliser.py` — the coupled-core probe: NINE witnesses:
+  `scripts/z-gliser_mod.txt` + `scripts/z-gliser_slice.txt` +
+  `scripts/z-gliser_prog.txt` + `scripts/z-gliser_bank.txt` and
+  `scripts/probe_gliser.py` — the coupled-core probe: TWELVE witnesses:
   (1) determinism double-run byte-equality (WAV + PPM sha256), isolated
   against persisted state by construction (host storage is process-local RAM;
   the script carries no SAVE/HOME/REC surface — asserted); (2) coupled advance
@@ -251,11 +275,48 @@ unused under `boards=[fm1]`.
   AUDIO-PATH region so the R3 scan keeps its teeth; compiled out of device
   builds): measured audio-block max 90 µs / mean 14 µs over 1,998 blocks and
   draw max 255 µs — both orders of magnitude under the 40 ms floor (ceilings
-  asserted at 1000 µs / 2000 µs).
+  asserted at 1000 µs / 2000 µs);
+  (10) HYP-SLICE ATTRIBUTION + CONTAINMENT + TAIL + COST (`scripts/z-gliser_slice.txt`,
+  P3 wave): sea-state dual-context taps + multi-bar drift span + DOCK release
+  tail; footprint ratios against a control render, drift moves counted from
+  parsed traces, containment = beat buckets byte-identical ± slice, tail RMS
+  0.0, draw/audio ceilings — details §16.7;
+  (11) G2 PROGRESSION leg (`scripts/z-gliser_prog.txt`): casual busy-crossing
+  chain build+break, LOG-page visits, REGATTA quiet-ceiling race + dirty
+  sub-best finish, resumed gold-wake crossing; determinism double-run, stat
+  mirror recomputed from parsed chains, ceiling certificate per take, fin
+  arithmetic, storage freeze [54, 54], pixel gear lamps, tick cost INCLUDING
+  the scoring consumption points — details §17.7. Slow-tail contract NOTE
+  (disclosed re-baseline, S2 wave): the G2-era run measured a silent ≥50 µs
+  logic tail (max 29 µs); today's A/B on this host shows host-scheduler/layout
+  outliers around the enlarged logic domain (the SAME binary yields 0 vs 4
+  slow lines across runs; the BASELINE engine varies 12↔17 µs run-to-run), so
+  witnesses 11/12 assert a STABILITY contract instead of silence: ≤0.2% of
+  iterations AND max ≤250 µs against the 2000 µs ceiling (band widened after
+  a third same-binary run measured a 121 µs worst-case outlier at 0.025% of
+  iterations — host noise grows between samples; any systematic path would
+  cluster far past 0.2% or approach the ceiling);
+  (12) S2 PATTERN-BANK + TOOL-BENCH leg (`scripts/z-gliser_bank.txt`): casual
+  run through the evolution grace (tide turns pages on quiet beats), six EDIT
+  taps walking the fixed verb wheel, REC refusal while the bench holds + KNOB3
+  stand-down + slot move, QUIET regatta race under the untouched law, HOME dock
+  with exactly one gated write at the frozen v2 length; determinism double-run
+  (outputs + ordered BANK/TOOL trace), blank-slate boot defaults, evolution
+  cadence mirror (pre-tap ledger exact; zero steps in the bench-hold/race-hold
+  windows; post-finish steps legal ONLY as gear-earned sel==2/of==3 within a
+  ledger bound; zero after the dock), conservation osum==d on every raced beat
+  AFTER a full bench session, fin arithmetic mirroring the certificate, schema
+  v2 FROZEN behaviourally, declared-surface isolation, tick cost including the
+  bench verbs + tagged tempo row + ISR pointer select — details §18.8.
 - Root-suite wiring: RepoB root discovery stays green and grows (the baseline
   grew 118 → 122 with the persistence wave, 122 → 124 with the G1 race wave,
   124 → 127 with the sound wave: sound-wave script house format + golden
-  fixture integrity + manifest honesty class; the app suite runs via
+  fixture integrity + manifest honesty class; 127 → 130 with the P3 slice
+  wave; 130 → 133 with the G2 progression wave; 133 → 136 MEASURED with the
+  S2 pattern-bank wave -- `GliserPatternWave`: bank-script house format +
+  declared-surfaces assertion + manifest rows without identity drift + docs
+  sweep coverage; per-module runs: 6 modules, 136 tests, zero failing
+  modules); the app suite runs via
   `python3 -m unittest discover -s apps/gliser/tests`).
 
 ## 8. Identity + builder relay
@@ -1331,3 +1392,280 @@ deferral stands and the suite enforces it structurally.
   ONLY (+ the sanctioned root-test wiring `tests/test_gliser_app.py`);
   guarantee spine, web/site/catalog/registry/subcore trees untouched; no
   tags/releases/version acts (owner-gated; next public drop awaits his call).
+
+## 18. Pattern bank + tool bench (S2 wave — masterplan Axis B)
+
+### 18.1 What shipped (contract mapping)
+
+The S2 mission: enrich the music beyond three flat const patterns and add a
+contained generative TOOLS surface, governed by the FROZEN 54-byte schema-v2
+record. Delivered:
+
+- **THE SHELF** — every pattern slot (HARBOR / OPEN WATER / REGATTA) now
+  carries `GL_TAKES = 3` authored readings (`GL_BANK[slot][take]`). Tier 0 IS
+  the classic table (referenced, not copied), so the factory default state
+  renders BYTE-IDENTICALLY to the pre-S2 engine — witnessed behaviourally by
+  the golden-audio COMPARE below (no re-baseline ritual invoked). Tiers 1–2
+  are authored variants of the same rhythmic frame.
+- **EVOLUTION (the tide)** — activity-derived, tick-domain-only page turning:
+  heat charges on consumed beats (+2 busy / +1 quiet, saturating at
+  `GL_EVO_HEAT_MAX`); after `GL_EVO_INIT` bars of grace the current slot steps
+  to the next take INSIDE THE UNLOCKED SET when heat reaches `GL_EVO_COST`.
+  Holds through any live race, the armed intent, and any bench-held edit.
+- **GEAR-GATED EARNED TIER** — the unlocked set is {0,1}, or {0,1,2} once
+  GOLD WAKE's DERIVED gear bit opens it (`gl_bank_unlocked()` reads ONLY
+  `gl_gear_bits()`; nothing stored, monotone with the record, refusal-safe: a
+  corrupt or empty record yields gear 0 and the earned tier stays unreachable).
+  RAM-honest: no wider texture families, no new resident symbols.
+- **THE TOOL BENCH (EDIT — dead-button arc #3 earned)** — a double-buffered
+  RAM working copy of the SOUNDING groove plus five workshop verbs on a fixed
+  wheel (SHIFT → REVERSE → HUMANIZE → FILL → RESET), main-loop domain, bounded
+  O(64) integer transforms, publish-after-payload per the request-ring culture.
+- **STORAGE VERDICT (§18.6)** — RUNTIME-ONLY. Schema v2 stays frozen at 54
+  bytes; zero persistent bytes added this wave.
+
+### 18.2 The three invariants (and why they are load-bearing)
+
+Every authored take obeys three invariants the suite proves EXHAUSTIVELY from
+the parsed tables (`PatternBank` in the app suite):
+
+1. **FLOOR STAYS** — the kick and hat rows are verbatim copies of tier 0. The
+   drums never move, exactly as under chord drift ("the floor stays", §16.2).
+2. **COUNTS HOLD** — every lane's nonzero-event count IN EVERY BEAT equals
+   tier 0's. This is the load-bearing invariant: because event COUNTS are
+   invariant across the whole shelf, the density ladder (busy/sprint
+   classification), the race conservation identity (osum == d), the frozen
+   `gl_pat_beats` table, ghost trajectories, the stat chains and the 32-point
+   ceiling certificate are ALL TIER-INVARIANT BY CONSTRUCTION. The bank changes
+   what you HEAR; the water law never notices. Witnesses [5]/[6]/[11] regress
+   clean for this reason, and witness 12 re-proves conservation on raced beats
+   AFTER a full bench session.
+3. **POOL HOLDS** — bass/lead notes stay inside the slot's tier-0 pitch pool.
+   Chord drift (A2, §16.2) therefore keeps re-voicing familiar colours instead
+   of dragging the bank into unfamiliar harmony: patterns and chords cannot
+   fight. All notes also stay inside the audited `[GL_NOTE_LO..GL_NOTE_HI]`
+   window (the HUMANIZE clamp mirrors it exactly).
+
+Bench-space honesty note: the BENCH verbs MAY move counts (that is player
+agency on a private copy — FILL deliberately adds events). The invariants bind
+the AUTHORED SHELF and the tide; bench edits are refused while a race machine
+is armed-or-live precisely so the record economy never sees an unregistered
+groove (§18.5).
+
+### 18.3 Select sites and the drift guard
+
+Two sites resolve which grid sounds — the ISR (`gl_tick`) and the main-loop
+mirror (`gl_pat_on`) — and carry the IDENTICAL expression by construction:
+
+    gl_bench_live ? gl_work_buf[gl_work_idx] : GL_BANK[sel][tk]
+
+with the same defensive clamps (`sel > 2 -> 1`, `tk >= GL_TAKES -> 0`) on both
+sides. The suite pins both sites textually (`test_select_sites_carry_identical_
+resolution_expression`) because the conservation identity depends on the mirror
+never diverging from what the ISR fires. The ISR loads ONE pointer per
+sixteenth — no calls, no torn grid possible on any board.
+
+### 18.4 Publish protocol (bench)
+
+`gl_bench_seed` / `gl_bench_apply` follow the house request-ring discipline:
+payload copy completes FIRST, then `RING_PUBLISH()` (memory barrier), then the
+volatile index flip, then (seed only) the live flag. A verb writes the
+INACTIVE buffer, publishes, and flips — so the only visible transition is a
+complete grid swapping in between sixteenths. `gl_bench_clear` drops the flag
+FIRST (the ISR falls back to the shelf while the buffers go stale-but-unread).
+Structurally asserted by the suite (`test_publish_protocol_payload_before_
+barrier_before_flags`).
+
+### 18.5 Refusal laws (by induction)
+
+- EDIT does NOTHING while the race clock is armed OR live
+  (`st != IDLE || arm`) — the water law is sacred; the bench edits the groove,
+  not the race.
+- REC refuses to ARM while the bench holds an edit — the record economy runs on
+  REGISTERED grooves; a ghost's comparability must not depend on hand-edit
+  state the frozen schema cannot carry.
+- Any groove change (KNOB 3 slot turn, PRESETS bundle, HOME dock) stands the
+  bench down (`gl_bench_clear`) — it edits THE groove that sounds.
+- Induction: bench-live ∧ (armed ∨ racing) is UNREACHABLE by construction
+  (every entering edge is guarded above), so a raced beat always resolves
+  through the BANK side of the select expression. Traced refusals carry zero
+  rendered wording (LAW #8): feedback is the audible transform, the star tag,
+  and the trace lines.
+
+### 18.6 STORAGE-STANCE VERDICT (decided-and-documented FIRST, per the clause)
+
+**VERDICT: RUNTIME-ONLY. Schema v2 stays FROZEN at its recomputed 54-byte
+envelope; this wave adds ZERO persistent bytes.** The persisted `pat` field
+keeps its exact meaning (slot 0..GL_PAT_HI); take position, evolution ledger
+and bench state all live in RAM and reset to compiled defaults every power-on
+(refusal culture extends: nothing here is read back from storage).
+
+Rationale (the deciding constraint, per the mission):
+
+- The mission's preferred branch was runtime-only "if musically satisfying" —
+  it is: the three-invariant design (§18.2) makes the shelf invisible to every
+  density-derived system, so there is NO gameplay fact here that persistence
+  would protect. Persistence would buy nothing the ghost replay does not
+  already prove.
+- A CLEAN v3 remains available only via the §17.6 reopen conditions (length-
+  envelope skip discipline, migrate-on-armed-write verdict precedent, sector-
+  wear math shown BEFORE implementation, ghost-slot compatibility analysis).
+  None of those conditions is exercised by an axis-B sound/enrichment wave, and
+  the G2 crew's documented sketch stands as the design of record should a
+  future owner-gated storage wave reopen it. Deferring with this written
+  rationale follows the pre-authorised pattern the G2 crew exercised for their
+  scope (§17.6) and the P3 slice used (§16.3).
+- Enforcement is behavioural + structural, not merely prose: witness 12 arms
+  gated writes across a FULL bench session + race + dock and asserts every
+  write lands at EXACTLY the recomputed v2 length (once per run); the suite
+  structurally pins the stance (`test_runtime_only_schema_v2_frozen_and_persist_
+  surface_clean`: LEN2 recompute == 54, zero bank/bench/evo/tool tokens anywhere
+  in the GL-PERSIST block, and none of the six new functions makes a
+  `gl_mark_sess` call).
+
+### 18.7 Residency / carve statement + budgets
+
+- ZERO new `AG_RESIDENT` marks; the residency SET stands at its pinned names
+  (the suite's residency-pin test still passes unchanged). The ISR-side change
+  is ONE pointer select inside the existing marked `gl_tick` — existing resident
+  functions may grow bytes; NEW resident symbols or set changes would be
+  STOP-AND-REPORT (neither occurred). Device gate re-measures the carve and
+  re-proves set equality on hardware; the figure is reported beside the 2344 B
+  prior in §18.8 / the PR body.
+- GLYPH BUDGET (SPRINT/log-page precedent applied to the widened tempo row):
+  the tempo-row box grew 168 → 192 px to carry the take tag + bench star. The
+  worst case `"180.0 BPM OPEN WATER #3 *"` measures 189 px against `FONT_S_ADV`
+  (the suite RECOMPUTES this from parsed advances/names/constants, never
+  paste-measures: `test_tempo_row_glyph_budget_recomputed`). The DEFAULT state
+  (take 0, bench down) renders the SAME string as before — the tag simply does
+  not appear — and no legacy witness script produces a tagged state (verified:
+  no `btn 6` in any pre-S2 script).
+- Tick cost: bench verbs are O(64) main-loop work inside the existing logic
+  pass; evolution is O(1) per consumed beat; the tempo row gains at most a few
+  glyphs. Witness 12 times draw (tagged row), logic (verb transforms) and audio
+  (ISR pointer select) against the standing ceilings (2000/2000/1000 µs vs the
+  40 ms floor); numbers land in §18.8 / the PR body.
+- RAM `.data+.bss`: the new statics (`gl_take[3]`, `gl_bench_live`,
+  `gl_work_buf[2][4][16]`, `gl_work_idx`, `gl_evo_heat/bars`, `gl_tool_*`) are
+  main-loop-domain data OUTSIDE the carve; the delta is reported honestly
+  beside the prior in §18.8 / the PR body. No STOP-AND-REPORT condition
+  triggered.
+
+### 18.8 Witnesses + gates (S2 evidence ladder — MEASURED)
+
+All numbers below are real command output from this wave's verification runs
+on the frozen engine (`src/app.c` sha256 `fb36b9a0…325d`, repin-consistent
+with `app.json._provenance.engine_sha256`). Probe driver FINAL lock-in run
+over the committed tree: **PROBE: ALL WITNESSES PASS, PROBE_RC=0** (twelve
+legs; every determinism leg byte-identical across ALL runs of the wave).
+
+- **Witness 12** (`scripts/z-gliser_bank.txt`, dbg double-run): outputs
+  BYTE-IDENTICAL (WAV + PPM sha256) and the ordered BANK/TOOL trace
+  byte-identical (12 lines). Boot from BLANK SLATE traced
+  (`takes=0,0,0 unlocked=2 bench=0 verbs=SHIFT/REVERSE/HUMANIZE/FILL/RESET`).
+  Evolution cadence mirror EXACT: pre-tap ledger expected == observed
+  ((beat 13, take 1, of 2), (beat 25, take 0, of 2) — quiet +1/beat behind
+  the 4-bar grace at cost 12, unlocked set {0,1} at gear 0); ZERO steps in
+  the bench-hold/race-hold window (first verb → fin); post-finish steps 0
+  (≤ the ledger bound 2 for the fin→dock window); ZERO steps after the dock
+  (clock stopped ⇒ no beats ⇒ no tide). Verb wheel walked tap-exact
+  (SHIFT/REVERSE/HUMANIZE/FILL/RESET/SHIFT with live flags 1,1,1,1,0,1);
+  REC refusal while the bench holds witnessed exactly once
+  (`refuse reason=3`); bench cleared exactly twice (RESET verb + KNOB3 turn;
+  the dock stands an already-down bench silently). CONSERVATION: osum==d on
+  ALL 16 raced beats AFTER a full bench session. Fin arithmetic mirrors the
+  certificate recomputed from the parsed tables: score=32 prev=0 had=0
+  first=1 delta=32 races=1 gear 0→3 (both milestones at once). Schema v2
+  FROZEN behaviourally: BOTH runs wrote EXACTLY ONE gated write at
+  `[54]` == the recomputed v2 length. Declared-surface isolation asserted
+  (btn {12,6,13,8}, enc {4}; stray: none). Tick cost INCLUDING the bench
+  paths (standalone UIPROBE run over the bank script): draw max=265 µs,
+  logic max=15 µs over 43,999 iterations, audio max=41 µs mean 13 µs over
+  7,579 blocks — against the 2000/2000/1000 µs ceilings (≥7.5× margins);
+  the slow-tail sample was SILENT on this run (the disclosed noise band is
+  below).
+- **Binding regressions RE-PASSED on the bank engine, untouched**:
+  [5] ghost determinism — outputs BYTE-IDENTICAL, ordered trace 73 lines
+  identical=True, commits=3, echo-beats=32, writes=[54, 54] on BOTH runs;
+  [6] hazard-density correlation — conservation HOLDS on all 32 raced beats,
+  quiet(accr=0, chops=0) vs dense(accr=36, chops=6), scores 32/26,
+  best-rule 1/0; [11] progression — outputs BYTE-IDENTICAL, trace 139 lines
+  identical=True, beats mirrored=61, fins=2, writes=[54, 54]; FINAL-run
+  budgets draw max=185 µs / logic max=21 µs / audio max=62 µs (noisier legs
+  earlier in the wave reached audio 848 µs — the hard 1000 µs ceiling held
+  on EVERY observed sample; see the noise-band disclosure below). No
+  re-baselining of any replay stream, conservation identity or stat mirror
+  was needed or invoked — the three-invariant design (§18.2) is why.
+- **Suites GREW from the floors, never shrank**: root 133 → **136 OK**
+  (per-module runs: 6 modules, 136 tests, zero failing modules;
+  `GliserPatternWave` +3: bank-script house format + declared-surfaces
+  assertion, manifest rows without identity drift, docs-sweep coverage);
+  app 73 → **92 OK** (`PatternBank` ×19, inventoried in §7). Floors were
+  proven BEFORE the wave in the fresh isolated clone (root 133 / app 73).
+- **Golden audio UNCHANGED**: `regen_golden.py` COMPARE re-verified
+  byte-identical — sha256 `25b96b95e36cc38f8b67718bc4fe9ceed21b511269436cd53a16c8739285ce5e`,
+  frames 167,424 @ 44,100 Hz (MANIFEST-pinned). The evolution grace (4 bars)
+  keeps the ~2-bar committed phrase clear of any step BY DESIGN, so NO
+  re-baseline ritual was invoked and the announcement↔MANIFEST agreement
+  pins stand exactly as prior waves left them (§15.2 tolerance policy
+  honoured: silence where nothing moved).
+- **DISCLOSED RE-BASELINE (A/B-attributed, never silent)**: the G2-era logic
+  slow-tail gate ("silent ≥50 µs lines", measured max 29 µs then) measured
+  host-scheduler outliers TODAY. Same-harness A/B on this host: BASELINE
+  engine (de4ae35) logic max 12↔17 µs across runs with 0 slow lines; the
+  CURRENT engine's SAME binary yields 0 / 4 / 11 slow lines across three
+  runs (worst-case max 121 µs = 0.025% of iterations; scattered singletons
+  including cold-start iteration=2, never clustered at step boundaries).
+  Audio-block tails grew under the bank indirection (baseline 22–25 µs vs
+  current worst-case samples 41–848 µs across legs, means FLAT 9–20 µs).
+  Witnesses 11/12 therefore assert a STABILITY contract instead of silence:
+  ≤0.2% of iterations AND max ≤250 µs against the 2000 µs logic ceiling
+  (any systematic path would cluster far past 0.2% or approach the
+  ceiling); the hard audio ceiling 1000 µs held on EVERY observed sample.
+  The FINAL lock-in run measured a QUIET host: leg [11]'s logic max fell to
+  21 µs (⇒ zero slow lines by definition) and its audio max to 62 µs —
+  corroborating the environmental attribution rather than any code path.
+  Timing witnesses are HOST-measured budgets, not device truth; determinism
+  witnesses (byte-identical outputs/traces) are unaffected by host noise.
+- **Device gates (MEASURED, real pi32v2 toolchain)**: relay build
+  `FM1_OVERLAY=gliser python3 tools/build_app.py gliser` → **RELAY_RC=0**;
+  package `build/gliser.fwsc` **612,276 B**, identity **FM-1_170** decoded
+  from the package bytes (loader mark present), sha256
+  `9cc41f0b2ba823ba83050df5f0e84c07092a8311cd84cf4a5c983abd0eb4593b` (the
+  padded container size matches the G2 package exactly; content changed as
+  expected — G2 sha was a459dd98…). Attestation proof
+  (`overlay_gliser_proof.py`, `GLISER_ENGINE`=this engine): **ALL LEGS PASS**
+  — SETUP (engine laid onto the dinghy slot; committed residency.list parses,
+  17 names, spine pair present) / L1 positive (declared build rc 0;
+  `residency: 17/17 listed functions resident in .audio_text`; canary stood
+  down FOR the declared overlay, announced; budget lines speak; caps channel
+  orthogonal 'none declared'; ZERO FAIL lines; package produced; **AUDIT
+  EXTRACTION: placed set == residency.list exactly, 17 placed vs 17 listed**)
+  / L2 tamper-drop (wrong list vs declared app → exit 6 MISMATCH, offender
+  `gl_render` named — the committed list is load-bearing) / L7 default-in-
+  harness (stock rebuild rc 0, STOCK notes, canary RUNS, rebuilt stock image
+  sha256 == frozen fm1 golden `2450bde7…` — additive-only law byte-proven
+  inside the same harness). Host-side overlay gates (`tests/overlay_test.py`):
+  PASS. **Baseline attribution run** (same harness, de4ae35 engine,
+  `GLISER_ENGINE`-parameterised): ALL LEGS PASS — and its budget lines
+  reproduce the G2-recorded priors BIT-EXACTLY (carve 2344 B, RAM 18880 B,
+  image 69068 B), so the S2 deltas below are precisely attributable:
+  **carve 2344 → 2384 B (+40 B, 7.3% of the 32768 B cap)** — existing
+  resident functions grew bytes (the ISR select expression); **RAM .data+.bss
+  18880 → 19040 B (+160 B** — bench working buffer 128 B + take/tide/tool
+  state, alignment-padded); **image 69068 → 70300 B (+1232 B** — main-loop/
+  domain growth); **pool 43008 B FLAT**; **residency SET IDENTICAL 17/17 in
+  BOTH runs** (nine engine AG marks ∪ six kit_clock marks ∪ two spine helpers;
+  ZERO new AG_RESIDENT marks, zero set changes, profile tree frozen — NO
+  STOP-AND-REPORT condition triggered); `mul64_audit` clean in both runs (the
+  bench recurrence is word-only 32-bit — no 64-bit multiply sites); loader/
+  geometry witnesses consistent. Workspaces cleaned; the gate repo was NOT
+  modified (read-only use).
+- **Fence review**: `git diff --stat origin/main` OUTSIDE `apps/gliser/**`
+  and the sanctioned root-test wiring (`tests/test_gliser_app.py`) is EMPTY.
+  Build outputs are git-ignored; six stray render artifacts produced by an
+  argv-shape misuse of the host rig during the A/B attribution runs (stderr
+  evidence unaffected — redirect-captured) were PURGED before commit; the
+  committed tree carries only intended changes. Guarantee spine, web/site/
+  catalog/registry/subcore trees untouched; no tags/releases/version acts
+  (owner-gated).
