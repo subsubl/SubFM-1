@@ -727,8 +727,8 @@ static const uint32_t HAT_INC[4] = {29645987u, 35995916u, 50906562u, 77913239u};
 /* =========================================================================
  * Dattorro 13-line Plate Reverb (exact lengths scaled to 44.1 kHz, Q14)
  * ========================================================================= */
-#define DS(n) (((n) * 14818 + 5000) / 10000)
-#define PRE_N 1323
+#define DS(n) (((n) * 7409 + 5000) / 10000) /* plate runs at HALF rate (24 kHz): lengths halved */
+#define PRE_N 662
 #define EXC   DS(16)
 enum { L_PRE, L_IN1, L_IN2, L_IN3, L_IN4, L_APL, L_D1L, L_AP2L, L_D2L, L_APR, L_D1R, L_AP2R, L_D2R, L_N };
 static const int DL_LEN[L_N] = {
@@ -746,6 +746,8 @@ typedef struct {
 static dl_t dl[L_N];
 static int32_t pl_bw = 0, pl_damp_l = 0, pl_damp_r = 0;
 static uint32_t pl_lfo_ph = 0;
+static int32_t pl_in_prev = 0, pl_pl = 0, pl_pr = 0, pl_cl = 0, pl_cr = 0;
+static uint32_t pl_par = 0;
 static uint32_t shim_ph = 0;
 static uint32_t shim_inc = 0;
 static int32_t shim_env = 0;
@@ -812,6 +814,7 @@ static void plate_init(void)
     }
     for (i = 0; i < DL_TOTAL; i++) pl_buf[i] = 0;
     pl_bw = pl_damp_l = pl_damp_r = 0;
+    pl_in_prev = pl_pl = pl_pr = pl_cl = pl_cr = 0; pl_par = 0;
     pl_lfo_ph = 0;
     shim_ph = 0;
     shim_env = 0;
@@ -823,7 +826,7 @@ SS_INLINE void plate_step(int32_t in_q15, int32_t mod_s_q8, int32_t mod_c_q8, in
     if (!dl[0].b) { *ol_q15 = *or_q15 = 0; return; }
     dl_push(&dl[L_PRE], in_q15 >> 1); /* store at Q14 for tank headroom */
     x = dl_tap(&dl[L_PRE], PRE_N);
-    pl_bw += m15_32(x - pl_bw, 19661);   /* 0.6 input bandwidth LP */
+    pl_bw += m15_32(x - pl_bw, 26214);   /* 0.8 (half-rate) input bandwidth LP */
     x = dl_ap_34(&dl[L_IN1], DS(142), pl_bw);
     x = dl_ap_34(&dl[L_IN2], DS(107), x);
     x = dl_ap_58(&dl[L_IN3], DS(379), x);
@@ -835,14 +838,14 @@ SS_INLINE void plate_step(int32_t in_q15, int32_t mod_s_q8, int32_t mod_c_q8, in
     a = dl_ap_mod(&dl[L_APL], DS(672), mod_s_q8, x + m15_32(fb_l, pl_decay_q15));
     dl_push(&dl[L_D1L], a);
     b = dl_tap(&dl[L_D1L], DS(4453));
-    pl_damp_l += m15_32(b - pl_damp_l, 14746); /* 0.45 */
+    pl_damp_l += m15_32(b - pl_damp_l, 21627); /* 0.66 (half-rate) */
     b = dl_ap_tank(&dl[L_AP2L], DS(1800), m15_32(pl_damp_l, pl_decay_q15), pl_dd2_q15);
     dl_push(&dl[L_D2L], b);
 
     a = dl_ap_mod(&dl[L_APR], DS(908), mod_c_q8, x + m15_32(fb_r, pl_decay_q15));
     dl_push(&dl[L_D1R], a);
     b = dl_tap(&dl[L_D1R], DS(4217));
-    pl_damp_r += m15_32(b - pl_damp_r, 14746);
+    pl_damp_r += m15_32(b - pl_damp_r, 21627);
     b = dl_ap_tank(&dl[L_AP2R], DS(2656), m15_32(pl_damp_r, pl_decay_q15), pl_dd2_q15);
     dl_push(&dl[L_D2R], b);
 
@@ -1704,6 +1707,7 @@ static void render_pad_block(uint32_t n)
         gl_q15 = m15(cs(pan_ph), g_q15);
         gr_q15 = m15(sn(pan_ph), g_q15);
 
+        if (v->voices) {
         /* Vowel formant frequencies for Voices mode (Chamberlin SVF f = 2*sin(pi*fc/SR)) */
         vw_q15 = clamp_i32(bright_q15 + m15(8192, arcm_q15) + m15(m15(6554, motion_q15), s_mod[(i + 2u) % SS_NMOD_PAD].v),
                            0, 32767);
@@ -1715,6 +1719,7 @@ static void render_pad_block(uint32_t n)
         f2_hz = VOWEL_HZ[a][1] + (((VOWEL_HZ[a + 1][1] - VOWEL_HZ[a][1]) * f_frac) >> 15);
         v->f1_q15 = clamp_i32(sn((uint32_t)f1_hz * 48695u) << 1, 800, 12000);
         v->f2_q15 = clamp_i32(sn((uint32_t)f2_hz * 48695u) << 1, 1600, 18000);
+        }
 
         for (j = 0; j < n; j++) {
             uint32_t p0 = v->ph;
@@ -1974,7 +1979,15 @@ static void app_audio(int32_t *out, uint32_t n)
                 shim_env -= (shim_env >> 10) + 1;
             }
             rin = m15(m15(rsend[j], rg_q15) + m15(el + er + xl + xr, er_mix_q15) + shim, 26214);
-            plate_step(rin, mod_s_q8, mod_c_q8, &wl, &wr);
+            /* half-rate plate: step on even samples, linear-interpolate between */
+            if ((pl_par++ & 1u) == 0u) {
+                pl_pl = pl_cl; pl_pr = pl_cr;
+                plate_step((rin + pl_in_prev) >> 1, mod_s_q8, mod_c_q8, &pl_cl, &pl_cr);
+                wl = pl_pl; wr = pl_pr;
+            } else {
+                wl = (pl_pl + pl_cl) >> 1; wr = (pl_pr + pl_cr) >> 1;
+            }
+            pl_in_prev = rin;
             l = mixl[j] + m15(el, 24576) + m15(xl, 9830) + wl + m15(wl, 9830);
             r = mixr[j] + m15(er, 24576) + m15(xr, 9830) + wr + m15(wr, 9830);
             /* Output scaling matching AMB-1 master bus (* 0.65 -> soft_tape -> raw Q15) */
