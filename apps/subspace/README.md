@@ -30,8 +30,8 @@ SubSpace is a 1:1 SubCore port of [AMB-1](https://github.com/charlesvestal/fm1-a
   - **Hold-for-help cards**: hold any non-`SAVE` button for 0.8 s to see its card overlay.
 - **Slight sound updates**:
   - **Stereo orbital pad chorus**: subtle anti-phase L/R micro-detune per pad voice for wider headphone space.
-  - **Dattorro input diffusers + modulated plate tank**: two cascaded input all-pass diffusers and LFO-modulated tank read.
-  - **Warm tape echo saturation**: odd-symmetric Q15 soft-clip curve (`soft_tape`) on the Echoplex & long tape loop feedback paths.
+  - **Full 13-line Dattorro plate + 5.6 s dual-head tape loop + Echoplex slap (in `.pool`)**: faithful integer-only port of AMB-1's modulated figure-eight plate reverb, 11.025 kHz quarter-rate dual-head tempo-synced tape loop with wow & wandering head pans, and stereo Echoplex slap.
+  - **Unity-gain cubic tape saturation (`soft_tape`)**: odd-symmetric Q15 cubic soft-limiter (zero divisions) on the Echoplex, long tape loop feedback, and master bus.
   - **Gentle shimmer tail**: faint fifth air injected lightly into the reverb feedback on bell hits.
 - **1:1 parity**: All 8 pieces (`Garden`, `Departures`, `Voices`, `Afternoon`, `Night Bus`, `Shoreline`, `Glass`, `Tides`), all 8 modes, all 28 parameters, 4 breathing pad voices (`Rhodes` / `Voices`), 4 unequal bell loops (`13, 17, 23, 29`), gliding bass, 3 Euclidean pulse lanes (`16, 12, 7`), slow ARC tide, Freeze, and full panel/page mapping.
 

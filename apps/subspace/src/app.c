@@ -212,41 +212,56 @@ static const char *const KNOB_LABEL[SS_NVIEWS][4] = {
 #define K_CORAL     RGB(255, 122, 78)
 
 /* =========================================================================
- * Integer Math Helpers (no float, no libgcc div64)
+ * Integer Math Helpers (zero float, zero libgcc div64)
  * ========================================================================= */
-static int32_t m15(int32_t a, int32_t b)
+static inline int32_t m15(int32_t a, int32_t b)
 {
     return (int32_t)(((int64_t)a * (int64_t)b) >> 15);
 }
 
-static int32_t sat16(int32_t x)
+static inline int32_t sat16(int32_t x)
 {
     if (x > 32767) return 32767;
     if (x < -32767) return -32767;
     return x;
 }
 
-/* Warm soft-clip (SubSpace tape saturation): exact odd-symmetric cubic curve in Q15 */
+static inline int32_t clamp_i32(int32_t x, int32_t lo, int32_t hi)
+{
+    if (x < lo) return lo;
+    if (x > hi) return hi;
+    return x;
+}
+
+/* Unity-gain odd-symmetric cubic soft-limiter: f(x) = x - (4/27)x^3 for |x|<1.5,
+ * clamping smoothly to +/-32767 at |x|>=49152. Zero divisions, exact slope 1.0 at 0. */
 static int32_t soft_tape(int32_t x)
 {
     int32_t neg = (x < 0);
-    int32_t ax = neg ? -x : x;
-    int32_t x2, x3, c;
-    if (ax > 32767) ax = 32767;
-    x2 = (ax * ax) >> 15;
-    x3 = (x2 * ax) >> 15;
-    c = ((ax - (x3 / 3)) * 3) >> 1;
+    int32_t ax;
+    int32_t u2, u3, c;
+    if (x == (-2147483647 - 1)) return -32767;
+    ax = neg ? -x : x;
+    if (ax >= 49152) return neg ? -32767 : 32767;
+    u2 = (int32_t)(((int64_t)ax * (int64_t)ax) >> 15);
+    u3 = (int32_t)(((int64_t)u2 * (int64_t)ax) >> 15);
+    c = ax - (int32_t)(((int64_t)u3 * 4855) >> 15);
     if (c > 32767) c = 32767;
     return neg ? -c : c;
 }
 
-static int32_t sn(uint32_t ph)
+static inline int32_t sn(uint32_t ph)
 {
     uint32_t i = ph >> 24;
     uint32_t f = (ph >> 16) & 255u;
     int32_t a = SIN256[i];
     int32_t b = SIN256[(i + 1u) & 255u];
     return a + (((b - a) * (int32_t)f) >> 8);
+}
+
+static inline int32_t cs(uint32_t ph)
+{
+    return sn(ph + 0x40000000u);
 }
 
 static uint32_t note_inc(int32_t note)
@@ -258,6 +273,28 @@ static uint32_t note_inc(int32_t note)
     oct = note / 12;
     idx = (uint32_t)(note % 12);
     return INC_C9[idx] >> (uint32_t)(10 - oct);
+}
+
+static uint32_t note_inc_tuned(int32_t note, int32_t tune_cents)
+{
+    uint32_t base = note_inc(note);
+    int32_t fac_q15 = 32768 + tune_cents * 19; /* ~2^(1/1200)-1 = 18.93 / 32768 */
+    return (uint32_t)(((uint64_t)base * (uint32_t)fac_q15) >> 15);
+}
+
+/* Quadratic volume curve: (v*v*32767)/10000, control-rate only */
+static int32_t qvol(int32_t v)
+{
+    if (v <= 0) return 0;
+    if (v >= 100) return 32767;
+    return (v * v * 32767) / 10000;
+}
+
+/* Per-sample Q30 decay fraction for T60 in ms: 6.9 / 44.1 * 2^30 = 167996409 */
+static uint32_t q30_decay_rate(uint32_t t60_ms)
+{
+    if (t60_ms < 10u) t60_ms = 10u;
+    return 167996409u / t60_ms;
 }
 
 /* Marsaglia xorshift32 PRNG */
@@ -275,25 +312,56 @@ static int32_t ss_irand(int32_t n)
 {
     return (n > 0) ? (int32_t)((ss_rnd() >> 8) % (uint32_t)n) : 0;
 }
+/* Random signed Q15 in [-32767, +32767] */
+static int32_t ss_rand_q15(void)
+{
+    return (int32_t)((ss_rnd() >> 16) & 0xFFFFu) - 32768;
+}
 
 /* =========================================================================
  * Pure Music Helpers (Bjorklund Euclidean, Scale, Chord, Voice Leading)
  * ========================================================================= */
 static uint32_t ss_euclid(int k, int n, int rot)
 {
-    uint32_t pat = 0;
-    int i, acc = 0;
+    uint32_t gb[32], m = 0;
+    uint8_t gl[32];
+    int ng, heads, tails, i, pos = 0;
     if (n <= 0 || n > 32 || k <= 0) return 0u;
-    if (k >= n) return (n == 32) ? 0xFFFFFFFFu : ((1u << n) - 1u);
+    if (k > n) k = n;
     for (i = 0; i < n; i++) {
-        if ((i * k) % n < k) {
-            int pos = (i + rot) % n;
-            if (pos < 0) pos += n;
-            pat |= (1u << pos);
-        }
-        (void)acc;
+        gb[i] = (i < k) ? 1u : 0u;
+        gl[i] = 1;
     }
-    return pat;
+    ng = n;
+    heads = k;
+    tails = n - k;
+    while (tails > 1 && heads > 0) {
+        int pairs = (heads < tails) ? heads : tails;
+        for (i = 0; i < pairs; i++) {
+            gb[i] |= gb[ng - pairs + i] << gl[i];
+            gl[i] = (uint8_t)(gl[i] + gl[ng - pairs + i]);
+        }
+        if (heads > tails) {
+            tails = heads - pairs;
+            heads = pairs;
+        } else {
+            tails -= pairs;
+            heads = pairs;
+        }
+        ng = heads + tails;
+    }
+    for (i = 0; i < ng; i++) {
+        uint32_t j;
+        for (j = 0; j < gl[i]; j++) {
+            if ((gb[i] >> j) & 1u) {
+                int p = (pos + (int)j + rot) % n;
+                if (p < 0) p += n;
+                m |= (1u << p);
+            }
+        }
+        pos += gl[i];
+    }
+    return m;
 }
 
 static int ss_scale(uint32_t pool, int *steps)
@@ -308,57 +376,78 @@ static int ss_scale(uint32_t pool, int *steps)
 
 static int ss_chord_tones(uint32_t pool, int root, int deg, int *pcs)
 {
-    int steps[12];
-    int ns = ss_scale(pool, steps);
-    int i, count = (ns >= 4) ? 4 : ns;
-    for (i = 0; i < count; i++) {
-        int s = (deg + i * 2) % ns;
-        pcs[i] = (root + steps[s]) % 12;
+    static const uint8_t OFF[7] = {0, 2, 4, 6, 1, 3, 5};
+    int st[12], m = ss_scale(pool, st), want, n = 0, i, j;
+    want = (m >= 6) ? 4 : 3;
+    deg = ((deg % m) + m) % m;
+    for (i = 0; i < 7 && n < want; i++) {
+        int pc = (root + st[(deg + OFF[i]) % m]) % 12;
+        int dup = 0;
+        for (j = 0; j < n; j++) dup |= (pcs[j] == pc);
+        if (!dup) pcs[n++] = pc;
     }
-    return count;
+    return n;
 }
 
 static int nearest_midi(int from, int pc, int lo, int hi)
 {
-    int best = lo, best_d = 999, m;
-    for (m = lo; m <= hi; m++) {
-        if ((m % 12) == pc) {
-            int d = m - from;
-            if (d < 0) d = -d;
-            if (d < best_d) { best_d = d; best = m; }
-        }
-    }
-    return best;
+    int n = from + ((pc - from) % 12 + 12) % 12;
+    if (n - from > 6) n -= 12;
+    while (n < lo) n += 12;
+    while (n > hi) n -= 12;
+    return n;
 }
 
 static void ss_voice_lead(const int *from, const int *pcs, int nt, int *to, int lo, int hi)
 {
-    int i;
-    for (i = 0; i < (int)SS_NPAD; i++) {
-        int pc = pcs[i % nt];
-        to[i] = nearest_midi(from[i], pc, lo, hi);
+    static const uint8_t PERM[24][4] = {
+        {0, 1, 2, 3}, {0, 1, 3, 2}, {0, 2, 1, 3}, {0, 2, 3, 1}, {0, 3, 1, 2}, {0, 3, 2, 1},
+        {1, 0, 2, 3}, {1, 0, 3, 2}, {1, 2, 0, 3}, {1, 2, 3, 0}, {1, 3, 0, 2}, {1, 3, 2, 0},
+        {2, 0, 1, 3}, {2, 0, 3, 1}, {2, 1, 0, 3}, {2, 1, 3, 0}, {2, 3, 0, 1}, {2, 3, 1, 0},
+        {3, 0, 1, 2}, {3, 0, 2, 1}, {3, 1, 0, 2}, {3, 1, 2, 0}, {3, 2, 0, 1}, {3, 2, 1, 0}
+    };
+    int t[4], p, v, best = 1 << 30;
+    for (v = 0; v < 4; v++) t[v] = pcs[v < nt ? v : 0];
+    for (p = 0; p < 24; p++) {
+        int c = 0, n[4], a, b;
+        for (v = 0; v < 4; v++) {
+            n[v] = nearest_midi(from[v], t[PERM[p][v]], lo, hi);
+            c += (n[v] > from[v]) ? (n[v] - from[v]) : (from[v] - n[v]);
+        }
+        for (a = 0; a < 4; a++)
+            for (b = a + 1; b < 4; b++)
+                if (n[a] == n[b]) c += 40;
+        if (c < best) {
+            best = c;
+            for (v = 0; v < 4; v++) to[v] = n[v];
+        }
     }
 }
 
 static void ss_chord_name(const int *pcs, int n, char *buf)
 {
-    const char *rn = NOTE_NAME[pcs[0] % 12];
-    int has_m3 = 0, has_M3 = 0, has_m7 = 0, has_M7 = 0, has_4 = 0;
-    int i, p = 0;
-    while (rn[p]) { buf[p] = rn[p]; p++; }
-    for (i = 1; i < n; i++) {
-        int iv = (pcs[i] - pcs[0] + 12) % 12;
-        if (iv == 3) has_m3 = 1;
-        if (iv == 4) has_M3 = 1;
-        if (iv == 5) has_4 = 1;
-        if (iv == 10) has_m7 = 1;
-        if (iv == 11) has_M7 = 1;
+    uint32_t iv = 0;
+    int i, k = 0, third, fifth;
+    const char *q = "", *r = NOTE_NAME[pcs[0] % 12];
+    for (i = 1; i < n; i++) iv |= 1u << ((pcs[i] - pcs[0] + 12) % 12);
+    third = ((iv >> 4) & 1u) ? 4 : (((iv >> 3) & 1u) ? 3 : 0);
+    fifth = ((iv >> 7) & 1u) ? 7 : (((iv >> 6) & 1u) ? 6 : (((iv >> 8) & 1u) ? 8 : 0));
+    if (third == 4) {
+        q = (fifth == 8) ? "aug" : ((iv >> 11) & 1u) ? "M7" : ((iv >> 10) & 1u) ? "7" :
+            ((iv >> 9) & 1u) ? "6" : ((iv >> 2) & 1u) ? "add9" : "";
+    } else if (third == 3) {
+        if (fifth == 6)
+            q = ((iv >> 10) & 1u) ? "m7b5" : ((iv >> 9) & 1u) ? "dim7" : "dim";
+        else
+            q = ((iv >> 10) & 1u) ? "m7" : ((iv >> 11) & 1u) ? "mM7" : ((iv >> 9) & 1u) ? "m6" :
+                ((iv >> 2) & 1u) ? "madd9" : "m";
+    } else {
+        q = ((iv >> 5) & 1u) ? (((iv >> 10) & 1u) ? "7sus4" : "sus4") :
+            ((iv >> 2) & 1u) ? "sus2" : "5";
     }
-    if (has_m3) buf[p++] = 'm';
-    else if (!has_M3 && has_4) { buf[p++] = 's'; buf[p++] = 'u'; buf[p++] = 's'; buf[p++] = '4'; }
-    if (has_M7) { buf[p++] = 'M'; buf[p++] = '7'; }
-    else if (has_m7) { buf[p++] = '7'; }
-    buf[p] = 0;
+    while (*r) buf[k++] = *r++;
+    while (*q) buf[k++] = *q++;
+    buf[k] = 0;
 }
 
 /* =========================================================================
@@ -446,7 +535,7 @@ static void proj_save(void)
 }
 
 /* =========================================================================
- * Engine State (audio ISR owns DSP state; main loop posts via volatile)
+ * Engine State (faithful integer port of AMB-1 DSP; ISR owns DSP state)
  * ========================================================================= */
 static volatile int16_t e_par[P_NPARAMS];
 static volatile uint16_t e_pool = 0x05ADu;
@@ -454,6 +543,10 @@ static volatile uint8_t e_playing = 1;
 static volatile uint8_t e_frozen = 0;
 static volatile uint8_t e_cmd_next = 0;
 static volatile uint8_t e_cmd_regrow = 0;
+
+/* Shadow copies inside ISR so changes trigger smooth handoffs/rebuilds */
+static int16_t s_par[P_NPARAMS];
+static uint16_t s_pool = 0x05ADu;
 
 /* Shared telemetry for screen */
 static volatile uint8_t ui_chord_pcs[SS_NPAD] = {2, 5, 9, 0};
@@ -476,516 +569,1368 @@ static volatile uint32_t ui_chord_seq = 0;
 static volatile uint32_t ui_kick_seq = 0;
 static volatile int8_t ui_arc = 0; /* -100..+100 */
 
-/* Pad voices (4 breathing voices) */
+/* Block-rate rendering scratch (32 samples) */
+#define SS_BLK 32u
+static int32_t mixl[SS_BLK], mixr[SS_BLK], rsend[SS_BLK], esend[SS_BLK];
+static int32_t padl[SS_BLK], padr[SS_BLK];
+
+/* Slow random motion modulators (0..5 pads, 6..8 echo) */
+#define SS_NMOD 9
+#define SS_NMOD_PAD 6
 typedef struct {
-    uint32_t ph_l, ph_r, mph, inc;
-    int32_t note;
-    int32_t env;         /* Q15 0..32767 */
-    uint32_t breath_pos; /* samples into current breath */
-    uint32_t breath_len; /* total breath length in samples */
-    int32_t lp_l, lp_r;
-    /* Dual-formant vowel filter state (Voices mode) */
-    int32_t f1_l, f1_r, f2_l, f2_r;
-} pad_v_t;
-static pad_v_t pads[SS_NPAD];
+    int32_t v;     /* Q15: -32767..+32767 */
+    int32_t tgt;   /* Q15 */
+    int32_t rate;  /* Q15 per block */
+    uint32_t left; /* samples until next target */
+} ss_mod_t;
+static ss_mod_t s_mod[SS_NMOD];
 
-/* Bell FM voices (4 polyphonic slots) */
-#define NBELL_V 4u
-typedef struct {
-    uint32_t cph, mph, inc, minc;
-    int32_t env, menv;
-    int32_t pan; /* Q15: -16384..+16384 */
-    uint8_t active;
-} bell_v_t;
-static bell_v_t bells[NBELL_V];
-static uint32_t bell_rr = 0;
+/* Derived scalar parameters (Q15 unless noted) */
+static int32_t pad_vol_q15 = 11796;
+static int32_t bell_vol_q15 = 13844;
+static int32_t bass_vol_q15 = 6635;
+static int32_t pulse_vol_q15 = 5243;
+static int32_t echo_send_q15 = 6635;
+static int32_t rev_send_q15 = 13844;
+static int32_t motion_q15 = 16384;
+static int32_t evolve_q15 = 11469;
+static int32_t btone_q15 = 16384;
+static int32_t swing_q15 = 0;
+static int32_t glide_k_q30 = 97391; /* 1/(0.25*44100) * 2^30 */
+static int32_t arc_q15 = 0, arc_tgt_q15 = 0, arcm_q15 = 0;
+static uint32_t arc_left = 0;
+static int32_t pad_gate_q15 = 32767, pad_gain_q15 = 0;
+static int32_t rev_in_gain_q15 = 32767;
+static int32_t pl_decay_q15 = 29491, pl_decay_t_q15 = 29491, pl_dd2_q15 = 16384;
+static int32_t echo_fb_q15 = 24773;
+static int32_t hat_f_q15 = 29491;
+static uint32_t hat_open_rate_q30 = 399991; /* ~420 ms */
 
-/* Tape loops for bells */
-static int8_t loop_note[SS_NLOOP][SS_LOOP_MAX];
-static uint8_t loop_pos[SS_NLOOP];
-
-/* Bass voice */
-static uint32_t bass_ph = 0, bass_sub_ph = 0;
-static uint32_t bass_inc = 0, bass_target_inc = 0;
-static int32_t bass_env = 0, bass_lp = 0;
-
-/* Euclidean drums */
-static uint32_t drum_pat[SS_NDRUM];
-static uint8_t drum_pos[SS_NDRUM];
-static int32_t kick_env = 0, kick_ph = 0, kick_inc = 0;
-static int32_t ch_env = 0, oh_env = 0;
-static int32_t hat_hp = 0, hat_prev = 0, hat_lp = 0;
-
-/* Harmony & clocks */
+/* Scale, chord, drift */
+static int ss_nsteps = 7;
+static int ss_steps[12];
 static int chord_deg = 0;
-static int chord_pcs[SS_NPAD] = {2, 5, 9, 0};
+static int chord_pcs[4] = {2, 5, 9, 0};
 static int chord_n = 4;
+static uint32_t step_len = 9187u; /* 16th note samples */
 static uint32_t step_acc = 0;
 static uint32_t sixteenth_count = 0;
-static uint32_t drift_acc = 0;
-static uint32_t arc_ph = 0;
+static uint32_t drift_total = 0, drift_left = 0;
+static uint8_t change_pending = 0, fifth_done = 0;
 
-/* Space buffers (integer Q15, sized conservatively for SubCore RAM budget) */
-#define ECHO_LEN   7056u   /* ~160 ms Echoplex slap */
-#define LOOP_LEN_S 22050u  /* ~500 ms stereo-spread long tape loop */
-#define AP1_LEN    142u    /* input all-pass diffuser 1 */
-#define AP2_LEN    211u    /* input all-pass diffuser 2 */
-#define REV_A      1327u
-#define REV_B      1789u
-#define REV_C      2293u
-#define REV_D      2719u
+/* Pad voices (4 breathing voices) */
+typedef struct {
+    uint32_t ph;
+    uint32_t inc;
+    int32_t note, target;
+    uint32_t t_q20;      /* 0..1048575 through breath */
+    uint32_t rate_q20;   /* per 32-sample block */
+    int32_t peak_q15;
+    int32_t amp_q15;
+    int32_t lp1, bp1, lp2, bp2;
+    int32_t f1_q15, f2_q15;
+    int32_t hf_q15;
+    int32_t pan_q15;
+    uint8_t hand;        /* 0 none, 1 fading out, 2 fading in */
+    uint8_t voices;      /* 0 Rhodes, 1 Voices */
+    uint8_t midi_note;
+} pad_v_t;
+static pad_v_t pads[SS_NPAD];
+static int32_t plp_l1 = 0, plp_l2 = 0, plp_r1 = 0, plp_r2 = 0;
 
-static int16_t ap1_buf[AP1_LEN] SS_POOL;
-static int16_t ap2_buf[AP2_LEN] SS_POOL;
-static uint32_t ap1_p = 0, ap2_p = 0;
-static uint32_t rev_lfo_ph = 0;
+static const int32_t PAD_PAN_Q15[SS_NPAD] = {-18022, -5898, 5898, 18022}; /* -0.55..+0.55 */
+static const uint16_t BREATH_Q8[SS_NPAD] = {256, 310, 366, 428};          /* 1.0, 1.21, 1.43, 1.67 */
+static const uint32_t START_T_Q20[SS_NPAD] = {0u, 943718u, 859832u, 996147u};
+static const uint16_t VOWEL_HZ[4][2] = {{320, 800}, {480, 900}, {730, 1090}, {530, 1840}};
 
-static int16_t echo_buf[ECHO_LEN] SS_POOL;
-static uint32_t echo_pos = 0;
-static int32_t echo_lp = 0;
+/* Bass voice */
+static uint32_t bass_ph = 0;
+static int32_t bass_note_q8 = 38 << 8, bass_target_q8 = 38 << 8;
+static int32_t bass_amp_q24 = 0;
+static uint8_t bass_midi = 38, bass_rest = 0;
 
-static int16_t tape_buf[LOOP_LEN_S] SS_POOL;
-static uint32_t tape_pos = 0;
-static int32_t tape_lp = 0;
+/* Bells (6 FM voices, 4 unequal loops) */
+#define NBELL_V 6u
+typedef struct {
+    uint32_t cph, mph, cinc, minc;
+    int32_t amp_q15;
+    int32_t amp_q24;
+    uint32_t adec_rate_q30;
+    int32_t idx_q12;
+    uint32_t idec_rate_q30;
+    int32_t att_q15;
+    int32_t gl_q15, gr_q15;
+    int32_t wait;
+    uint8_t on, loop;
+} bell_v_t;
+static bell_v_t bells[NBELL_V];
+static int8_t loop_note[SS_NLOOP][SS_LOOP_MAX];
+static uint8_t loop_vel[SS_NLOOP][SS_LOOP_MAX];
+static uint8_t loop_pos[SS_NLOOP];
+static uint8_t loop_rest[SS_NLOOP];
+static const uint8_t LOOP_BASE[SS_NLOOP] = {72, 67, 79, 62};
+static const int32_t LOOP_PAN_Q15[SS_NLOOP] = {-19661, 11469, 22938, -8192};
+static const uint16_t LOOP_IDX_Q8[SS_NLOOP] = {256, 141, 384, 205};  /* 1.0, 0.55, 1.5, 0.8 */
+static const uint16_t LOOP_DEC_Q8[SS_NLOOP] = {256, 346, 192, 410};  /* 1.0, 1.35, 0.75, 1.6 */
+static const int8_t LOOP_RAT[SS_NLOOP] = {0, 0, 1, -1};
+static const uint32_t BELL_RATIO_Q16[5] = {65536u, 131072u, 196608u, 229376u, 312607u}; /* 1, 2, 3, 3.5, 4.77 */
 
-static int16_t rev_a[REV_A] SS_POOL;
-static int16_t rev_b[REV_B] SS_POOL;
-static int16_t rev_c[REV_C] SS_POOL;
-static int16_t rev_d[REV_D] SS_POOL;
-static uint32_t ra_p = 0, rb_p = 0, rc_p = 0, rd_p = 0;
-static int32_t rev_lp_l = 0, rev_lp_r = 0;
+/* Euclidean drums */
+typedef struct {
+    uint32_t ph, inc, inc_end;
+    int32_t amp_q24;
+    uint32_t adec_rate_q30;
+    int32_t att_q15;
+    uint32_t mph[4];
+    int32_t x1, x2;
+    int32_t wait;
+    uint8_t pend_vel;
+    uint8_t on;
+} drum_v_t;
+static drum_v_t drums[SS_NDRUM];
+static uint32_t drum_pat[SS_NDRUM];
+static uint8_t drum_pos[SS_NDRUM];
+static int drum_k[SS_NDRUM], drum_kb[SS_NDRUM], drum_rot[SS_NDRUM];
+static int pulse_rest = 0;
+static uint32_t hat_noise = 22222u;
+static const uint8_t DRUM_KMAX[SS_NDRUM] = {5, 7, 3};
+static const uint8_t DRUM_ROT[SS_NDRUM] = {0, 2, 3};
+static const uint32_t HAT_INC[4] = {29645987u, 35995916u, 50906562u, 77913239u};
+
+/* =========================================================================
+ * Dattorro 13-line Plate Reverb (exact lengths scaled to 44.1 kHz, Q14)
+ * ========================================================================= */
+#define DS(n) (((n) * 14818 + 5000) / 10000)
+#define PRE_N 1323
+#define EXC   DS(16)
+enum { L_PRE, L_IN1, L_IN2, L_IN3, L_IN4, L_APL, L_D1L, L_AP2L, L_D2L, L_APR, L_D1R, L_AP2R, L_D2R, L_N };
+static const int DL_LEN[L_N] = {
+    PRE_N, DS(142), DS(107), DS(379), DS(277),
+    DS(672) + EXC + 2, DS(4453), DS(1800), DS(3720),
+    DS(908) + EXC + 2, DS(4217), DS(2656), DS(3163)
+};
+#define DL_TOTAL (PRE_N + DS(142) + DS(107) + DS(379) + DS(277) + DS(672) + DS(4453) + DS(1800) + DS(3720) + DS(908) + \
+                  DS(4217) + DS(2656) + DS(3163) + 2 * (EXC + 2))
+static int16_t pl_buf[DL_TOTAL] SS_POOL;
+typedef struct {
+    int16_t *b;
+    int n, i;
+} dl_t;
+static dl_t dl[L_N];
+static int32_t pl_bw = 0, pl_damp_l = 0, pl_damp_r = 0;
+static uint32_t pl_lfo_ph = 0;
 static uint32_t shim_ph = 0;
 static int32_t shim_env = 0;
+
+static inline int32_t dl_tap(const dl_t *d, int k)
+{
+    int j = d->i - k;
+    if (j < 0) j += d->n;
+    return (int32_t)d->b[j];
+}
+static inline void dl_push(dl_t *d, int32_t x)
+{
+    d->b[d->i] = (int16_t)sat16(x);
+    if (++d->i >= d->n) d->i = 0;
+}
+/* Input diffusers: shift-only exact g = 0.75 (3/4) and 0.625 (5/8) */
+static inline int32_t dl_ap_34(dl_t *d, int len, int32_t x)
+{
+    int32_t z = dl_tap(d, len);
+    int32_t v = x - ((z * 3) >> 2);
+    dl_push(d, v);
+    return z + ((v * 3) >> 2);
+}
+static inline int32_t dl_ap_58(dl_t *d, int len, int32_t x)
+{
+    int32_t z = dl_tap(d, len);
+    int32_t v = x - ((z * 5) >> 3);
+    dl_push(d, v);
+    return z + ((v * 5) >> 3);
+}
+static inline int32_t dl_ap_tank(dl_t *d, int len, int32_t x, int32_t g_q15)
+{
+    int32_t z = dl_tap(d, len);
+    int32_t v = x - m15(z, g_q15);
+    dl_push(d, v);
+    return z + m15(v, g_q15);
+}
+/* LFO-modulated tank allpass with linear fractional Q8 interpolation (g = -0.7) */
+static inline int32_t dl_ap_mod(dl_t *d, int base_len, int32_t mod_q8, int32_t x)
+{
+    int32_t len_q8 = (base_len << 8) + mod_q8;
+    int k = len_q8 >> 8;
+    int32_t fr = len_q8 & 255;
+    int32_t z0, z1, z, v;
+    if (k < 1) k = 1;
+    if (k + 1 >= d->n) k = d->n - 2;
+    z0 = dl_tap(d, k);
+    z1 = dl_tap(d, k + 1);
+    z = z0 + (((z1 - z0) * fr) >> 8);
+    v = x + m15(z, 22938); /* -(-0.7) */
+    dl_push(d, v);
+    return z - m15(v, 22938);
+}
+
+static void plate_init(void)
+{
+    int16_t *p = pl_buf;
+    int k, i;
+    for (k = 0; k < L_N; k++) {
+        dl[k].b = p;
+        dl[k].n = DL_LEN[k];
+        dl[k].i = 0;
+        p += DL_LEN[k];
+    }
+    for (i = 0; i < DL_TOTAL; i++) pl_buf[i] = 0;
+    pl_bw = pl_damp_l = pl_damp_r = 0;
+    pl_lfo_ph = 0;
+    shim_ph = 0;
+    shim_env = 0;
+}
+
+static inline void plate_step(int32_t in_q15, int32_t *ol_q15, int32_t *or_q15)
+{
+    int32_t x, a, b, fb_l, fb_r, mod_s_q8, mod_c_q8, sl, sr;
+    dl_push(&dl[L_PRE], in_q15 >> 1); /* store at Q14 for tank headroom */
+    x = dl_tap(&dl[L_PRE], PRE_N);
+    pl_bw += m15(x - pl_bw, 19661);   /* 0.6 input bandwidth LP */
+    x = dl_ap_34(&dl[L_IN1], DS(142), pl_bw);
+    x = dl_ap_34(&dl[L_IN2], DS(107), x);
+    x = dl_ap_58(&dl[L_IN3], DS(379), x);
+    x = dl_ap_58(&dl[L_IN4], DS(277), x);
+
+    pl_lfo_ph += 68357u;              /* ~0.7 Hz quadrature LFO */
+    mod_s_q8 = (sn(pl_lfo_ph) * EXC) >> 7;
+    mod_c_q8 = (cs(pl_lfo_ph) * EXC) >> 7;
+
+    fb_l = dl_tap(&dl[L_D2R], DS(3163));
+    fb_r = dl_tap(&dl[L_D2L], DS(3720));
+
+    a = dl_ap_mod(&dl[L_APL], DS(672), mod_s_q8, x + m15(pl_decay_q15, fb_l));
+    dl_push(&dl[L_D1L], a);
+    b = dl_tap(&dl[L_D1L], DS(4453));
+    pl_damp_l += m15(b - pl_damp_l, 14746); /* 0.45 */
+    b = dl_ap_tank(&dl[L_AP2L], DS(1800), m15(pl_damp_l, pl_decay_q15), pl_dd2_q15);
+    dl_push(&dl[L_D2L], b);
+
+    a = dl_ap_mod(&dl[L_APR], DS(908), mod_c_q8, x + m15(pl_decay_q15, fb_r));
+    dl_push(&dl[L_D1R], a);
+    b = dl_tap(&dl[L_D1R], DS(4217));
+    pl_damp_r += m15(b - pl_damp_r, 14746);
+    b = dl_ap_tank(&dl[L_AP2R], DS(2656), m15(pl_damp_r, pl_decay_q15), pl_dd2_q15);
+    dl_push(&dl[L_D2R], b);
+
+    sl = dl_tap(&dl[L_D1R], DS(266)) + dl_tap(&dl[L_D1R], DS(2974)) - dl_tap(&dl[L_AP2R], DS(1913)) +
+         dl_tap(&dl[L_D2R], DS(1996)) - dl_tap(&dl[L_D1L], DS(1990)) - dl_tap(&dl[L_AP2L], DS(187)) -
+         dl_tap(&dl[L_D2L], DS(1066));
+    sr = dl_tap(&dl[L_D1L], DS(353)) + dl_tap(&dl[L_D1L], DS(3627)) - dl_tap(&dl[L_AP2L], DS(1228)) +
+         dl_tap(&dl[L_D2L], DS(2673)) - dl_tap(&dl[L_D1R], DS(2111)) - dl_tap(&dl[L_AP2R], DS(335)) -
+         dl_tap(&dl[L_D2R], DS(121));
+    /* Q14 * 0.6 -> Q15 = * 1.2 (39321 in Q15, clamped via soft_tape if hot) */
+    *ol_q15 = m15(sl, 19661) << 1;
+    *or_q15 = m15(sr, 19661) << 1;
+}
+
+/* =========================================================================
+ * Dual-Head Quarter-Rate Tape Loop (5.6 s @ 11.025 kHz) + Echoplex Slap
+ * ========================================================================= */
+#define TAPE_N   62000
+#define TAPE_SR  11025u
+#define PLEX_N   7100
+#define PLEX_TAP 2700
+static int16_t tape_buf[TAPE_N] SS_POOL;
+static int16_t plex_buf[PLEX_N] SS_POOL;
+static int tape_w = 0, tape_ph = 0, plex_w = 0;
+static int32_t tape_acc = 0, tape_lp = 0, tape_hp = 0;
+static int32_t tape_p1 = 0, tape_p2 = 0, tape_c1 = 0, tape_c2 = 0;
+static int32_t plex_lp = 0, plex_lp2 = 0;
+static int32_t echo_len_q8 = (11025 * 2) << 8, echo_len_t_q8 = (11025 * 2) << 8;
+static const int32_t HEAD2_Q15[5] = {24576, 21845, 20480, 16384, 12288}; /* 3/4, 2/3, 5/8, 1/2, 3/8 */
+static int32_t head2_q15 = 24576, head2_t_q15 = 24576, head2_v_q15 = 0;
+static int32_t fb_lean_q15 = 0;
+static int32_t hg_q15[4] = {32767, 0, 0, 32767};
+static uint32_t head_left = 0;
+
+static inline int32_t tape_read_q15(int32_t d_q8)
+{
+    int k = d_q8 >> 8;
+    int32_t fr = d_q8 & 255;
+    int i0, i1;
+    int32_t a, c;
+    if (k < 1) k = 1;
+    if (k > TAPE_N - 3) k = TAPE_N - 3;
+    i0 = tape_w - k;
+    if (i0 < 0) i0 += TAPE_N;
+    i1 = i0 - 1;
+    if (i1 < 0) i1 += TAPE_N;
+    a = (int32_t)tape_buf[i0] << 1; /* stored in Q14 -> Q15 */
+    c = (int32_t)tape_buf[i1] << 1;
+    return a + (((c - a) * fr) >> 8);
+}
+
+static void echo_time_update(void)
+{
+    int idx = s_par[P_ETIME];
+    int32_t tempo = s_par[P_TEMPO];
+    uint32_t beat_s, t_s;
+    if (idx < 0) idx = 0;
+    if (idx > 5) idx = 5;
+    if (tempo <= 0) tempo = 72;
+    beat_s = (TAPE_SR * 60u) / (uint32_t)tempo;
+    t_s = (ETIME_Q16_BEATS[idx] * beat_s) >> 1;
+    while (t_s > (uint32_t)(TAPE_N - 8) && idx > 0) {
+        idx--;
+        t_s = (ETIME_Q16_BEATS[idx] * beat_s) >> 1;
+    }
+    if (t_s > (uint32_t)(TAPE_N - 8)) t_s = (uint32_t)(TAPE_N - 8);
+    if (t_s < 64u) t_s = 64u;
+    echo_len_t_q8 = (int32_t)(t_s << 8);
+    if (echo_len_q8 <= 0) echo_len_q8 = echo_len_t_q8;
+}
+
+static inline void echoes_step(int32_t in_q15, int32_t *el, int32_t *er, int32_t *xl, int32_t *xr)
+{
+    int32_t y = (int32_t)plex_buf[plex_w] << 1; /* Q14 -> Q15 */
+    int t = plex_w - PLEX_TAP;
+    int32_t y2;
+    if (t < 0) t += PLEX_N;
+    y2 = (int32_t)plex_buf[t] << 1;
+    plex_lp += m15(y - plex_lp, 11469);   /* 0.35 */
+    plex_lp2 += m15(y2 - plex_lp2, 11469);
+    plex_buf[plex_w] = (int16_t)sat16(soft_tape(in_q15 + m15(18022, plex_lp)) >> 1);
+    if (++plex_w >= PLEX_N) plex_w = 0;
+    *xl = plex_lp;
+    *xr = plex_lp2;
+
+    tape_acc += in_q15 + m15(9830, plex_lp); /* 0.3 */
+    if (++tape_ph >= 4) {
+        int32_t wow_q15 = m15(m15(98, motion_q15), s_mod[5].v); /* +/-0.003 * motion */
+        int32_t d_q8, h1, h2, fb, d2_q8;
+        tape_ph = 0;
+        echo_len_q8 += (echo_len_t_q8 - echo_len_q8) >> 10;
+        head2_q15 += head2_v_q15;
+        if (head2_q15 < 10000) head2_q15 = 10000;
+        if (head2_q15 > 28000) head2_q15 = 28000;
+        d_q8 = echo_len_q8 + (int32_t)(((int64_t)echo_len_q8 * (int64_t)wow_q15) >> 15);
+        if (d_q8 > ((TAPE_N - 4) << 8)) d_q8 = (TAPE_N - 4) << 8;
+        if (d_q8 < (16 << 8)) d_q8 = 16 << 8;
+        d2_q8 = (int32_t)(((int64_t)d_q8 * (int64_t)head2_q15) >> 15);
+        h1 = tape_read_q15(d_q8);
+        h2 = tape_read_q15(d2_q8);
+        tape_lp += m15(h1 + m15(fb_lean_q15, h2 - h1) - tape_lp, 18022); /* 0.55 */
+        tape_hp += m15(tape_lp - tape_hp, 983);                          /* 0.03 */
+        fb = tape_lp - tape_hp;
+        if (++tape_w >= TAPE_N) tape_w = 0;
+        tape_buf[tape_w] = (int16_t)sat16(soft_tape((tape_acc >> 2) + m15(echo_fb_q15, fb)) >> 1);
+        tape_acc = 0;
+        tape_p1 = tape_c1;
+        tape_p2 = tape_c2;
+        tape_c1 = h1;
+        tape_c2 = h2;
+    }
+    {
+        int32_t h1 = tape_p1 + (((tape_c1 - tape_p1) * tape_ph) >> 2);
+        int32_t h2 = tape_p2 + (((tape_c2 - tape_p2) * tape_ph) >> 2);
+        *el = m15(hg_q15[0], h1) + m15(hg_q15[2], h2);
+        *er = m15(hg_q15[1], h1) + m15(hg_q15[3], h2);
+    }
+}
 
 /* =========================================================================
  * Engine Control Helpers (ISR context)
  * ========================================================================= */
+static void scale_update(void)
+{
+    ss_nsteps = ss_scale(s_pool, ss_steps);
+}
+
 static void drums_rebuild(void)
 {
-    int hits = e_par[P_HITS];
-    int k0 = (hits * 5) / 100;
-    int k1 = (hits * 7) / 100;
-    int k2 = (hits * 3) / 100;
-    if (hits > 0 && k0 == 0) k0 = 1;
-    drum_pat[0] = ss_euclid(k0, DRUM_N[0], 0);
-    drum_pat[1] = ss_euclid(k1, DRUM_N[1], 1);
-    drum_pat[2] = ss_euclid(k2, DRUM_N[2], 2);
-    ui_drum_pat[0] = drum_pat[0];
-    ui_drum_pat[1] = drum_pat[1];
-    ui_drum_pat[2] = drum_pat[2];
+    int d;
+    for (d = 0; d < (int)SS_NDRUM; d++) {
+        drum_kb[d] = drum_k[d] = (s_par[P_HITS] * DRUM_KMAX[d] + 50) / 100;
+        drum_rot[d] = DRUM_ROT[d];
+        drum_pat[d] = ss_euclid(drum_k[d], DRUM_N[d], drum_rot[d]);
+        ui_drum_pat[d] = drum_pat[d];
+    }
+}
+
+static void drums_evolve(void)
+{
+    int d = ss_irand((int)SS_NDRUM);
+    int n = DRUM_N[d];
+    if (!drum_kb[d]) return;
+    if (ss_irand(2) == 0) {
+        drum_rot[d] = (drum_rot[d] + (ss_irand(2) ? 1 : n - 1)) % n;
+    } else {
+        int k = drum_k[d] + (ss_irand(2) ? 1 : -1);
+        if (k >= drum_kb[d] - 1 && k <= drum_kb[d] + 1 && k >= 1 && k <= n)
+            drum_k[d] = k;
+    }
+    drum_pat[d] = ss_euclid(drum_k[d], n, drum_rot[d]);
+    ui_drum_pat[d] = drum_pat[d];
+}
+
+static int rand_offset(void)
+{
+    if (ss_irand(100) < 72) {
+        int o = 2 * ss_irand(chord_n > 0 ? chord_n : 1);
+        return o + ((ss_irand(100) < 30) ? ss_nsteps : 0);
+    }
+    return 1 + 2 * ss_irand(3);
+}
+
+static int loop_count(uint32_t l)
+{
+    int i, c = 0;
+    for (i = 0; i < (int)LOOP_LEN[l]; i++) c += (loop_note[l][i] >= 0);
+    return c;
+}
+
+static int loop_target(void)
+{
+    int32_t mod_q15 = 32768 + ((26214 * arcm_q15) >> 15); /* 1 + 0.8*arcm */
+    int32_t d = (s_par[P_DENSITY] * 5 * mod_q15) / (100 * 32768);
+    if (d < 0) d = 0;
+    if (d > 5) d = 5;
+    return d + (ss_irand(100) < 50 ? 1 : 0);
+}
+
+static void loop_add(uint32_t l)
+{
+    int len = LOOP_LEN[l], i, s;
+    for (i = 0; i < 8; i++) {
+        s = ss_irand(len);
+        if (loop_note[l][s] < 0) {
+            loop_note[l][s] = (int8_t)rand_offset();
+            loop_vel[l][s] = (uint8_t)(50 + ss_irand(50));
+            return;
+        }
+    }
+}
+
+static int loop_pick(uint32_t l)
+{
+    int len = LOOP_LEN[l], i, s = ss_irand(len);
+    for (i = 0; i < len; i++, s = (s + 1) % len)
+        if (loop_note[l][s] >= 0) return s;
+    return -1;
 }
 
 static void loop_populate(uint32_t l)
 {
-    uint32_t i;
-    int dens = e_par[P_DENSITY];
-    int target = (dens * 5) / 100;
-    if (dens > 0 && target == 0) target = 1;
-    for (i = 0; i < SS_LOOP_MAX; i++) loop_note[l][i] = -1;
-    for (i = 0; (int)i < target; i++) {
-        uint32_t slot = (uint32_t)ss_irand(LOOP_LEN[l]);
-        loop_note[l][slot] = (int8_t)(ss_irand(9) - 2);
+    int i, target = loop_target();
+    for (i = 0; i < (int)SS_LOOP_MAX; i++) loop_note[l][i] = -1;
+    if (s_par[P_DENSITY] > 0 && target == 0) target = 1;
+    for (i = 0; i < target; i++) loop_add(l);
+}
+
+static void loop_pass(uint32_t l)
+{
+    int c = loop_count(l), t = loop_target(), s;
+    for (; c < t; c++) loop_add(l);
+    for (; c > t && (s = loop_pick(l)) >= 0; c--) loop_note[l][s] = -1;
+    loop_rest[l] = (uint8_t)(ss_irand(32767) < (m15(evolve_q15, 4915) + m15(4915, arcm_q15 < 0 ? -arcm_q15 : 0)));
+    if (ss_irand(32767) < m15(evolve_q15, 22938) && (s = loop_pick(l)) >= 0) {
+        if (ss_irand(2) == 0) {
+            loop_note[l][s] = (int8_t)rand_offset();
+        } else {
+            int d = ss_irand(LOOP_LEN[l]);
+            if (loop_note[l][d] < 0) {
+                loop_note[l][d] = loop_note[l][s];
+                loop_vel[l][d] = loop_vel[l][s];
+                loop_note[l][s] = -1;
+            }
+        }
     }
+}
+
+static void pad_breathe(pad_v_t *v, int i)
+{
+    int32_t base_ms = 4000 + s_par[P_SWELL] * 120;
+    int32_t rnd_q8 = 218 + ss_irand(77); /* 0.85..1.15 */
+    int32_t secs_ms = (base_ms * BREATH_Q8[i] * rnd_q8) >> 16;
+    uint32_t frames;
+    if (secs_ms < 2000) secs_ms = 2000;
+    frames = ((uint32_t)secs_ms * 441u) / 10u;
+    v->rate_q20 = (uint32_t)((1048576u * SS_BLK) / (frames > 64u ? frames : 64u));
+    v->peak_q15 = 19661 + ss_irand(13106); /* 0.6..1.0 */
+    v->note = v->target;
+    v->voices = (uint8_t)(s_par[P_PADTONE] != 0);
+    v->midi_note = (uint8_t)v->target;
+}
+
+static void pad_handoff(void)
+{
+    int i;
+    for (i = 0; i < (int)SS_NPAD; i++) {
+        pad_v_t *v = &pads[i];
+        if (v->amp_q15 > 64 && (v->midi_note != v->target || v->voices != (uint8_t)(s_par[P_PADTONE] != 0)))
+            v->hand = 1;
+        else if (!v->hand)
+            v->note = v->target;
+    }
+}
+
+static void pad_leave(void)
+{
+    int i, k;
+    for (i = 0; i < (int)SS_NPAD; i++) {
+        pad_v_t *v = &pads[i];
+        int pc = v->midi_note % 12, shared = 0;
+        for (k = 0; k < chord_n; k++) shared |= (chord_pcs[k] == pc);
+        if (v->amp_q15 > 64 && !shared && !v->hand)
+            v->hand = 1;
+        else if (v->amp_q15 <= 64 && !v->hand)
+            v->note = v->target;
+    }
+}
+
+static void bass_to_pc(int pc, uint8_t is5)
+{
+    int n = 36 + (pc % 12) + 12 * s_par[P_BASSOCT];
+    if (n < 24) n = 24;
+    if (n > 72) n = 72;
+    bass_target_q8 = n << 8;
+    bass_midi = (uint8_t)n;
+    ui_bass_midi = bass_midi;
+    ui_bass_is_fifth = is5;
+}
+
+static uint32_t drift_secs_from_par(int v)
+{
+    static const uint16_t DT[11] = {20, 26, 34, 45, 59, 77, 101, 133, 174, 229, 300};
+    int idx, rem;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    idx = v / 10;
+    rem = v % 10;
+    return (idx >= 10) ? DT[10] : (uint32_t)(DT[idx] + ((DT[idx + 1] - DT[idx]) * rem) / 10);
+}
+
+static void drift_reset(void)
+{
+    uint32_t base_s = drift_secs_from_par(s_par[P_DRIFT]);
+    uint32_t mult_q8 = 179u + (uint32_t)ss_irand(154); /* 0.7..1.3 */
+    drift_total = ((base_s * mult_q8) >> 8) * SS_SR;
+    drift_left = drift_total;
+    fifth_done = 0;
+}
+
+static void pad_retarget(void)
+{
+    int from[SS_NPAD], to[SS_NPAD], i;
+    chord_n = ss_chord_tones(s_pool, s_par[P_ROOT], chord_deg, chord_pcs);
+    for (i = 0; i < (int)SS_NPAD; i++) {
+        from[i] = pads[i].target ? pads[i].target : (50 + 7 * i);
+        ui_chord_pcs[i] = (uint8_t)chord_pcs[i % chord_n];
+    }
+    ui_chord_n = (uint8_t)chord_n;
+    ss_voice_lead(from, chord_pcs, chord_n, to, 48, 77);
+    for (i = 0; i < (int)SS_NPAD; i++) pads[i].target = to[i];
 }
 
 static void chord_apply(int advance)
 {
-    int steps[12], from[SS_NPAD], to[SS_NPAD];
-    int ns = ss_scale(e_pool, steps);
-    int i, boct;
+    static const uint8_t W7[7] = {40, 20, 10, 30, 30, 30, 4};
     if (advance) {
-        int jump = (ss_irand(3) == 0) ? 3 : (ss_irand(2) ? 1 : -1);
-        chord_deg = (chord_deg + jump + ns * 4) % ns;
-    }
-    chord_n = ss_chord_tones(e_pool, e_par[P_ROOT], chord_deg, chord_pcs);
-    for (i = 0; i < (int)SS_NPAD; i++) {
-        from[i] = pads[i].note ? pads[i].note : (48 + chord_pcs[i % chord_n]);
-        ui_chord_pcs[i] = (uint8_t)chord_pcs[i % chord_n];
-    }
-    ui_chord_n = (uint8_t)chord_n;
-    ss_voice_lead(from, chord_pcs, chord_n, to, 48, 72);
-    for (i = 0; i < (int)SS_NPAD; i++) {
-        pads[i].note = to[i];
-        pads[i].inc = note_inc(to[i]);
-    }
-    boct = 36 + (e_par[P_BASSOCT] * 12);
-    {
-        int pc = chord_pcs[0];
-        uint8_t is5 = 0;
-        if (ss_irand(100) < e_par[P_FIFTH] && chord_n >= 3) {
-            pc = (pc + 7) % 12;
-            is5 = 1;
+        int w[12], sum = 0, r, i;
+        for (i = 0; i < ss_nsteps; i++) {
+            w[i] = (i == chord_deg) ? 0 : (ss_nsteps == 7 ? W7[i] : (i == 0 ? 30 : 15));
+            sum += w[i];
         }
-        ui_bass_midi = (uint8_t)(boct + pc);
-        ui_bass_is_fifth = is5;
-        bass_target_inc = note_inc(boct + pc);
-        if (!bass_inc) bass_inc = bass_target_inc;
+        r = ss_irand(sum > 0 ? sum : 1);
+        for (i = 0; i < ss_nsteps; i++) {
+            r -= w[i];
+            if (r < 0 && w[i] > 0) break;
+        }
+        if (i >= ss_nsteps) i = (chord_deg == 0) ? (ss_nsteps > 1 ? 1 : 0) : 0;
+        chord_deg = i;
+        pad_retarget();
+        pad_leave();
+        bass_to_pc(chord_pcs[0], 0);
+        bass_rest = (uint8_t)(ss_irand(32767) < (m15(evolve_q15, 9830) + m15(8192, arcm_q15 < 0 ? -arcm_q15 : 0)));
+        drift_reset();
+        ui_chord_seq++;
+    } else {
+        pad_retarget();
+        bass_to_pc(chord_pcs[0], 0);
     }
-    if (advance) ui_chord_seq++;
+}
+
+static int bell_note_for(uint32_t l, int off)
+{
+    int d = chord_deg + off;
+    int oct = d / ss_nsteps;
+    int s = ss_steps[d % ss_nsteps];
+    int root = s_par[P_ROOT];
+    int base = LOOP_BASE[l] - ((LOOP_BASE[l] - root) % 12 + 12) % 12;
+    int n = base + s + 12 * oct + 12 * s_par[P_BOCT];
+    while (n > 103) n -= 12;
+    while (n < 36) n += 12;
+    return n;
+}
+
+static void bell_voice(uint32_t l, int midi, int vel_q15, int32_t wait)
+{
+    uint32_t i, best = 0;
+    int32_t lo = 0x7FFFFFFF;
+    bell_v_t *v;
+    int ri;
+    int32_t t60_ms, idx_t_q12, bt2_q15, idec_ms;
+    int32_t pan_q15 = LOOP_PAN_Q15[l];
+    uint32_t pan_ph = (uint32_t)(((int32_t)(pan_q15 + 32768)) << 14); /* [0, 2^30] = [0, pi/2] */
+
+    for (i = 0; i < NBELL_V; i++) {
+        int32_t a = bells[i].on ? bells[i].amp_q15 : -1;
+        if (a < lo) { lo = a; best = i; }
+    }
+    v = &bells[best];
+    v->on = 1;
+    v->loop = (uint8_t)l;
+    v->cph = v->mph = 0;
+    v->cinc = note_inc_tuned(midi, s_par[P_TUNE]);
+    ri = (s_par[P_BTONE] * 5) / 101 + LOOP_RAT[l];
+    if (ri < 0) ri = 0;
+    if (ri > 4) ri = 4;
+    v->minc = (uint32_t)(((uint64_t)v->cinc * (uint64_t)BELL_RATIO_Q16[ri]) >> 16);
+    v->amp_q15 = vel_q15;
+    v->amp_q24 = vel_q15 << 9;
+    t60_ms = 4200 - (midi - 60) * 60;
+    t60_ms = clamp_i32(t60_ms, 1600, 5000);
+    t60_ms = (t60_ms * LOOP_DEC_Q8[l]) >> 8;
+    v->adec_rate_q30 = q30_decay_rate((uint32_t)t60_ms);
+    bt2_q15 = m15(btone_q15, btone_q15);
+    /* (0.15 + 6.5*btone^2)/(2*pi) in Q12 (4096 = 1 turn) -> 98 + 4236*btone^2 */
+    idx_t_q12 = 98 + ((bt2_q15 * 4236) >> 15);
+    idx_t_q12 = (idx_t_q12 * LOOP_IDX_Q8[l]) >> 8;
+    idx_t_q12 = (idx_t_q12 * (19661 + m15(13106, vel_q15))) >> 15;
+    v->idx_q12 = idx_t_q12;
+    idec_ms = 350 + ((2600 * btone_q15) >> 15);
+    v->idec_rate_q30 = q30_decay_rate((uint32_t)idec_ms);
+    v->att_q15 = 0;
+    v->gl_q15 = cs(pan_ph);
+    v->gr_q15 = sn(pan_ph);
+    v->wait = wait;
+    ui_loop_glow[l] = 255;
+    ui_bell_last_loop = (uint8_t)l;
+    ui_bell_seq++;
+    if (!e_frozen) shim_env = 4096;
 }
 
 static void trigger_bell(uint32_t l, int8_t offset)
 {
-    int steps[12];
-    int ns = ss_scale(e_pool, steps);
-    int deg = (chord_deg + offset + ns * 4) % ns;
-    int midi = 60 + (e_par[P_BOCT] * 12) + e_par[P_ROOT] + steps[deg];
-    uint32_t idx = bell_rr++ % NBELL_V;
-    bell_v_t *b = &bells[idx];
-    b->inc = note_inc(midi);
-    b->minc = b->inc * 2u; /* classic bell FM 2:1 ratio */
-    b->cph = 0;
-    b->mph = 0;
-    b->env = 30000;
-    b->menv = 12000 + (e_par[P_BTONE] * 180);
-    b->pan = (l & 1u) ? 9000 : -9000;
-    b->active = 1;
-    ui_loop_glow[l] = 255;
-    ui_bell_last_loop = (uint8_t)l;
-    ui_bell_seq++;
-    shim_env = 22000; /* excite SubSpace shimmer tail lightly */
+    int n = bell_note_for(l, offset);
+    int vel_q15 = (75 * 32767) / 100;
+    bell_voice(l, n, vel_q15, 0);
+}
+
+static void bell_ring_slot(uint32_t l, uint32_t slot)
+{
+    int n = bell_note_for(l, loop_note[l][slot]);
+    int vel_q15 = (loop_vel[l][slot] * 32767) / 100;
+    int32_t wait = ss_irand(2600);
+    bell_voice(l, n, vel_q15, wait);
+    if (n + 12 <= 103 && ss_irand(32767) < (2621 + m15(3932, arcm_q15 > 0 ? arcm_q15 : 0))) {
+        bell_voice(l, n + 12, (vel_q15 * 2) / 5, wait + 300 + ss_irand(2000));
+    }
+}
+
+static void drum_fire(uint32_t d, int vel_q15)
+{
+    drum_v_t *v = &drums[d];
+    v->on = 1;
+    v->amp_q24 = vel_q15 << 9;
+    v->att_q15 = 0;
+    if (d == 0u) {
+        uint32_t f_inc = note_inc_tuned(36 + chord_pcs[0], s_par[P_TUNE]);
+        v->inc = (f_inc * 11u) / 5u; /* 2.2x pitch drop */
+        v->inc_end = f_inc;
+        v->adec_rate_q30 = q30_decay_rate(450u);
+        ui_kick_seq++;
+    } else if (d == 1u) {
+        v->adec_rate_q30 = q30_decay_rate(60u);
+        drums[2].adec_rate_q30 = q30_decay_rate(20u); /* closed hat chokes open */
+    } else {
+        v->adec_rate_q30 = hat_open_rate_q30;
+    }
+    ui_drum_glow[d] = 255;
+}
+
+static void tempo_set(void)
+{
+    int32_t t = s_par[P_TEMPO];
+    if (t < 30) t = 30;
+    if (t > 120) t = 120;
+    step_len = (SS_SR * 15u) / (uint32_t)t;
+}
+
+static void ss_apply(int p, int v)
+{
+    s_par[p] = (int16_t)v;
+    switch (p) {
+    case P_PAD:   pad_vol_q15 = qvol(v); break;
+    case P_BELLS: bell_vol_q15 = qvol(v); break;
+    case P_BASS:  bass_vol_q15 = qvol(v); break;
+    case P_PULSE: pulse_vol_q15 = qvol(v); break;
+    case P_ECHO:  echo_send_q15 = qvol(v); break;
+    case P_REVERB: rev_send_q15 = qvol(v); break;
+    case P_HITS:  drums_rebuild(); break;
+    case P_BASSOCT:
+        if (ss_nsteps) bass_to_pc(bass_midi % 12, ui_bass_is_fifth);
+        break;
+    case P_GLIDE: {
+        uint32_t ms = 20u + (uint32_t)v * 12u; /* 20..1220 ms */
+        glide_k_q30 = (int32_t)(24347709u / ms);
+        break;
+    }
+    case P_SWING: swing_q15 = (v * 32767) / 200; break; /* up to 0.5 step */
+    case P_HATS: {
+        int32_t open_ms = 600 - (v * 35) / 10;
+        if (open_ms < 200) open_ms = 200;
+        hat_f_q15 = clamp_i32(18022 + v * 164, 18022, 34406); /* 0.55..1.05 */
+        hat_open_rate_q30 = q30_decay_rate((uint32_t)open_ms);
+        break;
+    }
+    case P_DRIFT:
+        if (drift_total > 0u) {
+            uint32_t frac_q8 = (drift_left >> 8) * 256u / ((drift_total >> 8) + 1u);
+            drift_total = drift_secs_from_par(v) * SS_SR;
+            drift_left = (drift_total >> 8) * frac_q8;
+        }
+        break;
+    case P_ETIME: echo_time_update(); break;
+    case P_SIZE:
+        pl_decay_t_q15 = 19661 + (v * 12288) / 100; /* 0.60..0.975 */
+        echo_fb_q15 = 16384 + (v * 10486) / 100;    /* 0.50..0.82 */
+        break;
+    case P_EVOLVE: evolve_q15 = (v * 32767) / 100; break;
+    case P_BTONE:  btone_q15 = (v * 32767) / 100; break;
+    case P_PADTONE: pad_handoff(); break;
+    case P_MOTION: motion_q15 = (v * 32767) / 100; break;
+    case P_TEMPO:
+        tempo_set();
+        echo_time_update();
+        break;
+    case P_ROOT:
+        if (ss_nsteps) {
+            pad_retarget();
+            pad_handoff();
+            bass_to_pc(chord_pcs[0], 0);
+        }
+        break;
+    default: break;
+    }
 }
 
 static void engine_regrow(void)
 {
     uint32_t l, i;
+    scale_update();
     chord_deg = 0;
-    for (i = 0; i < SS_NPAD; i++) {
-        pads[i].breath_len = (5u + i * 2u) * SS_SR;
-        pads[i].breath_pos = i * SS_SR;
-        pads[i].env = 0;
-    }
-    chord_apply(0);
+    pad_retarget();
+    pad_handoff();
+    bass_to_pc(chord_pcs[0], 0);
+    bass_rest = 0;
+    pulse_rest = 0;
     for (l = 0; l < SS_NLOOP; l++) {
         loop_pos[l] = 0;
+        loop_rest[l] = 0;
         loop_populate(l);
     }
-    for (i = 0; i < SS_NDRUM; i++) drum_pos[i] = 0;
+    for (i = 0; i < SS_NDRUM; i++) {
+        drum_pos[i] = 0;
+        drums[i].wait = 0;
+    }
     drums_rebuild();
-    drift_acc = 0;
+    drift_reset();
+    change_pending = 0;
     ui_drift_q8 = 0;
 }
 
 static void engine_init(void)
 {
-    int p;
-    for (p = 0; p < P_NPARAMS; p++) e_par[p] = proj.par[p];
-    e_pool = proj.pool | 1u;
+    int i;
+    plate_init();
+    for (i = 0; i < TAPE_N; i++) tape_buf[i] = 0;
+    for (i = 0; i < PLEX_N; i++) plex_buf[i] = 0;
+    tape_w = plex_w = tape_ph = 0;
+    tape_acc = tape_lp = tape_hp = tape_p1 = tape_p2 = tape_c1 = tape_c2 = 0;
+    plex_lp = plex_lp2 = 0;
+    plp_l1 = plp_l2 = plp_r1 = plp_r2 = 0;
+    head2_q15 = head2_t_q15 = 24576;
+    head2_v_q15 = 0;
+    head_left = 0;
+    echo_len_q8 = 0;
+    arc_q15 = arc_tgt_q15 = arcm_q15 = 0;
+    arc_left = 0;
+    pad_gain_q15 = 0;
+    pad_gate_q15 = e_playing ? 32767 : 0;
+    rev_in_gain_q15 = 32767;
+    sixteenth_count = 0;
+    step_acc = 0;
+    bass_ph = 0;
+    bass_amp_q24 = 0;
+    bass_rest = 0;
+    ui_bass_level = 0;
+    ui_pad_peak = 0;
+    for (i = 0; i < SS_NMOD; i++) {
+        s_mod[i].v = s_mod[i].tgt = s_mod[i].rate = 0;
+        s_mod[i].left = 0;
+    }
+    for (i = 0; i < (int)NBELL_V; i++) bells[i].on = 0;
+    for (i = 0; i < (int)SS_NDRUM; i++) {
+        drums[i].on = 0;
+        drums[i].wait = 0;
+        drums[i].x1 = drums[i].x2 = 0;
+        drums[i].ph = 0;
+    }
+    for (i = 0; i < (int)SS_NPAD; i++) {
+        pads[i].ph = 0;
+        pads[i].note = pads[i].target = 50 + 7 * i;
+        pads[i].pan_q15 = PAD_PAN_Q15[i];
+        pads[i].amp_q15 = 0;
+        pads[i].lp1 = pads[i].bp1 = pads[i].lp2 = pads[i].bp2 = 0;
+        pads[i].hf_q15 = 32767;
+        pads[i].hand = 0;
+        pads[i].midi_note = 0;
+        pads[i].t_q20 = START_T_Q20[i];
+        pads[i].rate_q20 = 150u;
+    }
+    s_pool = proj.pool | 1u;
+    e_pool = s_pool;
+    for (i = 0; i < P_NPARAMS; i++) {
+        e_par[i] = proj.par[i];
+        ss_apply(i, proj.par[i]);
+    }
+    pl_decay_q15 = pl_decay_t_q15;
     engine_regrow();
+    for (i = 0; i < (int)SS_NPAD; i++) {
+        pads[i].note = pads[i].target;
+        pads[i].t_q20 = START_T_Q20[i];
+        pad_breathe(&pads[i], i);
+    }
+    bass_note_q8 = bass_target_q8;
+    echo_time_update();
+    echo_len_q8 = echo_len_t_q8;
 }
 
 static void on_sixteenth(void)
 {
     uint32_t l, d;
-    sixteenth_count++;
-    ui_bars = sixteenth_count;
+    int32_t pa_q15 = clamp_i32(32768 + ((42598 * arcm_q15) >> 15), 9830, 37683); /* 0.3..1.15 */
 
-    /* Every beat (4 sixteenths), advance unequal bell tape loops */
+    if ((sixteenth_count & 15u) == 0u) {
+        if (pulse_rest > 0) pulse_rest--;
+        else if (ss_irand(32767) < m15(evolve_q15, 492)) pulse_rest = 2 + ss_irand(3);
+        if (ss_irand(32767) < m15(evolve_q15, 8192)) drums_evolve();
+    }
+    if (s_par[P_PULSE] > 0) {
+        for (d = 0; d < SS_NDRUM; d++) {
+            uint8_t dp = drum_pos[d];
+            ui_drum_pos[d] = dp;
+            if (((drum_pat[d] >> dp) & 1u) && !pulse_rest) {
+                int32_t v0 = (dp == 0) ? 31130 : 19661; /* 0.95 / 0.60 */
+                int32_t vel = m15(v0 + ss_irand(8192), pa_q15);
+                if (vel > 32767) vel = 32767;
+                if ((sixteenth_count & 1u) && swing_q15 > 0) {
+                    drums[d].wait = (int32_t)(((int64_t)step_len * (int64_t)swing_q15) >> 15);
+                    drums[d].pend_vel = (uint8_t)(vel >> 8);
+                } else {
+                    drum_fire(d, vel);
+                }
+            }
+            dp++;
+            if (dp >= DRUM_N[d]) dp = 0;
+            drum_pos[d] = dp;
+        }
+    }
     if ((sixteenth_count & 3u) == 0u) {
         for (l = 0; l < SS_NLOOP; l++) {
             uint8_t pos = loop_pos[l];
-            int8_t off = loop_note[l][pos];
-            if (off >= 0 && e_par[P_BELLS] > 0) {
-                trigger_bell(l, off);
-            }
             ui_loop_pos[l] = pos;
+            if (loop_note[l][pos] >= 0 && !loop_rest[l] && s_par[P_BELLS] > 0) {
+                bell_ring_slot(l, pos);
+            }
             pos++;
             if (pos >= LOOP_LEN[l]) {
                 pos = 0;
-                /* Evolve loop on wrap */
-                if (ss_irand(100) < e_par[P_EVOLVE]) {
-                    uint32_t slot = (uint32_t)ss_irand(LOOP_LEN[l]);
-                    if (loop_note[l][slot] >= 0) loop_note[l][slot] = -1;
-                    else loop_note[l][slot] = (int8_t)(ss_irand(9) - 2);
-                }
+                loop_pass(l);
             }
             loop_pos[l] = pos;
         }
     }
+    if ((sixteenth_count & 15u) == 0u && change_pending && !e_frozen) {
+        change_pending = 0;
+        chord_apply(1);
+    }
+    sixteenth_count++;
+    ui_bars = sixteenth_count;
+}
 
-    /* Euclidean drums */
-    if (e_par[P_PULSE] > 0) {
-        for (d = 0; d < SS_NDRUM; d++) {
-            uint8_t dp = drum_pos[d];
-            ui_drum_pos[d] = dp;
-            if (drum_pat[d] & (1u << dp)) {
-                ui_drum_glow[d] = 255;
-                if (d == 0) { kick_env = 28000; kick_inc = note_inc(38); ui_kick_seq++; }
-                else if (d == 1) { ch_env = 14000; }
-                else { oh_env = 16000; }
-            }
-            dp++;
-            if (dp >= DRUM_N[d]) {
-                dp = 0;
-                if (d == 0 && ss_irand(100) < e_par[P_EVOLVE]) drums_rebuild();
-            }
-            drum_pos[d] = dp;
+static void control_block(uint32_t n)
+{
+    int i;
+    /* Sync volatile parameter/pool changes from main loop cleanly */
+    if (e_pool != s_pool) {
+        s_pool = (uint16_t)((e_pool | 1u) & 0xFFFu);
+        scale_update();
+        if (chord_deg >= ss_nsteps) chord_deg = 0;
+        pad_retarget();
+        pad_handoff();
+        bass_to_pc(chord_pcs[0], ui_bass_is_fifth);
+    }
+    for (i = 0; i < P_NPARAMS; i++) {
+        if (e_par[i] != s_par[i]) ss_apply(i, e_par[i]);
+    }
+    if (e_cmd_regrow) { e_cmd_regrow = 0; engine_regrow(); }
+    if (e_cmd_next) { e_cmd_next = 0; if (e_playing) change_pending = 1; else chord_apply(1); }
+
+    /* Slow random modulators */
+    for (i = 0; i < SS_NMOD; i++) {
+        if (s_mod[i].left <= n) {
+            uint32_t secs = 7u + (uint32_t)ss_irand(34);
+            s_mod[i].tgt = ss_rand_q15();
+            s_mod[i].left = secs * SS_SR;
+            s_mod[i].rate = clamp_i32((int32_t)((32768u * 2u * n) / (secs * SS_SR)), 1, 32767);
+        } else {
+            s_mod[i].left -= n;
+        }
+        {
+            int32_t d = s_mod[i].tgt - s_mod[i].v;
+            int32_t st = m15(d, s_mod[i].rate);
+            if (!st && d) st = (d > 0) ? 1 : -1;
+            s_mod[i].v += st;
         }
     }
 
-    /* Slow chord drift */
-    if (!e_frozen) {
-        uint32_t drift_sixteenths = 16u + (uint32_t)(e_par[P_DRIFT] * 2);
-        drift_acc++;
-        if (drift_acc >= drift_sixteenths) {
-            drift_acc = 0;
-            ui_drift_q8 = 0;
-            chord_apply(1);
+    /* Tape echo wandering stereo pan & second-head slide */
+    for (i = 0; i < 2; i++) {
+        int32_t p = clamp_i32((i ? 22938 : -22938) + m15(m15(29491, motion_q15), s_mod[6 + i].v), -32767, 32767);
+        uint32_t ph = (uint32_t)((p + 32768) << 14);
+        hg_q15[2 * i] = cs(ph);
+        hg_q15[2 * i + 1] = sn(ph);
+    }
+    fb_lean_q15 = m15(8192, m15(motion_q15, 32768 + s_mod[8].v));
+    if (head_left <= n) {
+        head_left = (20u + (uint32_t)ss_irand(41)) * SS_SR;
+        if (e_playing && !e_frozen && ss_irand(32767) < motion_q15)
+            head2_t_q15 = HEAD2_Q15[ss_irand(5)];
+    } else {
+        head_left -= n;
+    }
+    {
+        int32_t diff = head2_t_q15 - head2_q15;
+        int32_t want = diff / 256;
+        if (want > 4) want = 4;
+        if (want < -4) want = -4;
+        head2_v_q15 = want;
+    }
+
+    /* Slow ARC tide */
+    if (arc_left <= n) {
+        int32_t r = ss_rand_q15();
+        arc_tgt_q15 = clamp_i32(r + (r > 0 ? 8192 : -8192), -32767, 32767);
+        arc_left = (50u + (uint32_t)ss_irand(101)) * SS_SR;
+    } else {
+        arc_left -= n;
+    }
+    if (e_playing) {
+        int32_t d = arc_tgt_q15 - arc_q15;
+        arc_q15 += d / 2048;
+    }
+    arcm_q15 = m15(arc_q15, motion_q15);
+    ui_arc = (int8_t)((arcm_q15 * 100) >> 15);
+
+    /* Freeze crossfades (smooth, click-free, bounded tail) */
+    {
+        int32_t dtgt = e_frozen ? 32637 : pl_decay_t_q15; /* 0.996 vs 0.60..0.975 */
+        int32_t dd = dtgt - pl_decay_q15;
+        int32_t st = dd >> 6;
+        if (!st && dd) st = (dd > 0) ? 1 : -1;
+        pl_decay_q15 += st;
+        pl_dd2_q15 = clamp_i32(pl_decay_q15 + 4915, 8192, 16384);
+    }
+    {
+        int32_t rtgt = e_frozen ? 0 : 32767;
+        int32_t dr = rtgt - rev_in_gain_q15;
+        int32_t st = dr >> 5;
+        if (!st && dr) st = (dr > 0) ? 1 : -1;
+        rev_in_gain_q15 += st;
+    }
+
+    /* Pad gate smooth fade (no cut on PLAY/PAUSE) */
+    pad_gate_q15 = e_playing ? 32767 : 0;
+    {
+        int32_t dg = pad_gate_q15 - pad_gain_q15;
+        int32_t max_step = e_playing ? 12 : 5; /* ~2s in / ~5s out */
+        if (dg > max_step) dg = max_step;
+        if (dg < -max_step) dg = -max_step;
+        pad_gain_q15 += dg;
+    }
+
+    /* Chord drift timer */
+    if (e_playing && !e_frozen && !change_pending) {
+        if (drift_left <= n) {
+            drift_left = 0;
+            change_pending = 1;
         } else {
-            ui_drift_q8 = (uint8_t)((drift_acc * 255u) / drift_sixteenths);
+            drift_left -= n;
         }
+        if (!fifth_done && drift_left < (drift_total >> 1)) {
+            fifth_done = 1;
+            if (ss_irand(100) < s_par[P_FIFTH] && chord_n >= 3)
+                bass_to_pc(chord_pcs[2], 1);
+        }
+        ui_drift_q8 = (drift_total > 0u)
+            ? (uint8_t)(((drift_total - drift_left) >> 8) * 255u / ((drift_total >> 8) + 1u))
+            : 0u;
     }
 }
 
+/* Smooth cosine breath curve: 0..0.4 rise, 0.4..0.55 hang, 0.55..0.9 fall, 0.9..1.0 rest */
+static int32_t pad_breath_curve(uint32_t t_q20)
+{
+    if (t_q20 < 419430u) {
+        uint32_t ph = t_q20 * 5120u; /* 0..0.4 -> 0..pi (0x80000000) */
+        return 16384 - (cs(ph) >> 1);
+    }
+    if (t_q20 < 576717u) return 32767;
+    if (t_q20 < 943718u) {
+        uint32_t ph = (t_q20 - 576717u) * 5851u; /* 0..0.35 -> 0..pi */
+        return 16384 + (cs(ph) >> 1);
+    }
+    return 0;
+}
+
+static void render_pad_block(uint32_t n)
+{
+    uint32_t i, j;
+    int32_t g_q15 = pad_vol_q15 >> 1; /* pad_vol * 0.5 */
+    int32_t bright_q15 = (s_par[P_BRIGHT] * 32767) / 100;
+    int32_t lp_c_q15;
+    uint8_t pk = 0;
+
+    for (j = 0; j < n; j++) padl[j] = padr[j] = 0;
+
+    for (i = 0; i < SS_NPAD; i++) {
+        pad_v_t *v = &pads[i];
+        int32_t br_q15, tgt_q15, idx_q15, gl_q15, gr_q15;
+        int32_t pn, det_q15, vw_q15, a, f_frac, f1_hz, f2_hz;
+        uint32_t pan_ph;
+
+        if (v->hand == 1) {
+            v->hf_q15 -= 24;
+            if (v->hf_q15 <= 0) {
+                v->hf_q15 = 0;
+                v->hand = 2;
+                v->t_q20 = 157286u; /* 0.15 */
+                pad_breathe(v, (int)i);
+            }
+        } else if (v->hand == 2) {
+            v->hf_q15 += 14;
+            if (v->hf_q15 >= 32767) { v->hf_q15 = 32767; v->hand = 0; }
+        }
+        v->t_q20 += v->rate_q20;
+        if (v->t_q20 >= 1048576u) {
+            v->t_q20 -= 1048576u;
+            pad_breathe(v, (int)i);
+        }
+
+        if (v->amp_q15 < 8 && pad_gain_q15 < 16) {
+            v->amp_q15 = 0;
+            ui_pad_amp[i] = 0;
+            continue;
+        }
+
+        det_q15 = m15(m15(150, motion_q15), s_mod[i].v); /* subtle tape drift */
+        v->inc = (uint32_t)(((uint64_t)note_inc_tuned(v->note, s_par[P_TUNE]) * (uint32_t)(32768 + det_q15)) >> 15);
+        br_q15 = pad_breath_curve(v->t_q20);
+        tgt_q15 = m15(m15(m15(br_q15, v->peak_q15), pad_gain_q15), v->hf_q15);
+        idx_q15 = m15(1311 + m15(3277, bright_q15) + m15(3277, br_q15),
+                      32768 + m15(13107, arcm_q15)); /* Rhodes bloom */
+
+        pn = clamp_i32(v->pan_q15 + m15(m15(11469, motion_q15), s_mod[(i + 3u) % SS_NMOD_PAD].v), -32767, 32767);
+        pan_ph = (uint32_t)((pn + 32768) << 14);
+        gl_q15 = m15(cs(pan_ph), g_q15);
+        gr_q15 = m15(sn(pan_ph), g_q15);
+
+        /* Vowel formant frequencies for Voices mode (Chamberlin SVF f = 2*sin(pi*fc/SR)) */
+        vw_q15 = clamp_i32(bright_q15 + m15(8192, arcm_q15) + m15(m15(6554, motion_q15), s_mod[(i + 2u) % SS_NMOD_PAD].v),
+                           0, 32767);
+        vw_q15 = (vw_q15 * 3 * 32760) >> 15;
+        a = vw_q15 >> 15;
+        if (a > 2) a = 2;
+        f_frac = vw_q15 & 32767;
+        f1_hz = VOWEL_HZ[a][0] + (((VOWEL_HZ[a + 1][0] - VOWEL_HZ[a][0]) * f_frac) >> 15);
+        f2_hz = VOWEL_HZ[a][1] + (((VOWEL_HZ[a + 1][1] - VOWEL_HZ[a][1]) * f_frac) >> 15);
+        v->f1_q15 = clamp_i32(sn((uint32_t)f1_hz * 48695u) << 1, 800, 12000);
+        v->f2_q15 = clamp_i32(sn((uint32_t)f2_hz * 48695u) << 1, 1600, 18000);
+
+        for (j = 0; j < n; j++) {
+            uint32_t p0 = v->ph;
+            int32_t x, amp = v->amp_q15;
+            v->ph = p0 + v->inc;
+            amp += (tgt_q15 - amp) >> 7;
+            v->amp_q15 = amp;
+
+            if (!v->voices) {
+                /* Rhodes: clean 1:1 FM blooming with breath */
+                int32_t m = m15(sn(p0), idx_q15);
+                x = sn(p0 + ((uint32_t)m << 17)) + (sn(p0 << 1) >> 3);
+            } else {
+                /* Voices: mellow triangle + band-limited 3-harmonic saw + sine -> dual vowel SVF */
+                int32_t tri = (int32_t)((p0 & 0x80000000u) ? (0xFFFFFFFFu - p0) : p0);
+                int32_t saw3, exc, hp1, hp2, bp1, bp2, lp1;
+                tri = (tri >> 16) - 16384;
+                saw3 = (sn(p0) >> 1) - (sn(p0 << 1) >> 2) + m15(sn(p0 * 3u), 5461);
+                exc = (tri + (saw3 >> 1) + (sn(p0) >> 1)) >> 2;
+                hp1 = exc - v->lp1 - m15(v->bp1, 14746); /* k = 0.45 */
+                v->bp1 = clamp_i32(v->bp1 + m15(hp1, v->f1_q15), -32767, 32767);
+                v->lp1 = clamp_i32(v->lp1 + m15(v->bp1, v->f1_q15), -32767, 32767);
+                hp2 = exc - v->lp2 - m15(v->bp2, 9830);  /* k = 0.30 */
+                v->bp2 = clamp_i32(v->bp2 + m15(hp2, v->f2_q15), -32767, 32767);
+                v->lp2 = clamp_i32(v->lp2 + m15(v->bp2, v->f2_q15), -32767, 32767);
+                bp1 = m15(v->bp1, 14746);
+                bp2 = m15(v->bp2, 9830);
+                lp1 = m15(v->lp1, 14746);
+                x = (bp1 + (bp2 >> 1) + lp1) << 1;
+            }
+            x = m15(x, amp);
+            padl[j] += m15(x, gl_q15);
+            padr[j] += m15(x, gr_q15);
+        }
+        ui_pad_amp[i] = (uint8_t)(v->amp_q15 >> 7);
+        if (ui_pad_amp[i] > pk) pk = ui_pad_amp[i];
+    }
+    ui_pad_peak = pk;
+
+    /* 12 dB two-pole pad bus low-pass (warm analog roll-off: ~600..6500 Hz) */
+    lp_c_q15 = clamp_i32(2800 + (s_par[P_BRIGHT] * 140) + (arcm_q15 >> 4), 1600, 19000);
+    for (j = 0; j < n; j++) {
+        int32_t l, r, ssum;
+        plp_l1 += m15(padl[j] - plp_l1, lp_c_q15);
+        plp_l2 += m15(plp_l1 - plp_l2, lp_c_q15);
+        plp_r1 += m15(padr[j] - plp_r1, lp_c_q15);
+        plp_r2 += m15(plp_r1 - plp_r2, lp_c_q15);
+        l = plp_l2;
+        r = plp_r2;
+        ssum = l + r;
+        mixl[j] += m15(l, 26214);     /* 0.8 */
+        mixr[j] += m15(r, 26214);
+        rsend[j] += m15(ssum, 19661); /* 0.6 */
+        esend[j] += m15(ssum, 6554);  /* 0.2 */
+    }
+}
+
+static void render_bass_block(uint32_t n)
+{
+    uint32_t j, inc;
+    int32_t g_q15 = m15(bass_vol_q15, 13763); /* 0.42 */
+    int32_t tgt_q24 = (e_playing && !bass_rest) ? (32767 << 9) : 0;
+    int32_t step_q24 = (tgt_q24 > bass_amp_q24) ? 152 : -95; /* ~2.5 s up, ~4 s down */
+    if (bass_amp_q24 < 256 && !e_playing) {
+        bass_amp_q24 = 0;
+        ui_bass_level = 0;
+        return;
+    }
+    /* Smooth pitch glide (control rate) */
+    {
+        int32_t dn = bass_target_q8 - bass_note_q8;
+        int32_t ds = (int32_t)(((int64_t)dn * (int64_t)glide_k_q30) >> 30);
+        if (!ds && dn) ds = (dn > 0) ? 1 : -1;
+        bass_note_q8 += ds;
+    }
+    {
+        int32_t n0 = bass_note_q8 >> 8;
+        int32_t frac = bass_note_q8 & 255;
+        uint32_t i0 = note_inc_tuned(n0, s_par[P_TUNE]);
+        uint32_t i1 = note_inc_tuned(n0 + 1, s_par[P_TUNE]);
+        inc = i0 + (uint32_t)(((uint64_t)(i1 - i0) * (uint32_t)frac) >> 8);
+    }
+    for (j = 0; j < n; j++) {
+        uint32_t ph = bass_ph;
+        int32_t x, amp_q15;
+        if (step_q24 > 0) {
+            bass_amp_q24 += step_q24;
+            if (bass_amp_q24 > tgt_q24) bass_amp_q24 = tgt_q24;
+        } else {
+            bass_amp_q24 += step_q24;
+            if (bass_amp_q24 < tgt_q24) bass_amp_q24 = tgt_q24;
+        }
+        /* Two-turn phase space via separate >>1 phase step keeps sub continuous */
+        x = m15(sn(ph), 24576) + m15(sn((ph >> 1) + 0x40000000u), 14746) + m15(sn(ph << 1), 3932);
+        bass_ph = ph + inc;
+        amp_q15 = bass_amp_q24 >> 9;
+        x = m15(m15(x, amp_q15), g_q15);
+        mixl[j] += x;
+        mixr[j] += x;
+        rsend[j] += m15(x, 2621); /* 0.08 */
+    }
+    ui_bass_level = (uint8_t)(bass_amp_q24 >> 16);
+}
+
+static void render_bells_block(uint32_t n)
+{
+    uint32_t i, j;
+    int32_t g_q15 = m15(bell_vol_q15, 20316); /* 0.62 */
+    int32_t arate_q15 = 13 + (((btone_q15 > 16384 ? 32767 : btone_q15 * 2) * 183) >> 15);
+    for (i = 0; i < NBELL_V; i++) {
+        bell_v_t *v = &bells[i];
+        if (!v->on) continue;
+        j = 0;
+        if (v->wait > 0) {
+            if ((uint32_t)v->wait >= n) {
+                v->wait -= (int32_t)n;
+                continue;
+            }
+            j = (uint32_t)v->wait;
+            v->wait = 0;
+        }
+        for (; j < n; j++) {
+            int32_t m = m15(sn(v->mph), v->idx_q12);
+            int32_t s = sn(v->cph + ((uint32_t)m << 20));
+            int32_t x;
+            v->cph += v->cinc;
+            v->mph += v->minc;
+            v->att_q15 += m15(32767 - v->att_q15, arate_q15);
+            v->amp_q24 -= (int32_t)(((int64_t)v->amp_q24 * (int64_t)v->adec_rate_q30) >> 30);
+            v->idx_q12 -= (int32_t)(((int64_t)v->idx_q12 * (int64_t)v->idec_rate_q30) >> 30);
+            v->amp_q15 = v->amp_q24 >> 9;
+            x = m15(m15(m15(s, v->amp_q15), v->att_q15), g_q15);
+            mixl[j] += m15(x, v->gl_q15);
+            mixr[j] += m15(x, v->gr_q15);
+            rsend[j] += m15(x, 22938); /* 0.70 */
+            esend[j] += m15(x, 27853); /* 0.85 */
+        }
+        if (v->amp_q15 < 26) v->on = 0;
+    }
+}
+
+static void render_hat_block(drum_v_t *v, uint32_t n, int32_t g_q15, int32_t pl_q15, int32_t pr_q15)
+{
+    uint32_t j, k;
+    if (!v->on) return;
+    for (j = 0; j < n; j++) {
+        int32_t in = 0, nz, hp, x, amp_q15;
+        for (k = 0; k < 4u; k++) {
+            v->mph[k] += HAT_INC[k];
+            in += (v->mph[k] & 0x80000000u) ? -4096 : 4096;
+        }
+        hat_noise = hat_noise * 1664525u + 1013904223u;
+        nz = ((int32_t)hat_noise >> 17);
+        in = (in >> 1) + m15(19661, nz);
+        hp = in - v->x2 - m15(26214, v->x1); /* q = 0.8 */
+        v->x1 = clamp_i32(v->x1 + m15(hat_f_q15, hp), -65535, 65535);
+        v->x2 = clamp_i32(v->x2 + m15(hat_f_q15, v->x1), -65535, 65535);
+        v->att_q15 += m15(32767 - v->att_q15, 9830); /* 0.3 */
+        v->amp_q24 -= (int32_t)(((int64_t)v->amp_q24 * (int64_t)v->adec_rate_q30) >> 30);
+        amp_q15 = v->amp_q24 >> 9;
+        x = m15(m15(m15(hp, amp_q15), v->att_q15), g_q15);
+        mixl[j] += m15(x, pl_q15);
+        mixr[j] += m15(x, pr_q15);
+        rsend[j] += m15(x, 6554);  /* 0.20 */
+        esend[j] += m15(x, 2621);  /* 0.08 */
+    }
+    if ((v->amp_q24 >> 9) < 16) v->on = 0;
+}
+
+static void render_drums_block(uint32_t n)
+{
+    uint32_t j;
+    int32_t g_q15 = pulse_vol_q15 + (pulse_vol_q15 / 10); /* 1.1x */
+    drum_v_t *v = &drums[0];
+    if (v->on) {
+        for (j = 0; j < n; j++) {
+            int32_t amp_q15 = v->amp_q24 >> 9;
+            int32_t x = m15(m15(m15(sn(v->ph), amp_q15), v->att_q15), g_q15);
+            mixl[j] += x;
+            mixr[j] += x;
+            rsend[j] += m15(x, 3277); /* 0.10 */
+            v->ph += v->inc;
+            if (v->inc > v->inc_end) v->inc -= (v->inc - v->inc_end) >> 9;
+            v->att_q15 += m15(32767 - v->att_q15, 655); /* ~2 ms soft attack */
+            v->amp_q24 -= (int32_t)(((int64_t)v->amp_q24 * (int64_t)v->adec_rate_q30) >> 30);
+        }
+        if ((v->amp_q24 >> 9) < 16) v->on = 0;
+    }
+    render_hat_block(&drums[1], n, m15(g_q15, 6554), 19661, 32767);  /* closed: 0.20*g */
+    render_hat_block(&drums[2], n, m15(g_q15, 4588), 32767, 22938);  /* open:   0.14*g */
+}
+
 /* =========================================================================
- * Audio ISR (integer-only stereo Q15 frames)
+ * Audio ISR (integer-only stereo Q15 frames: raw +/-32767, NO << 8!)
  * ========================================================================= */
 static void app_audio(int32_t *out, uint32_t n)
 {
-    uint32_t i, v;
-    int32_t pad_g = (e_par[P_PAD] * 240);
-    int32_t bell_g = (e_par[P_BELLS] * 260);
-    int32_t bass_g = (e_par[P_BASS] * 220);
-    int32_t pulse_g = (e_par[P_PULSE] * 210);
-    int32_t echo_amt = (e_par[P_ECHO] * 240);
-    int32_t rev_amt = (e_par[P_REVERB] * 260);
-    int32_t rev_fb = 16000 + (e_par[P_SIZE] * 145);
-    int32_t bright = 1024 + (e_par[P_BRIGHT] * 120);
-    uint32_t step_len = (uint32_t)((SS_SR * 15u) / (uint32_t)(e_par[P_TEMPO] > 0 ? e_par[P_TEMPO] : 72));
-    uint32_t swing_add = (step_len * (uint32_t)e_par[P_SWING]) / 300u;
-    int32_t hat_cut = 3000 + (e_par[P_HATS] * 260);
-    int32_t glide_shift = 12 - (e_par[P_GLIDE] / 12);
-    uint32_t etime_idx = (uint32_t)((e_par[P_ETIME] >= 0 && e_par[P_ETIME] < 6) ? e_par[P_ETIME] : 3);
-    uint32_t echo_span = (step_len * ETIME_Q16_BEATS[etime_idx]);
-    uint32_t tape_span;
-    if (echo_span < 1024u) echo_span = 1024u;
-    if (echo_span > ECHO_LEN) echo_span = ECHO_LEN;
-    tape_span = echo_span * 3u;
-    if (tape_span > LOOP_LEN_S) tape_span = LOOP_LEN_S;
-    if (glide_shift < 4) glide_shift = 4;
+    while (n > 0u) {
+        uint32_t k = (n > SS_BLK) ? SS_BLK : n;
+        uint32_t j;
+        int32_t rg_q15, eg_q15, er_mix_q15;
 
-    if (e_cmd_regrow) { e_cmd_regrow = 0; engine_regrow(); }
-    if (e_cmd_next) { e_cmd_next = 0; chord_apply(1); drift_acc = 0; }
-
-    /* Infinite tail when frozen */
-    if (e_frozen) rev_fb = 31900;
-
-    for (i = 0; i < n; i++) {
-        int32_t L = 0, R = 0;
-        int32_t bells_sum = 0;
-
-        /* Slow ARC tide + gentle reverb tank modulation LFO */
-        arc_ph += 22u;
-        ui_arc = (int8_t)(sn(arc_ph) >> 8);
-        rev_lfo_ph += 97u;
-
-        /* Transport step clock (with P_SWING on off-sixteenths) */
+        /* Trim block at next sixteenth note or swung drum hit */
         if (e_playing) {
-            uint32_t cur_step = (sixteenth_count & 1u) ? (step_len + swing_add) : step_len;
-            step_acc++;
-            if (step_acc >= cur_step) {
+            uint32_t rem = (step_len > step_acc) ? (step_len - step_acc) : 1u;
+            if (rem < k) k = rem;
+        }
+        for (j = 0; j < SS_NDRUM; j++) {
+            if (drums[j].wait > 0 && (uint32_t)drums[j].wait < k)
+                k = (uint32_t)drums[j].wait;
+        }
+        if (k == 0u) k = 1u;
+
+        control_block(k);
+
+        rg_q15 = m15(m15(rev_send_q15, rev_in_gain_q15), 32768 - m15(8192, arcm_q15));
+        eg_q15 = echo_send_q15;
+        er_mix_q15 = m15(11469, rev_send_q15); /* 0.35 * rev_send */
+
+        for (j = 0; j < k; j++) mixl[j] = mixr[j] = rsend[j] = esend[j] = 0;
+
+        render_pad_block(k);
+        render_bass_block(k);
+        render_bells_block(k);
+        render_drums_block(k);
+
+        for (j = 0; j < k; j++) {
+            int32_t el, er, xl, xr, wl, wr, rin, l, r;
+            int32_t shim = 0;
+            echoes_step(m15(esend[j], eg_q15), &el, &er, &xl, &xr);
+            if (shim_env > 16 && !e_frozen) {
+                shim_ph += (note_inc_tuned(72 + s_par[P_ROOT], s_par[P_TUNE]) * 3u) >> 1;
+                shim = m15(sn(shim_ph), shim_env >> 3);
+                shim_env -= (shim_env >> 10) + 1;
+            }
+            rin = m15(m15(rsend[j], rg_q15) + m15(el + er + xl + xr, er_mix_q15) + shim, 26214);
+            plate_step(rin, &wl, &wr);
+            l = mixl[j] + m15(el, 24576) + m15(xl, 9830) + wl + m15(wl, 9830);
+            r = mixr[j] + m15(er, 24576) + m15(xr, 9830) + wr + m15(wr, 9830);
+            /* Output scaling matching AMB-1 master bus (* 0.65 -> soft_tape -> raw Q15) */
+            out[2u * j]      = soft_tape(m15(l, 21299));
+            out[2u * j + 1u] = soft_tape(m15(r, 21299));
+        }
+
+        /* Advance sixteenth clock & swung drum timers */
+        if (e_playing) {
+            step_acc += k;
+            if (step_acc >= step_len) {
                 step_acc = 0;
                 on_sixteenth();
             }
         }
-
-        /* ---- PAD (4 breathing voices + Voices dual-formant + stereo orbital chorus) ---- */
-        if (e_playing && pad_g > 0) {
-            int32_t pl = 0, pr = 0;
-            int32_t f1_k = 1800 + ((e_par[P_BRIGHT] * 24) + (ui_arc * 6));
-            int32_t f2_k = 6400 + ((e_par[P_BRIGHT] * 48) - (ui_arc * 10));
-            if (f1_k < 800) f1_k = 800;
-            if (f2_k < 2400) f2_k = 2400;
-            for (v = 0; v < (uint32_t)SS_NPAD; v++) {
-                pad_v_t *p = &pads[v];
-                uint32_t detune = 1200u + (v * 350u); /* anti-phase orbital width */
-                int32_t s_l, s_r, env;
-                p->breath_pos++;
-                if (p->breath_pos >= p->breath_len) {
-                    p->breath_pos = 0;
-                    p->breath_len = (4u + (uint32_t)(e_par[P_SWELL] / 14) + v) * SS_SR;
+        for (j = 0; j < SS_NDRUM; j++) {
+            if (drums[j].wait > 0) {
+                drums[j].wait -= (int32_t)k;
+                if (drums[j].wait <= 0) {
+                    drums[j].wait = 0;
+                    drum_fire(j, (int32_t)drums[j].pend_vel << 8);
                 }
-                /* Triangle breath envelope */
-                if (p->breath_pos < (p->breath_len >> 1)) {
-                    env = (int32_t)((p->breath_pos >> 6) * 32767u / ((p->breath_len >> 7) + 1u));
-                } else {
-                    uint32_t rem = p->breath_len - p->breath_pos;
-                    env = (int32_t)((rem >> 6) * 32767u / ((p->breath_len >> 7) + 1u));
-                }
-                if (env > 32767) env = 32767;
-                p->env = env;
-                ui_pad_amp[v] = (uint8_t)(env >> 7);
-
-                p->ph_l += p->inc + detune;
-                p->ph_r += p->inc - detune;
-                if (e_par[P_PADTONE] == 1) {
-                    /* Voices mode: saw excitation through two vowel formant resonators */
-                    int32_t saw_l = (int32_t)(p->ph_l >> 17) - 16384;
-                    int32_t saw_r = (int32_t)(p->ph_r >> 17) - 16384;
-                    p->f1_l += ((saw_l - p->f1_l) * f1_k) >> 15;
-                    p->f1_r += ((saw_r - p->f1_r) * f1_k) >> 15;
-                    p->f2_l += ((saw_l - p->f1_l - p->f2_l) * f2_k) >> 15;
-                    p->f2_r += ((saw_r - p->f1_r - p->f2_r) * f2_k) >> 15;
-                    s_l = (p->f1_l + (p->f2_l >> 1));
-                    s_r = (p->f1_r + (p->f2_r >> 1));
-                } else {
-                    /* Rhodes mode: warm 2-op FM blooming brighter with swell */
-                    int32_t mod;
-                    p->mph += p->inc * 2u;
-                    mod = (sn(p->mph) * 2800) >> 15;
-                    s_l = sn(p->ph_l + (uint32_t)(mod << 14));
-                    s_r = sn(p->ph_r - (uint32_t)(mod << 14));
-                }
-                p->lp_l += ((s_l - p->lp_l) * bright) >> 15;
-                p->lp_r += ((s_r - p->lp_r) * bright) >> 15;
-                pl += m15(p->lp_l, env);
-                pr += m15(p->lp_r, env);
-            }
-            L += m15(pl >> 2, pad_g);
-            R += m15(pr >> 2, pad_g);
-            {
-                uint8_t pk = 0;
-                for (v = 0; v < (uint32_t)SS_NPAD; v++)
-                    if (ui_pad_amp[v] > pk) pk = ui_pad_amp[v];
-                ui_pad_peak = pk;
-            }
-        } else if (i == 0u) {
-            ui_pad_peak = 0;
-        }
-
-        /* ---- BASS (sine + sub, gliding) ---- */
-        if (e_playing && bass_g > 0) {
-            int32_t bs;
-            if (bass_inc < bass_target_inc) bass_inc += ((bass_target_inc - bass_inc) >> glide_shift) + 1u;
-            else if (bass_inc > bass_target_inc) bass_inc -= ((bass_inc - bass_target_inc) >> glide_shift) + 1u;
-            bass_ph += bass_inc;
-            bass_sub_ph += bass_inc >> 1;
-            bass_env += (22000 - bass_env) >> 10;
-            ui_bass_level = (uint8_t)(bass_env >> 7);
-            bs = (sn(bass_ph) + (sn(bass_sub_ph) >> 1)) >> 1;
-            bass_lp += ((bs - bass_lp) * 4096) >> 15;
-            bs = m15(m15(bass_lp, bass_env), bass_g);
-            L += bs;
-            R += bs;
-        } else if (i == 0u) {
-            ui_bass_level = 0;
-        }
-
-        /* ---- BELLS (4 FM voices) ---- */
-        for (v = 0; v < NBELL_V; v++) {
-            bell_v_t *b = &bells[v];
-            if (!b->active) continue;
-            b->cph += b->inc;
-            b->mph += b->minc;
-            {
-                int32_t mod = m15(sn(b->mph), b->menv);
-                int32_t s = m15(sn(b->cph + (uint32_t)(mod << 15)), b->env);
-                s = m15(s, bell_g);
-                bells_sum += s;
-                L += m15(s, 16384 - (b->pan >> 1));
-                R += m15(s, 16384 + (b->pan >> 1));
-            }
-            if ((i & 7u) == 0u) {
-                b->env -= (b->env >> 10) + 1;
-                b->menv -= (b->menv >> 8) + 1;
-                if (b->env < 8) b->active = 0;
             }
         }
 
-        /* ---- PULSE (thump + P_HATS-filtered hats) ---- */
-        if (kick_env > 12) {
-            int32_t ks;
-            kick_ph += kick_inc;
-            ks = m15(m15(sn((uint32_t)kick_ph), kick_env), pulse_g);
-            L += ks;
-            R += ks;
-            kick_inc -= (kick_inc >> 9);
-            if (kick_inc < 2000000) kick_inc = 2000000;
-            kick_env -= (kick_env >> 8) + 2;
-        }
-        if (ch_env > 12 || oh_env > 12) {
-            int32_t nz = (int32_t)(ss_rnd() >> 17) - 16384;
-            int32_t hp = nz - hat_prev;
-            hat_prev = nz;
-            hat_hp = (hat_hp + hp) >> 1;
-            hat_lp += ((hat_hp - hat_lp) * hat_cut) >> 15;
-            if (ch_env > 12) {
-                int32_t h = m15(m15(hat_lp, ch_env), pulse_g);
-                L += h >> 1;
-                R += (h * 3) >> 2;
-                ch_env -= (ch_env >> 6) + 4;
-            }
-            if (oh_env > 12) {
-                int32_t h = m15(m15(hat_lp, oh_env), pulse_g);
-                L += (h * 3) >> 2;
-                R += h >> 1;
-                oh_env -= (oh_env >> 8) + 2;
-            }
-        }
-
-        /* ---- ECHO (tempo-synced P_ETIME + warm soft-clip tape saturation) ---- */
-        {
-            int32_t dry = (L + R) >> 1;
-            int32_t er = echo_buf[echo_pos];
-            int32_t tr = tape_buf[tape_pos];
-            int32_t ew;
-            echo_lp += ((er - echo_lp) * 9000) >> 15;
-            tape_lp += ((tr - tape_lp) * 6500) >> 15;
-            ew = soft_tape(dry + m15(echo_lp, 19000));
-            echo_buf[echo_pos] = (int16_t)sat16(ew);
-            tape_buf[tape_pos] = (int16_t)sat16(soft_tape((dry >> 1) + m15(tape_lp, 20000)));
-            echo_pos++;
-            if (echo_pos >= echo_span) echo_pos = 0;
-            tape_pos++;
-            if (tape_pos >= tape_span) tape_pos = 0;
-            L += m15(echo_lp, echo_amt);
-            R += m15(tape_lp, echo_amt);
-        }
-
-        /* ---- REVERB (input all-pass diffusers + modulated tank + SubSpace shimmer) ---- */
-        {
-            int32_t rin = ((L + R) >> 1);
-            /* Two cascaded input all-pass diffusers (Dattorro plate topology) */
-            int32_t a1d = ap1_buf[ap1_p];
-            int32_t a1x = rin + m15(a1d, 20480);
-            int32_t a1y = a1d - m15(a1x, 20480);
-            int32_t a2d, a2x, a2y;
-            ap1_buf[ap1_p] = (int16_t)sat16(a1x);
-            ap1_p++; if (ap1_p >= AP1_LEN) ap1_p = 0;
-            a2d = ap2_buf[ap2_p];
-            a2x = a1y + m15(a2d, 19660);
-            a2y = a2d - m15(a2x, 19660);
-            ap2_buf[ap2_p] = (int16_t)sat16(a2x);
-            ap2_p++; if (ap2_p >= AP2_LEN) ap2_p = 0;
-
-            /* Gentle LFO modulation offset (±8 samples) on tank A read */
-            {
-                int32_t mod_off = sn(rev_lfo_ph) >> 12;
-                uint32_t ra_rd = (uint32_t)(((int32_t)ra_p + mod_off + (int32_t)REV_A) % (int32_t)REV_A);
-                int32_t da = rev_a[ra_rd], db = rev_b[rb_p], dc = rev_c[rc_p], dd = rev_d[rd_p];
-                int32_t shim = 0;
-                if (shim_env > 64) {
-                    shim_ph += (note_inc(72 + e_par[P_ROOT]) * 3u) >> 1; /* gentle fifth air */
-                    shim = m15(sn(shim_ph), shim_env >> 2);
-                    if ((i & 15u) == 0u) shim_env -= (shim_env >> 10) + 1;
-                }
-                rev_lp_l += ((da + dc - rev_lp_l) * 10000) >> 15;
-                rev_lp_r += ((db + dd - rev_lp_r) * 10000) >> 15;
-                rev_a[ra_p] = (int16_t)sat16(a2y + shim + m15(rev_lp_r, rev_fb));
-                rev_b[rb_p] = (int16_t)sat16(a2y - m15(rev_lp_l, rev_fb));
-                rev_c[rc_p] = (int16_t)sat16(m15(da, 18000) + m15(dc, rev_fb >> 1));
-                rev_d[rd_p] = (int16_t)sat16(m15(db, 18000) + m15(dd, rev_fb >> 1));
-                ra_p = (ra_p + 1u) % REV_A;
-                rb_p = (rb_p + 1u) % REV_B;
-                rc_p = (rc_p + 1u) % REV_C;
-                rd_p = (rd_p + 1u) % REV_D;
-                L += m15(rev_lp_l + (bells_sum >> 2), rev_amt);
-                R += m15(rev_lp_r + (bells_sum >> 2), rev_amt);
-            }
-        }
-
-        out[i * 2u]      = sat16(L) << 8;
-        out[i * 2u + 1u] = sat16(R) << 8;
+        out += 2u * k;
+        n -= k;
     }
 }
 
@@ -1311,7 +2256,29 @@ static uint8_t ui_help = 0;
 static uint32_t ui_btn_down_ms[14];
 static uint32_t ui_sig_hdr = 0;
 static uint32_t ui_sig_knb = 0;
+static uint32_t ui_sig_main = 0;
 static uint32_t ui_frame = 0;
+static uint16_t sky_lut[54];
+static uint16_t water_lut[82];
+static int8_t grad_lut_frozen = -1;
+
+static void ui_update_grad_luts(int frozen)
+{
+    int32_t y, hy = 54;
+    uint16_t sky_a = frozen ? RGB(4, 12, 30) : K_SKY_TOP;
+    uint16_t sky_b = frozen ? RGB(10, 32, 62) : K_SKY_MID;
+    uint16_t sky_c = frozen ? RGB(22, 62, 98) : K_SKY_LOW;
+    if (grad_lut_frozen == (int8_t)frozen) return;
+    grad_lut_frozen = (int8_t)frozen;
+    for (y = 0; y < hy; y++) {
+        sky_lut[y] = (y < 28)
+            ? ss_mix(sky_a, sky_b, (y * 16) / 28)
+            : ss_mix(sky_b, sky_c, ((y - 28) * 16) / (hy - 28));
+    }
+    for (y = 0; y < 82; y++) {
+        water_lut[y] = ss_mix(K_WATER_TOP, K_WATER_BOT, (y * 16) / 82);
+    }
+}
 
 /* Generative pseudo-3D voyage state (main loop domain) */
 #define SS_MAX_OBJS 8
@@ -1558,23 +2525,18 @@ static void draw_main_garden(void)
     int32_t bob_y = (ss_sin8((int32_t)(ui_frame * 11u)) * 2) / 32767;
     int32_t bx = 120 + bank_x;
     int32_t by = 102 + bob_y;
-    uint16_t sky_a = e_frozen ? RGB(4, 12, 30) : K_SKY_TOP;
-    uint16_t sky_b = e_frozen ? RGB(10, 32, 62) : K_SKY_MID;
-    uint16_t sky_c = e_frozen ? RGB(22, 62, 98) : K_SKY_LOW;
     uint16_t grid_c = e_frozen ? K_FROST : K_PAD;
     uint16_t rail_c = e_frozen ? K_ACC : K_BELL;
     uint32_t abs_pool = ((uint32_t)(proj.pool | 1u) << (proj.par[P_ROOT] % 12));
     uint32_t chord_mask = 0;
 
+    ui_update_grad_luts(e_frozen);
     abs_pool = (abs_pool | (abs_pool >> 12)) & 0xFFFu;
     for (i = 0; i < (int)ui_chord_n; i++) chord_mask |= (1u << (ui_chord_pcs[i] % 12));
 
-    /* 1. Deep-space twilight sky gradient */
+    /* 1. Deep-space twilight sky gradient (cached LUT) */
     for (y = 0; y < hy; y++) {
-        uint16_t sc = (y < 28)
-            ? ss_mix(sky_a, sky_b, (y * 16) / 28)
-            : ss_mix(sky_b, sky_c, ((y - 28) * 16) / (hy - 28));
-        cv_rect(0, y, 240, 1, sc);
+        cv_rect(0, y, 240, 1, sky_lut[y]);
     }
 
     /* 2. Radial warp starfield */
@@ -1648,10 +2610,9 @@ static void draw_main_garden(void)
         }
     }
 
-    /* 6. Perspective Synthwave Sea (y = 54..135) */
+    /* 6. Perspective Synthwave Sea (y = 54..135, cached LUT) */
     for (y = hy; y < SS_MAIN_H; y++) {
-        uint16_t wc = ss_mix(K_WATER_TOP, K_WATER_BOT, ((y - hy) * 16) / (SS_MAIN_H - hy));
-        cv_rect(0, y, 240, 1, wc);
+        cv_rect(0, y, 240, 1, water_lut[y - hy]);
     }
     /* Glowing sun reflection shimmer down the center corridor */
     for (y = hy + 1; y < SS_MAIN_H; y += 2) {
@@ -2152,6 +3113,19 @@ static void draw_main_help(uint8_t b)
 
 static void draw_main(void)
 {
+    if (ui_help) {
+        uint32_t h = ss_hash(2166136261u, 0x80000000u | (uint32_t)ui_help);
+        if (h == ui_sig_main) return;
+        ui_sig_main = h;
+    } else if (ui_view == V_SETUP) {
+        uint32_t h = ss_hash(2166136261u, (uint32_t)ui_view | ((uint32_t)proj.pool << 8) | ((uint32_t)ui_dirty << 24));
+        h = ss_hash(h, (uint32_t)(proj.par[P_ROOT] + 64));
+        if (h == ui_sig_main) return;
+        ui_sig_main = h;
+    } else {
+        ui_sig_main = 0;
+    }
+
     cv_begin(240, SS_MAIN_H, K_BG);
     if (ui_help) {
         draw_main_help(ui_help - 1u);
@@ -2427,9 +3401,9 @@ static void app_main(void)
         /* LEDs (honors proj.leds: 0=OFF, 1=ALL, 2=KEYS) */
         ui_update_leds();
 
-        /* Refresh screen at ~15 FPS (65 ms cadence, atomic band blits) */
+        /* Refresh screen at ~10 FPS (100 ms cadence, atomic band blits) */
         if ((int32_t)(fm1_ms - next_draw) >= 0) {
-            next_draw = fm1_ms + 65u;
+            next_draw = fm1_ms + 100u;
             ui_voyage_step();
             ui_draw();
         }

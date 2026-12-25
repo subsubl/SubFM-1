@@ -152,17 +152,23 @@ class SubSpaceTests(unittest.TestCase):
         self.assertGreater(cv_pos, -1, "Missing CV_MAX definition")
         self.assertGreater(inc_pos, cv_pos, "CV_MAX must be defined before #include \"platform.c\"")
 
-        for buf in ("ap1_buf", "ap2_buf", "echo_buf", "tape_buf", "rev_a", "rev_b", "rev_c", "rev_d"):
+        for buf in ("pl_buf", "tape_buf", "plex_buf"):
             self.assertRegex(
                 nc,
                 rf"\b{buf}\[[^\]]+\]\s+SS_POOL\s*;",
                 f"Buffer {buf} missing SS_POOL placement",
             )
+        self.assertIsNone(
+            re.search(r"out\[[^\]]+\]\s*=.*<<\s*8", nc),
+            "app_audio must output raw Q15 (no << 8 shift on out[])",
+        )
 
     def test_compile_dsp_persistence_ui_and_determinism(self):
         driver = r"""
 #include "app.c"
 #include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
 #include <assert.h>
 
 static uint32_t hash_buf(const int32_t *b, uint32_t n) {
@@ -171,13 +177,64 @@ static uint32_t hash_buf(const int32_t *b, uint32_t n) {
     return h;
 }
 
+typedef struct {
+    int32_t peak;
+    int32_t max_diff;
+    int32_t clipped;
+    double rms;
+    double mean;
+} audio_stats_t;
+
+static audio_stats_t run_audio_measure(int blocks, int32_t *prev_l, int32_t *prev_r, int have_prev) {
+    int32_t buf[512];
+    int64_t sum = 0;
+    uint64_t sq_sum = 0;
+    uint64_t total = (uint64_t)blocks * 512u;
+    int32_t peak = 0, max_diff = 0, clipped = 0;
+    int32_t pl = have_prev ? *prev_l : 0;
+    int32_t pr = have_prev ? *prev_r : 0;
+    int b;
+    uint32_t j;
+    audio_stats_t st;
+
+    for (b = 0; b < blocks; b++) {
+        app_audio(buf, 256);
+        for (j = 0; j < 256; j++) {
+            int32_t l = buf[2u * j];
+            int32_t r = buf[2u * j + 1u];
+            int32_t al = l < 0 ? -l : l;
+            int32_t ar = r < 0 ? -r : r;
+            if (al > peak) peak = al;
+            if (ar > peak) peak = ar;
+            if (al >= 32760) clipped++;
+            if (ar >= 32760) clipped++;
+            if (have_prev || b > 0 || j > 0) {
+                int32_t dl = l - pl; if (dl < 0) dl = -dl;
+                int32_t dr = r - pr; if (dr < 0) dr = -dr;
+                if (dl > max_diff) max_diff = dl;
+                if (dr > max_diff) max_diff = dr;
+            }
+            pl = l;
+            pr = r;
+            sum += (int64_t)l + (int64_t)r;
+            sq_sum += (uint64_t)((int64_t)l * l) + (uint64_t)((int64_t)r * r);
+        }
+    }
+    if (prev_l) *prev_l = pl;
+    if (prev_r) *prev_r = pr;
+    st.peak = peak;
+    st.max_diff = max_diff;
+    st.clipped = clipped;
+    st.rms = sqrt((double)sq_sum / (double)total);
+    st.mean = (double)sum / (double)total;
+    return st;
+}
+
 int main(void) {
     int32_t buf[512];
     int i, p, steps[12], pcs[4];
     int has_pylon = 0, has_arch = 0, has_wave = 0;
     char cname[16];
-    uint64_t abs_sum = 0;
-    int32_t peak = 0;
 
     /* 1. All 8 pieces valid within param bounds */
     for (i = 0; i < (int)SS_NPIECES; i++) {
@@ -197,10 +254,12 @@ int main(void) {
     ss_chord_name(pcs, 4, cname);
     assert(cname[0] == 'D' && cname[1] == 'm');
 
-    /* 3. soft_tape bounds & odd symmetry */
+    /* 3. soft_tape unity gain, bounds & odd symmetry */
     assert(soft_tape(0) == 0);
+    assert(soft_tape(8000) > 7800 && soft_tape(8000) <= 8000);
     assert(soft_tape(16000) == -soft_tape(-16000));
     assert(soft_tape(32767) <= 32767 && soft_tape(-32767) >= -32767);
+    assert(soft_tape(60000) == 32767 && soft_tape(-60000) == -32767);
 
     /* 4. Persistence round-trip + corruption refusal */
     proj_defaults();
@@ -215,41 +274,92 @@ int main(void) {
     proj_load();
     assert(proj.piece == 0 && proj.magic == SS_PROJ_MAGIC);
 
-    /* 5. Audio smoke: Rhodes mode (P_PADTONE=0) */
-    proj_defaults();
-    engine_init();
-    for (i = 0; i < 64; i++) {
-        uint32_t j;
-        app_audio(buf, 256);
-        for (j = 0; j < 512; j++) {
-            int32_t v = buf[j] >> 8;
-            if (v < 0) v = -v;
-            if (v > peak) peak = v;
-            abs_sum += (uint64_t)v;
+    /* 5. Raw Q15 audio audit across all 8 pieces (~2s each) */
+    for (i = 0; i < (int)SS_NPIECES; i++) {
+        ss_slot_t s;
+        audio_stats_t st;
+        proj_defaults();
+        piece_recipe(i, &s);
+        proj_take(&s);
+        sync_engine_params();
+        engine_init();
+        st = run_audio_measure(690, 0, 0, 0);
+        printf("PIECE %d (%s): peak=%d rms=%.1f clipped=%d mean=%.1f max_diff=%d\n",
+               i, PIECES[i].name, st.peak, st.rms, st.clipped, st.mean, st.max_diff);
+        fflush(stdout);
+        if (st.clipped != 0) {
+            fprintf(stderr, "FAIL piece %d clipped=%d\n", i, st.clipped);
+            return 2;
         }
+        assert(st.peak >= 600 && st.peak <= 32767);
+        assert(st.rms >= 150.0 && st.rms <= 16000.0);
+        assert(fabs(st.mean) < 400.0);
+        assert(st.max_diff < ((s.par[P_BTONE] >= 80 && s.par[P_BOCT] > 0) ? 22000 : 12000));
     }
-    assert(abs_sum > 0);
-    assert(peak <= 32767);
 
-    /* 6. Audio smoke: Voices dual-formant mode (P_PADTONE=1) */
-    abs_sum = 0;
-    peak = 0;
-    e_par[P_PADTONE] = 1;
-    e_par[P_PAD] = 85;
-    for (i = 0; i < 32; i++) {
-        uint32_t j;
-        app_audio(buf, 256);
-        for (j = 0; j < 512; j++) {
-            int32_t v = buf[j] >> 8;
-            if (v < 0) v = -v;
-            if (v > peak) peak = v;
-            abs_sum += (uint64_t)v;
-        }
+    /* 6. Voices dual-formant mode raw Q15 check */
+    {
+        audio_stats_t st;
+        proj_defaults();
+        proj.par[P_PADTONE] = 1;
+        proj.par[P_PAD] = 85;
+        sync_engine_params();
+        engine_init();
+        st = run_audio_measure(690, 0, 0, 0);
+        printf("VOICES: peak=%d rms=%.1f clipped=%d mean=%.1f max_diff=%d\n",
+               st.peak, st.rms, st.clipped, st.mean, st.max_diff);
+        fflush(stdout);
+        assert(st.clipped == 0);
+        assert(st.peak >= 600 && st.peak <= 32767);
+        assert(st.rms >= 150.0 && st.rms <= 16000.0);
+        assert(fabs(st.mean) < 400.0);
+        assert(st.max_diff < 12000);
     }
-    assert(abs_sum > 0);
-    assert(peak <= 32767);
 
-    /* 7. Determinism check (same state -> non-zero deterministic hash) */
+    /* 7. Pause fade-out test (no step click, lush tape+plate decays toward silence) */
+    {
+        int32_t pl = 0, pr = 0;
+        audio_stats_t pre, fade_head, fade_tail;
+        proj_defaults();
+        engine_init();
+        pre = run_audio_measure(690, &pl, &pr, 0); /* 4s warm-up */
+        e_playing = 0;
+        fade_head = run_audio_measure(172, &pl, &pr, 1); /* first ~1s after pause */
+        (void)run_audio_measure(1032, &pl, &pr, 1);      /* next ~6s tail ring */
+        fade_tail = run_audio_measure(345, &pl, &pr, 1); /* seconds 8-9 after pause */
+        printf("PAUSE: pre_rms=%.1f head_max_diff=%d tail_rms=%.1f clipped=%d\n",
+               pre.rms, fade_head.max_diff, fade_tail.rms, fade_head.clipped + fade_tail.clipped);
+        fflush(stdout);
+        assert(fade_head.clipped == 0 && fade_tail.clipped == 0);
+        assert(fade_head.max_diff < 4000);
+        assert(fade_tail.rms < pre.rms * 0.35);
+    }
+
+    /* 8. Freeze stability test (4s frozen, audible hold, zero clipping, no runaway) */
+    {
+        int32_t pl = 0, pr = 0;
+        audio_stats_t s1, s4;
+        proj_defaults();
+        e_playing = 1;
+        e_frozen = 0;
+        engine_init();
+        (void)run_audio_measure(690, &pl, &pr, 0); /* 4s warm-up */
+        e_frozen = 1;
+        s1 = run_audio_measure(172, &pl, &pr, 1); /* sec 1 */
+        (void)run_audio_measure(345, &pl, &pr, 1); /* sec 2-3 */
+        s4 = run_audio_measure(172, &pl, &pr, 1); /* sec 4 */
+        printf("FREEZE: s1_rms=%.1f s4_rms=%.1f s4_peak=%d clipped=%d\n",
+               s1.rms, s4.rms, s4.peak, s1.clipped + s4.clipped);
+        fflush(stdout);
+        assert(s1.clipped == 0 && s4.clipped == 0);
+        assert(s1.rms >= 300.0 && s4.rms >= 300.0);
+        assert(s4.peak <= 32767);
+        assert(s4.rms <= 18000.0);
+        assert(s4.rms <= s1.rms * 2.5 + 1500.0);
+        e_frozen = 0;
+    }
+
+    /* 9. Determinism check (same state -> non-zero deterministic hash) */
     ss_rng_state = 0x12345678u;
     trigger_bell(0, 0);
     app_audio(buf, 256);
@@ -258,7 +368,7 @@ int main(void) {
         assert(h1 != 0);
     }
 
-    /* 8. Generative voyage objects & stepping */
+    /* 10. Generative voyage objects & stepping */
     ui_voyage_init();
     ui_bell_seq++;
     ui_chord_seq++;
@@ -271,11 +381,12 @@ int main(void) {
     }
     assert(has_pylon && has_arch && has_wave);
 
-    /* 9. All 7 views, frozen mode, and help card render cleanly */
+    /* 11. All 7 views, frozen mode, and help card render cleanly */
     ui_help = 0;
     e_frozen = 0;
     for (i = 0; i < (int)SS_NVIEWS; i++) {
         ui_view = (uint8_t)i;
+        ui_sig_main = 0;
         stub_blit_calls = 0;
         ui_draw();
         assert(stub_blit_calls >= 1);
@@ -288,12 +399,31 @@ int main(void) {
     e_frozen = 0;
 
     ui_help = BTN_ENV + 1;
+    ui_sig_main = 0;
     stub_blit_calls = 0;
     draw_main();
     assert(stub_blit_calls == 1);
+    /* Static help card dirty-hash skips second blit */
+    stub_blit_calls = 0;
+    draw_main();
+    assert(stub_blit_calls == 0);
     ui_help = 0;
 
-    /* 10. Dirty-hash caching for header & knob strip */
+    /* Static Setup view dirty-hash skips second blit */
+    ui_view = V_SETUP;
+    ui_sig_main = 0;
+    stub_blit_calls = 0;
+    draw_main();
+    assert(stub_blit_calls == 1);
+    stub_blit_calls = 0;
+    draw_main();
+    assert(stub_blit_calls == 0);
+    ui_dirty ^= 1;
+    stub_blit_calls = 0;
+    draw_main();
+    assert(stub_blit_calls == 1);
+
+    /* 12. Dirty-hash caching for header & knob strip */
     ui_sig_hdr = 0;
     ui_sig_knb = 0;
     stub_blit_calls = 0;
@@ -331,15 +461,16 @@ int main(void) {
                 [
                     "gcc", "-DSS_HOST_TEST=1", "-Wall", "-Wextra", "-Wno-unused-function", "-Os",
                     "-I", str(dp), "-I", str(APP_C.parent),
-                    str(drv), "-o", str(out),
+                    str(drv), "-lm", "-o", str(out),
                 ],
                 capture_output=True, text=True,
             )
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stderr.strip(), "", f"Unexpected warnings:\n{r.stderr}")
             run = subprocess.run([str(out)], capture_output=True, text=True)
-            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.returncode, 0, f"{run.stdout}\n{run.stderr}")
             self.assertIn("SUBSPACE SUITE OK", run.stdout)
+            print("\n" + run.stdout.strip())
 
 
 if __name__ == "__main__":
