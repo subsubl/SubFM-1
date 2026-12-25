@@ -85,6 +85,15 @@ static void gl_tick(uint32_t tick, uint32_t ofs);   /* defined in the AUDIO PATH
  * strict and device builds compile all of this away entirely. */
 void gl_audprobe_begin(void);
 void gl_audprobe_end(void);
+/* G2 progression-wave witness hooks: MAIN-LOOP logic cost -- panel input,
+ * race supervision, ring consumption (INCLUDING the progression/scoring
+ * consumption points) and the persistence poll -- timed per iteration with
+ * the same idiom. Complements the draw-pass probe (UIPROBE frames): together
+ * they cover every worker the wave added, scoring included, against the
+ * 40 ms floor. Same placement law: prototypes here, definitions at the foot
+ * of the file, zero timing tokens inside the resident closure. */
+void gl_logicprobe_begin(void);
+void gl_logicprobe_end(void);
 #endif
 #include "platform.c"
 #include "kit_clock.h"                              /* tempo, transport, ticks: the kit facility ridden */
@@ -160,7 +169,9 @@ static const int16_t GL_SIN[256] = {
 /* 16x8 boat, 2 bits a pixel, one uint32 a row, first pixel lowest;
  * runtime inks are palette-indirect (the C_* tokens in app.c).
  * GL_SPR_ROWS = the runner; GL_SPR_GHOST_ROWS = the ghost echo boat
- * (G1 race modes: persisted best runs replay as these echoes). */
+ * (G1 race modes: persisted best runs replay as these echoes);
+ * GL_SPR_ROWS_NIGHT = the NIGHT LIVERY unlock (G2 progression:
+ * drawn only while the earned milestone stands). */
 #define GL_SPR_W 16u
 #define GL_SPR_H 8u
 
@@ -183,6 +194,17 @@ static const uint32_t GL_SPR_GHOST_ROWS[GL_SPR_H] = {
     0x0C000030u,
     0x030000C0u,
     0x000AAA00u,
+    0x00000000u,
+};
+
+static const uint32_t GL_SPR_ROWS_NIGHT[GL_SPR_H] = {
+    0x0003C000u,
+    0x0002B000u,
+    0x0002AC00u,
+    0x003E5700u,
+    0x00F955F0u,
+    0x0035555Cu,
+    0x0002AAA0u,
     0x00000000u,
 };
 /* ===== GL-SPRITE END ===== */
@@ -227,6 +249,65 @@ static const uint32_t GL_SPR_GHOST_ROWS[GL_SPR_H] = {
 #define GL_SCORE_HI       999u    /* allow-list ceiling for a stored score    */
 #define GL_GHOST_SLOTS    2u      /* ghost boats kept: BEST + most recent     */
 #define GL_BANNER_MS      2500u   /* finish banner deadline (presentation)    */
+/* ---- progression & scoring (G2 wave): session telemetry + derived gear ----
+ * MASTERPLAN AXIS-A G2. Everything here is MAIN-LOOP DOMAIN over the fusion
+ * core, exactly like the race modes: the audio ISR is untouched, no new
+ * AG_RESIDENT symbol, and every counter CONSUMES the already-computed beat
+ * quantities (density d, the shared law's step) WITHOUT feeding anything back
+ * into the tick-domain streams -- the binding regression law (ghost-replay
+ * determinism witnesses [5]/[6]) holds BY CONSTRUCTION, not by hope.
+ *
+ * SESSION STATS (RAM-only by the established doctrine: "a saved session
+ * restores the SETUP, never the crossing" -- the LOG page telemetry obeys the
+ * same rhythm as laps/beats: fresh crossing on every power-on and every dock,
+ * reset at HOME alongside gl_beats/gl_laps):
+ *   gl_stat_dist   wake cells crossed this session (saturating at the
+ *                  display-bound GL_STAT_DIST_MAX, so the readout can never
+ *                  overrun its box)
+ *   gl_combo       current chain of consecutive busy beats; gl_combo_best the
+ *                  session's longest. DENSITY-WEIGHTED: a busy beat (d >=
+ *                  GL_BUSY_ON) adds one link, a WHITWATER beat (d >=
+ *                  GL_RUSH_ON) adds one MORE (the chained squeeze is worth
+ *                  double) -- saturated at GL_COMBO_CAP. A flat beat breaks
+ *                  the chain. O(1) per beat, integer only.
+ *   gl_stat_races  race finishes this session (saturating byte)
+ *   gl_stat_delta  last finish's delta vs the STANDING best (signed; the
+ *                  first-ever finish stores its score as the delta over
+ *                  nothing, flagged gl_stat_first for honest display)
+ *
+ * RECORDS BOARD (the storage-stance heart of this wave): the board is a
+ * READ-VIEW over the ALREADY-PERSISTED ghost records (schema v2 slots:
+ * best score + signature ride flash through the existing silence-gated
+ * chain). NO new persistence was added -- schema v2 stays FROZEN at 54 B
+ * (suite-enforced), and the v3 extension this wave did NOT take is sketched
+ * in TECHNICAL.md section 17 for a future schema-owning wave. Session stats
+ * stay RAM-only; the records that matter (best runs) already persist.
+ *
+ * MILESTONE UNLOCKS (simple + honest economy, no dark patterns): gear is
+ * DERIVED, never stored -- gl_gear_bits() is a PURE function of the standing
+ * persisted best (gl_gh_score[0], gated on gl_gh_steps[0]), so earned gear
+ * survives power-offs FOR FREE (the record it hangs off is what flash
+ * already keeps) and a refused/corrupt record simply yields gear 0/2 (the
+ * refusal culture extends to rewards: defaults stand). Thresholds sit under
+ * the PROVABLE score ceiling (the app suite recomputes it from the pattern
+ * tables: a perfect clean regatta = GL_RACE_BEATS * 2 = 32; whitewater
+ * trades +1 cell for -2 points, so restraint is optimal and 32 is the max):
+ *   bit0 GOLD WAKE     best >= GL_UNLOCK_WAKE  (the earned wake-trail ink)
+ *   bit1 NIGHT LIVERY  best >= GL_UNLOCK_LIVERY (the perfect-four-bars
+ *                       certificate: the alternate boat sprite table, drawn
+ *                       within the gen_sprite marker discipline)
+ * Both are VISUAL only: palette-indirect inks + the authored sprite table,
+ * zero audio-path contact, zero golden-audio impact (the G2 wave leaves the
+ * committed render phrase byte-identical -- witnessed). Grain-colour-family
+ * unlocks were deliberately NOT shipped: the RAM-honesty precedent excludes
+ * wider noise-state families, and an unlocked TEXTURE would touch the
+ * resident closure + the headroom proofs for a taste the visuals already
+ * carry (documented exclusion, TECHNICAL.md section 17). */
+#define GL_STAT_DIST_MAX  99999u  /* session-distance saturation (5 digits)  */
+#define GL_COMBO_CAP      999u    /* chain saturation (3-digit readouts)     */
+#define GL_UNLOCK_WAKE    20u     /* GOLD WAKE: standing best at/above       */
+#define GL_UNLOCK_LIVERY  32u     /* NIGHT LIVERY: the perfect four bars     */
+#define GL_PAGE_N         3u      /* SEL HUD pages: meter / log / about      */
 /* ---- modulation (S1 sound wave): the shared LFO ----------------------------
  * ONE tick-domain LFO phase accumulator drives TWO destinations (design +
  * justification: TECHNICAL.md section 15.3): lead-lane VIBRATO -- phase
@@ -389,6 +470,17 @@ static const uint8_t GL_DRIFT_TAB[GL_DRIFT_TAB_SZ] = { 2, 2, 4, 2 };
 #define GLC_GHOST_HULL RGB(148u, 168u, 190u)
 #define GLC_GHOST_DECK RGB(110u, 132u, 158u)
 #define GLC_GHOST_SAIL RGB(196u, 210u, 224u)
+/* G2 earned-gear inks (milestone unlocks; the same palette-indirect family --
+ * a skin wave swaps VALUES here, never code). GOLD WAKE tints the freshest
+ * foam cells of the wake trail; NIGHT LIVERY re-inks the runner sprite table
+ * (GL_SPR_ROWS_NIGHT, authored in scripts/gen_sprite.py) in midnight indigo
+ * hull + amber cabin strip + pale sail, so the earned boat reads as a
+ * different boat at a glance. Both are derived from the standing persisted
+ * best (gl_gear_bits) -- gear is never stored, it hangs off the record. */
+#define GLC_WAKE_GOLD   RGB(255u, 206u,  84u)
+#define GLC_NIGHT_HULL  RGB( 40u,  46u,  72u)
+#define GLC_NIGHT_DECK  RGB(255u, 176u,  64u)
+#define GLC_NIGHT_SAIL  RGB(216u, 226u, 246u)
 #define GLC_PYLON     RGB(196u, 60u, 52u)
 #define GLC_TEXT      RGB(238u, 242u, 246u)
 #define GLC_DIM       RGB(120u, 138u, 156u)
@@ -550,18 +642,37 @@ static uint16_t gl_gx_cell[GL_GHOST_SLOTS];
 static uint16_t gl_gx_x16[GL_GHOST_SLOTS];
 static uint8_t gl_gx_live[GL_GHOST_SLOTS];
 
+/* ---- progression state (G2 wave; main-loop domain, RAM-only) --------------
+ * Session telemetry consumed from the beat quantities the fusion core already
+ * computes (see the tunables block above for the full design note). Every
+ * field here is derived-from-consumed-buckets or presentation; NONE of it
+ * feeds back into the ring, the recorder streams or the ghost arithmetic --
+ * the binding regression law holds by construction. Reset rhythm: power-on
+ * (static initialisers ARE the defaults) and every HOME dock (alongside
+ * gl_beats/gl_laps), so the LOG page always tells the truth about THIS
+ * crossing. gl_stat_delta is a plain int16_t (the mission's signed-delta
+ * readout; magnitude bounded by GL_SCORE_HI so no wrap is possible);
+ * gl_stat_first flags "the standing best did not exist before this finish"
+ * so the readout never claims a delta over nothing. */
+static uint32_t gl_stat_dist;                        /* wake cells crossed    */
+static uint16_t gl_combo;                            /* current busy chain    */
+static uint16_t gl_combo_best;                       /* session's longest     */
+static uint8_t  gl_stat_races;                       /* finishes this session */
+static int16_t  gl_stat_delta;                       /* last vs standing best */
+static uint8_t  gl_stat_first;                       /* delta-over-nothing    */
+
 /* ---- CTRL-MAP BEGIN (machine-readable; the app suite parses this block) ----
  * Every physical surface gets a real job or an explicit documented why-not
  * (owner's all-surface law). Format: SURFACE: job | unused: reason
  * BTN_OCT_DOWN: lead octave down (biased shift, clamped to the note window)
  * BTN_OCT_UP: lead octave up (biased shift, clamped to the note window)
  * BTN_FX: spray/wake effects toggle
- * BTN_SEL: HUD page cycle (meter / about)
+ * BTN_SEL: HUD page cycle -- GREW from two to three pages in the G2 progression wave: activity meter -> CROSSING LOG (session telemetry: distance crossed, beats, density-weighted chain + session top, race count + personal-best delta; plus the records-board headline -- the standing persisted best with its pattern context -- and the two earned-gear lamps) -> about. Turn cycles forward; every page stays reachable (all-surface law: the SEL job EXTENDED, no new button grab)
  * BTN_ENV: held = lead lane sustains (release ramp extended while held)
  * BTN_LFO: modulation engage (S1 sound wave -- dead-button arc #2 earned): tap toggles the shared LFO; lead-lane vibrato (phase modulation, ~+-53 cents, depth proportional to pitch) + master tremolo (downward-only soft pulse); rate follows KNOB 1 tempo at two cycles per beat; HUD lamp shows the engaged state; runtime-only this wave -- engagement deliberately does NOT join the saved session (schema-v3 deferral rationale: TECHNICAL.md section 15.3)
  * BTN_EDIT: unused: there is no editor in the POC; pattern selection lives on KNOB 3
  * BTN_GLO: tap tempo (kit clock_tap; the tapped tempo joins the saved session)
- * BTN_HOME: stop the transport and bring the boat back to the dock; docking arms an automatic session save WHEN SOMETHING CHANGED (gates still rule the write); docking also ENDS any race in progress -- an unfinished run is never stored
+ * BTN_HOME: stop the transport and bring the boat back to the dock; docking arms an automatic session save WHEN SOMETHING CHANGED (gates still rule the write); docking also ENDS any race in progress -- an unfinished run is never stored; since the G2 progression wave the session log (distance/beats/chain/race counters) DOCKS with the boat -- fresh crossing telemetry every power-on and every dock, while the persisted records and derived gear stand (they are records, not crossing state)
  * BTN_SAVE: save the session -- arms a commit that lands at the next silence window; the SAVE lamp glows while queued and pulses ONLY when the record truly landed (GL-PERSIST block, TECHNICAL.md section 10)
  * BTN_ARP: unused: arpeggiator surfaces belong to a synth engine, not to the coupled-minimum proof
  * BTN_SEQ: unused: no sequencer editing in the POC; the three patterns are const tables
@@ -1512,6 +1623,87 @@ static char *gl_put_u(char *p, uint32_t v)
     *p = 0;
     return p;
 }
+static char *gl_put_i(char *p, int32_t v)
+{   /* G2: signed readouts (the personal-best delta). Magnitude bounded by
+     * GL_SCORE_HI, so the negation can never wrap; '-' only, house style. */
+    if (v < 0) { *p++ = '-'; v = -v; }
+    return gl_put_u(p, (uint32_t)v);
+}
+
+/* ================== PROGRESSION & SCORING (G2 wave) =========================
+ * Session telemetry, the records board and the milestone gear. Everything
+ * here is MAIN-LOOP DOMAIN: the counters CONSUME the beat quantities the
+ * fusion core already computes (density d, the shared law's step) and never
+ * write anything the ring, the recorder streams or the ghost arithmetic read
+ * -- the binding regression law (ghost-replay determinism, witnesses [5]/[6])
+ * holds BY CONSTRUCTION. Full design note: the tunables block above and
+ * TECHNICAL.md section 17.
+ *
+ * STORAGE STANCE (decided + documented BEFORE implementing, per the wave
+ * contract): schema v2 stays FROZEN at 54 bytes. The records board is a
+ * READ-VIEW over the ALREADY-persisted ghost slots; session stats stay
+ * RAM-only by the established doctrine ("a saved session restores the SETUP,
+ * never the crossing"); milestone gear is DERIVED from the persisted best --
+ * durable across power-offs for free, because the record it hangs off is
+ * what flash already keeps. The schema-v3 extension this wave deliberately
+ * did NOT take is sketched in TECHNICAL.md section 17 for a future
+ * schema-owning wave. Enforced structurally by the app suite (no progression
+ * token enters the GL-PERSIST block; GL_SESS_LEN2 stays 54). */
+
+static uint8_t gl_gear_bits(void)
+{   /* DERIVED gear, never stored: a PURE function of the standing persisted
+     * best record (slot 0). Refusal culture extends to rewards -- a v1-era
+     * record (ghosts empty) or a refused/corrupt image yields gear 0/2,
+     * compiled defaults standing. O(1): two compares, no tables. */
+    uint8_t g = 0;
+    if (gl_gh_steps[0]) {                          /* a best run stands at all */
+        if (gl_gh_score[0] >= GL_UNLOCK_WAKE)   g |= 1u;   /* GOLD WAKE    */
+        if (gl_gh_score[0] >= GL_UNLOCK_LIVERY) g |= 2u;   /* NIGHT LIVERY */
+    }
+    return g;
+}
+
+static void gl_stats_beat(uint16_t d, uint16_t step)
+{   /* ONE consumption point per booked beat, BOTH advance paths (the ordinary
+     * coupled advance AND the regatta law) -- same quantities, same weights:
+     * distance saturates at the display bound; the chain is DENSITY-WEIGHTED
+     * (a busy beat d >= GL_BUSY_ON adds one link; a WHITWATER beat
+     * d >= GL_RUSH_ON adds one MORE -- the chained squeeze is worth double);
+     * a flat beat breaks the chain. Saturating, O(1), integer only. The step
+     * passed in is the ONE the advance actually took, so the log can never
+     * disagree with the water. */
+    uint32_t nd = gl_stat_dist + step;
+    gl_stat_dist = (nd > GL_STAT_DIST_MAX) ? GL_STAT_DIST_MAX : nd;
+    if (d >= GL_BUSY_ON) {
+        uint32_t nc = (uint32_t)gl_combo + 1u + ((d >= GL_RUSH_ON) ? 1u : 0u);
+        gl_combo = (nc > GL_COMBO_CAP) ? (uint16_t)GL_COMBO_CAP : (uint16_t)nc;
+        if (gl_combo > gl_combo_best) gl_combo_best = gl_combo;
+    } else {
+        gl_combo = 0;
+    }
+#ifdef GLISER_DBG
+    /* witness leg: one line per consumed beat, carrying the EXACT quantities
+     * the law saw -- the probe driver recomputes the whole distance/chain
+     * trajectory from these pairs in python and requires a match (behavioural
+     * mirror of the weighting/saturation laws, not a paste of the C). */
+    fprintf(stderr, "DBG PROG beat d=%u step=%u dist=%u chain=%u top=%u\n",
+            (unsigned)d, (unsigned)step, (unsigned)gl_stat_dist,
+            (unsigned)gl_combo, (unsigned)gl_combo_best);
+#endif
+}
+
+static void gl_stats_dock(void)
+{   /* the dock rhythm: session telemetry follows the crossing (HOME resets
+     * gl_beats/gl_laps today; the G2 counters join them). RECORDS never dock
+     * -- the persisted best, its ghost and the derived gear stand forever
+     * (they are records, not crossing state; same doctrine as G1's voids). */
+    gl_stat_dist = 0;
+    gl_combo = 0;
+    gl_combo_best = 0;
+    gl_stat_races = 0;
+    gl_stat_delta = 0;
+    gl_stat_first = 0;
+}
 
 /* ======================= THE REGATTA LAW (G1 race modes) ====================
  * Everything below is MAIN-LOOP DOMAIN: derived from consumed buckets on the
@@ -1625,9 +1817,19 @@ static void gl_race_finish(void)
      * improvement (ties keep the earlier run -- deterministic). Any landing
      * arms the EXISTING silence-gated save chain (gl_mark_sess + gl_sess_req):
      * one writer, one gate chain, ZERO new erase paths -- a save that does not
-     * land confirms nothing; the RAM record stands either way. */
+     * land confirms nothing; the RAM record stands either way.
+     * G2 additions (consumption-only, AFTER the record logic above): the
+     * session's race counter ticks, and the personal-best delta is measured
+     * against the STANDING best captured BEFORE this finish's commits move
+     * it (no prior best => gl_stat_first, and the delta reads as the score
+     * itself rather than a fictional comparison over nothing). */
     uint16_t score, pen;
     uint8_t recorded = gl_rec_valid;
+    uint8_t had_best = (uint8_t)(gl_gh_steps[0] != 0u);      /* BEFORE commits */
+    uint16_t prev_best = gl_gh_score[0];                     /* standing best  */
+#ifdef GLISER_DBG
+    uint8_t gear_before = gl_gear_bits();                    /* derived gear   */
+#endif
     gl_race_st = GL_RS_DONE;
     gl_race_arm = 0;                           /* one tap = one attempt */
     gl_banner_best = 0u;                       /* fresh banner each finish   */
@@ -1646,6 +1848,20 @@ static void gl_race_finish(void)
         gl_mark_sess();                        /* the record changed: dirty  */
         gl_sess_req = 1;                       /* the gated chain carries it */
         gl_sess_fails = 0;
+        /* G2: a COMPLETE finish counts toward the session log. An unfinished
+         * or unaired record never reaches here as stored, so the counter and
+         * the delta ride the same completeness rule as the ghosts themselves. */
+        if (gl_stat_races < 255u) gl_stat_races++;
+        gl_stat_first = had_best ? 0u : 1u;
+        gl_stat_delta = (int16_t)((int32_t)score
+                                  - (had_best ? (int32_t)prev_best : 0));
+#ifdef GLISER_DBG
+        fprintf(stderr, "DBG PROG fin score=%u prev=%u had=%u first=%u delta=%d races=%u gear=%u>%u\n",
+                (unsigned)score, (unsigned)prev_best, (unsigned)had_best,
+                (unsigned)gl_stat_first, (int)gl_stat_delta,
+                (unsigned)gl_stat_races, (unsigned)gear_before,
+                (unsigned)gl_gear_bits());
+#endif
     }
     gl_rec_valid = 0;
 #ifdef GLISER_DBG
@@ -1686,6 +1902,11 @@ static void gl_race_beat(uint16_t beat_on)
                                                  * leak across beats would feed
                                                  * the law ever-growing density) */
     step = gl_race_step(d, &chop);
+    /* G2 consumption point: the raced beat feeds the session telemetry with
+     * the SAME quantities the law just computed (density d, the step taken).
+     * Read-only w.r.t. everything above -- the recorder stream was already
+     * booked, the ghost echoes are unaffected, the ring is untouched. */
+    gl_stats_beat(d, step);
     gl_race_dist = (uint16_t)(gl_race_dist + step);
     if (chop) {
         gl_race_chops++;
@@ -1778,13 +1999,19 @@ static void gl_draw_sea(uint32_t phase_ms)
         cv_rect(px, 40u, 3u, 14u, GLC_WOOD_DK);
         cv_rect(px - 1u, 38u, 5u, 3u, pc);
     }
-    /* wake foam trail: recent cells, fading with age */
+    /* wake foam trail: recent cells, fading with age. G2: the GOLD WAKE
+     * milestone (derived gear bit0) tints the freshest cells -- palette-
+     * indirect ink swap, same bounded rect count as always. */
+    uint8_t gear = gl_gear_bits();                  /* O(1), derived, main loop */
     if (gl_fx_on) {
         for (i = 0; i < GL_WAKE_N; i++) {
             uint8_t c = gl_wake[(gl_wake_i + 1u + i) % GL_WAKE_N];
             if (c == 0xFFu) continue;
             uint32_t wx = (uint32_t)c * 16u + 2u;
-            cv_rect(wx, 52u + (i & 1u), 10u - i, 2u, (i < 2u) ? GLC_FOAM : GLC_SEA_HI);
+            uint16_t fresh_ink = (i < 2u)
+                             ? ((gear & 1u) ? GLC_WAKE_GOLD : GLC_FOAM)
+                             : GLC_SEA_HI;
+            cv_rect(wx, 52u + (i & 1u), 10u - i, 2u, fresh_ink);
         }
     }
     /* ghost echo boats (G1): persisted best runs replayed through the same
@@ -1809,16 +2036,29 @@ static void gl_draw_sea(uint32_t phase_ms)
             }
         }
     }
-    /* the boat: packed sprite rows, palette-indirect inks, eased x position */
+    /* the boat: packed sprite rows, palette-indirect inks, eased x position.
+     * G2: the NIGHT LIVERY milestone (derived gear bit1) swaps the authored
+     * sprite TABLE (GL_SPR_ROWS_NIGHT, gen_sprite marker discipline) and the
+     * ink triple -- same 16x8 bounded pixel loop, same op count, different
+     * art: the earned boat reads as a different boat at a glance. bx/by stay
+     * at function scope: the spray burst below rides the same coordinates. */
+    const uint32_t *spr_rows = (gear & 2u) ? GL_SPR_ROWS_NIGHT : GL_SPR_ROWS;
     uint32_t bx = gl_cell_x16 >> 4;                 /* 1/16 px -> px */
     if (bx > 239u - GL_SPR_W) bx = 239u - GL_SPR_W;
     uint32_t by = 44u;
     for (y = 0; y < GL_SPR_H; y++) {
-        uint32_t row = GL_SPR_ROWS[y];
+        uint32_t row = spr_rows[y];
         for (x = 0; x < GL_SPR_W; x++) {
             uint32_t ink = (row >> (2u * x)) & 3u;
             if (!ink) continue;
-            uint16_t c = (ink == 1u) ? GLC_HULL : (ink == 2u) ? GLC_DECK : GLC_SAIL;
+            uint16_t c;
+            if (gear & 2u) {
+                c = (ink == 1u) ? GLC_NIGHT_HULL
+                  : (ink == 2u) ? GLC_NIGHT_DECK : GLC_NIGHT_SAIL;
+            } else {
+                c = (ink == 1u) ? GLC_HULL
+                  : (ink == 2u) ? GLC_DECK : GLC_SAIL;
+            }
             cv_pset((int32_t)bx + (int32_t)x, (int32_t)by + (int32_t)y, c);
         }
     }
@@ -1997,6 +2237,71 @@ static void gl_draw_about(void)
     draw_text_box(8, 231, 224, &FONT_S, "v0.1 POC -- drafts only", GLC_DIM, 0);
 }
 
+/* ---- the CROSSING LOG page (G2 progression wave; SEL page 1 of 3) ---------
+ * Pure telemetry in the musician's register (law #8: zero system-wait wording
+ * anywhere on this page -- every readout is a number about the water, the
+ * music or the record). Four bounded rows, same geometry discipline as the
+ * other pages (worst-case string widths checked against the FONT_S budget the
+ * existing 25-char rows already prove -- see TECHNICAL.md section 17):
+ *   DIST <cells>  BEATS <n>   -- this crossing so far (resets at the dock,
+ *                                like laps and beats: the log tells the truth
+ *                                about THIS crossing)
+ *   CHAIN x<n>  TOP x<m>  [..]-- the density-weighted streak running now and
+ *                                the session's longest (a whitewater beat is
+ *                                worth two links) + the two earned-gear lamps
+ *                                at the right margin (gold = GOLD WAKE, amber
+ *                                = NIGHT LIVERY; both lit ONLY while the
+ *                                standing persisted best earns them)
+ *   RUNS <n>  PB <d>          -- finished races and the personal-best delta
+ *                                of the last one ("FIRST" when no record
+ *                                stood before it; "--" before the first race)
+ *   BEST <score>  <PATTERN>   -- the RECORDS BOARD headline: the standing
+ *                                persisted best with its pattern context (a
+ *                                READ-VIEW over the ghost slot -- schema v2
+ *                                stays frozen at 54 B; nothing new is stored),
+ *                                or "NO RUNS YET" before the first finish
+ * Governor-safe: four fixed text boxes + two fixed 8x8 fills, no history-
+ * dependent trip counts (witness 11 re-measures the draw pass with this page
+ * live). */
+static void gl_draw_log(void)
+{
+    lcd_fill(0, 192, 240, 48, GLC_BG);
+    char buf[40], *q;
+    uint8_t gear = gl_gear_bits();
+    /* row 1: session crossing telemetry */
+    q = gl_put(buf, "DIST "); q = gl_put_u(q, gl_stat_dist);
+    q = gl_put(q, "  BEATS "); q = gl_put_u(q, gl_beats);
+    draw_text_box(8, 196, 224, &FONT_S, buf, GLC_TEXT, 0);
+    /* row 2: density-weighted chains + the earned-gear lamps */
+    q = gl_put(buf, "CHAIN x"); q = gl_put_u(q, gl_combo);
+    q = gl_put(q, "  TOP x"); q = gl_put_u(q, gl_combo_best);
+    draw_text_box(8, 208, 180, &FONT_S, buf, GLC_TEXT, 0);
+    lcd_fill(196, 208, 8, 8, (gear & 1u) ? GLC_WAKE_GOLD  : GLC_LAMP_OFF);
+    lcd_fill(210, 208, 8, 8, (gear & 2u) ? GLC_NIGHT_DECK : GLC_LAMP_OFF);
+    /* row 3: race log + personal-best delta (signed; honest placeholders) */
+    q = gl_put(buf, "RUNS "); q = gl_put_u(q, gl_stat_races);
+    q = gl_put(q, "  PB ");
+    if (!gl_stat_races)     q = gl_put(q, "--");
+    else if (gl_stat_first) q = gl_put(q, "FIRST");
+    else                    q = gl_put_i(q, gl_stat_delta);
+    draw_text_box(8, 220, 224, &FONT_S, buf, GLC_FOAM, 0);
+    /* row 4: records-board headline (full width: the pattern names are the
+     * long pole -- "BEST 999  OPEN WATER" stays inside the proven 25-char
+     * budget of the existing status rows). Defensive pattern clamp: the
+     * loader allow-list guarantees 0..GL_PAT_HI, but a read out of
+     * GL_PAT_NAMES must stay impossible BY CONSTRUCTION too (gl_pat_on
+     * culture). Empty state renders dim: an empty board should not shout. */
+    if (gl_gh_steps[0]) {
+        uint8_t bp = gl_gh_pat[0];
+        if (bp > GL_PAT_HI) bp = 0;
+        q = gl_put(buf, "BEST "); q = gl_put_u(q, gl_gh_score[0]);
+        q = gl_put(q, "  "); q = gl_put(q, GL_PAT_NAMES[bp]);
+        draw_text_box(8, 231, 224, &FONT_S, buf, GLC_LAMP_ON, 0);
+    } else {
+        draw_text_box(8, 231, 224, &FONT_S, "NO RUNS YET", GLC_DIM, 0);
+    }
+}
+
 /* ---- the governed draw pass (R1 frame governor) ----------------------------
  * Dirty flags + a millisecond floor between field redraws + bounded ops. Under
  * GLISER_UI_PROBE (host-measurement builds only, scripts/probe_gliser.py) the
@@ -2018,7 +2323,12 @@ static void gl_draw_body(void)
         gl_dirty_field = 0;
     }
     if (gl_dirty_hud) {
-        if (gl_hud_page) gl_draw_about(); else gl_draw_hud();
+        /* G2: three governed pages on the SEL cycle -- 0: activity meter,
+         * 1: crossing log (session telemetry + records board), 2: about.
+         * Dispatch is a fixed two-compare ladder: bounded, governor-safe. */
+        if (gl_hud_page == 1u)     gl_draw_log();
+        else if (gl_hud_page == 2u) gl_draw_about();
+        else                        gl_draw_hud();
         gl_dirty_hud = 0;
     }
 }
@@ -2161,9 +2471,19 @@ static void gl_panel(void)
     if (pressed & (1u << BTN_HOME)) {
         clock_stop();
         gl_race_void();                            /* docking ends any race (never stored) */
+#ifdef GLISER_DBG
+        /* traced BEFORE any reset so the witness sees the session as it stood
+         * at the dock (stats and beats included -- gl_stats_dock below is the
+         * only place they move afterwards) */
+        fprintf(stderr, "DBG PROG dock dist=%u beat=%lu chain=%u top=%u races=%u\n",
+                (unsigned)gl_stat_dist, (unsigned long)gl_beats,
+                (unsigned)gl_combo, (unsigned)gl_combo_best,
+                (unsigned)gl_stat_races);
+#endif
         gl_cell = 0; gl_cell_x16 = 0; gl_laps = 0; gl_beats = 0;
         gl_wake_i = 0;
         for (uint32_t i = 0; i < GL_WAKE_N; i++) gl_wake[i] = 0xFF;
+        gl_stats_dock();                           /* G2: the session log docks with the boat */
         gl_mark_field(); gl_mark_hud();
         /* secondary trigger (TECHNICAL.md section 10): docking is the natural
          * end of a session, so arm an automatic save WHEN SOMETHING CHANGED.
@@ -2184,7 +2504,13 @@ static void gl_panel(void)
         gl_mod_on ^= 1u;
         gl_mark_hud();                             /* the lamp shows the state */
     }
-    if (pressed & (1u << BTN_SEL)) { gl_hud_page = (uint8_t)(gl_hud_page ^ 1u); gl_mark_hud(); }
+    if (pressed & (1u << BTN_SEL)) {
+        /* G2: the page cycle GREW from two to three (meter / crossing log /
+         * about) -- the mission's sanctioned extension of the SEL job rather
+         * than a new button grab. Every page stays reachable in two taps. */
+        gl_hud_page = (uint8_t)((gl_hud_page + 1u) % GL_PAGE_N);
+        gl_mark_hud();
+    }
     if (pressed & (1u << BTN_OCT_DOWN) && gl_oct_shift > 0u) { gl_oct_shift--; gl_mark_sess(); }
     if (pressed & (1u << BTN_OCT_UP) && gl_oct_shift < (uint8_t)GL_OCT_HI) { gl_oct_shift++; gl_mark_sess(); }
     if (pressed & (1u << BTN_SAVE)) {
@@ -2258,6 +2584,11 @@ static void gl_apply(const glq_bucket_t *b)
         } else {
             /* the coupled advance: ONE cell per beat, PLUS one when the music was busy */
             uint16_t step = (uint16_t)(1u + gl_busy);
+            /* G2 consumption point (ordinary crossing): same quantities as the
+             * race path -- the beat's raw event total (beat_on) and the step
+             * the boat actually took. Density-weighted chain + saturating
+             * distance; nothing downstream reads these counters back. */
+            gl_stats_beat(beat_on, step);
             uint16_t nc = (uint16_t)(gl_cell + step);
             if (nc >= GL_CELLS) {
                 nc = 0;
@@ -2328,6 +2659,12 @@ static void gl_boot(void)
     gl_persist_boot();                              /* FIRST: a valid record overwrites the
                                                      * compiled defaults before anything paints;
                                                      * any refusal leaves them standing */
+#ifdef GLISER_DBG
+    fprintf(stderr, "DBG PROG boot best=%u steps=%u pat=%u mute=%u gear=%u\n",
+            (unsigned)gl_gh_score[0], (unsigned)gl_gh_steps[0],
+            (unsigned)gl_gh_pat[0], (unsigned)gl_gh_mute[0],
+            (unsigned)gl_gear_bits());
+#endif
     lcd_fill(0, 0, 240, 240, GLC_BG);
     gl_paint_sky();
     lcd_fill(0, 96, 240, 64, GLC_SEA_DEEP);
@@ -2344,6 +2681,11 @@ static void app_main(void)
         platform_poll();                            /* watchdog, USB, MASTER: the cadence law */
         clock_poll();                               /* a master that went quiet gives the tempo back */
         gl_idle_ok = 0;
+#if defined(GLISER_UI_PROBE)
+        gl_logicprobe_begin();                      /* G2: time the logic pass (input +
+                                                     * race supervision + consumption incl.
+                                                     * scoring + persistence poll) per iteration */
+#endif
         gl_panel();
         gl_race_poll();                             /* race entry/abort supervision (between
                                                      panel and consume: a pattern or transport
@@ -2351,6 +2693,9 @@ static void app_main(void)
         gl_consume();
         gl_persist_poll();                          /* session persistence: gates + commit + LED
                                                      * confirm deadline (main-loop domain only) */
+#if defined(GLISER_UI_PROBE)
+        gl_logicprobe_end();
+#endif
         gl_idle_ok = 1;                             /* MIDI may be serviced during our DMA */
         gl_draw();
         gl_idle_ok = 0;
@@ -2417,5 +2762,37 @@ __attribute__((destructor)) static void gl_audprobe_summary(void)
         fprintf(stderr, "GLISER AUDPROBE SUMMARY blocks=%llu max_us=%u mean_us=%u\n",
                 (unsigned long long)gl_aud_n, gl_aud_max_us,
                 (uint32_t)(gl_aud_sum_us / gl_aud_n));
+}
+/* G2 progression-wave witness hooks: MAIN-LOOP logic cost -- panel input,
+ * race supervision, ring consumption (scoring/stat consumption points inside)
+ * and the persistence poll -- per iteration, same CLOCK_MONOTONIC idiom as
+ * the other two probes. Definitions live OUTSIDE the AUDIO-PATH marker region
+ * like their siblings: the resident closure carries no timing tokens (the R3
+ * scan stays strict) and device builds compile all of this away entirely. */
+static uint64_t gl_log_n;
+static uint32_t gl_log_max_us, gl_log_sum_us;
+static long gl_log_t0_ns;
+void gl_logicprobe_begin(void) { gl_log_t0_ns = gl_probe_now_ns(); }
+void gl_logicprobe_end(void)
+{
+    uint32_t us = (uint32_t)((gl_probe_now_ns() - gl_log_t0_ns) / 1000);
+    gl_log_n++;
+    if (us > gl_log_max_us) gl_log_max_us = us;
+    gl_log_sum_us += us;
+    /* slow-tail gate: the SUMMARY max bounds every sample (so p99 <= max by
+     * definition), but a visible tail line turns any future regression into
+     * a named iteration instead of a summary archaeology dig. Threshold 50 us
+     * sits ~5x above the measured worst case (11 us) -- it stays silent in
+     * healthy runs by construction. */
+    if (us >= 50u)
+        fprintf(stderr, "GLISER LOGICPROBE slow iteration=%llu us=%u\n",
+                (unsigned long long)gl_log_n, us);
+}
+__attribute__((destructor)) static void gl_logicprobe_summary(void)
+{
+    if (gl_log_n)
+        fprintf(stderr, "GLISER LOGICPROBE SUMMARY iterations=%llu max_us=%u mean_us=%u\n",
+                (unsigned long long)gl_log_n, gl_log_max_us,
+                (uint32_t)(gl_log_sum_us / gl_log_n));
 }
 #endif
