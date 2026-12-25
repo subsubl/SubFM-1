@@ -18,6 +18,17 @@ file here beyond this repo's own GPL-3.0-only terms.
   buckets, consumer clamps "far behind: latest only", RAM-only game state):
   studied from `~/workspace/fm1-scene-survey/DT-DEEP-STUDY.md` §1 (Dungeon
   Tracker dossier) and re-expressed as GLISER's own `glq_*` ring.
+- Density-fed difficulty (G1 race modes): chop/whitewater events weighted by
+  the musical-activity buckets the engine already publishes — "a denser
+  passage is harder water" — studied from the same dossier's Q8 activity-weight
+  coupling and re-expressed as GLISER's own regatta law (`gl_race_step`,
+  original thresholds). Zero code taken from any studied fork.
+- Ghost-replay discipline (G1): best-run records store the runner's INPUT
+  stream, and trajectories reconstruct through the same consumption arithmetic
+  (tick domain only, no wall clock in the replay path) — original design for
+  this wave; the §1 fixed-ring study is what makes reconstruction exact by
+  construction. The ghost echo sprite is an authored ASCII reduction of the
+  runner art through the same offline-generator discipline (§5 above).
 - Sprite discipline (authored ASCII → packed bit-table, offline generator with
   drift guard): studied from the same dossier §5 and implemented as
   `scripts/gen_sprite.py`.

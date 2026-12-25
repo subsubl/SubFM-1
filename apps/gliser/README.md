@@ -51,19 +51,37 @@ cells instead of one. Try it: switch to REGATTA and watch the meter; switch to
 HARBOR and watch the boat slow to a crawl. Play a few keys mid-bar and see the
 meter jump.
 
+## Racing on REGATTA
+
+Turn **KNOB 3** to REGATTA and tap **REC**: the countdown rides the music's own
+bars, and four bars later you cross the finish. Here the water has opinions —
+a steady groove keeps it flat, but pile extra notes into one beat and the
+whitewater stirs: you gain a burst of speed, and every stir costs you points at
+the finish. Play clean, or play fast and take the chop; the music decides how
+hard the water is.
+
+Finish a race and your run is kept as a **ghost boat**. Race again on the same
+setup and your former self is out there on the water, replaying your best run
+note for note — always the same replay, because it is rebuilt from what you
+actually played, never from a clock. The HUD carries your **BEST** score, and
+a fresh record flashes **NEW BEST** across the sea. Stop mid-race, change the
+pattern, or tap REC again and the attempt simply doesn't count — nothing
+half-finished is ever stored.
+
 ## Honesty corner
 
 - This is version **0.1**, a proof of concept, shipped as **beta**. It proves
   the coupling machinery end-to-end; it is not yet a finished game or a
   finished instrument.
-- **Your setup is remembered; your crossing is not.** Press SAVE (or dock with
+- **Your setup and your best runs are remembered.** Press SAVE (or dock with
   HOME after changing anything) and your tempo, sea state, pattern, levels,
-  colours and mutes come back next power-on. The SAVE lamp glows while it
-  waits for a quiet moment and flashes once it has truly stored them — it
-  never writes over your music. What is NOT kept: the boat's position, your
-  laps and the wake behind you — every power-on starts a fresh crossing from
-  the dock, by design. The engineering story (and why saving waits for
-  silence on this hardware) lives in `TECHNICAL.md`.
+  colours and mutes come back next power-on — and your best REGATTA runs come
+  back as ghost boats. The SAVE lamp glows while it waits for a quiet moment
+  and flashes once it has truly stored them — it never writes over your music.
+  What is NOT kept: your position mid-crossing, your laps and the wake behind
+  you — every power-on starts a fresh crossing from the dock, by design. The
+  engineering story (and why saving waits for silence on this hardware) lives
+  in `TECHNICAL.md`.
 - The scene survey found no speedboat-themed app among the 583 FM-1 firmwares
   catalogued on 2026-12-24 (the nearest neighbour was SURF SLOOP, a surf game
   riding music waves). GLISER claims that empty lane with entirely original
