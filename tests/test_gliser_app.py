@@ -102,11 +102,15 @@ class GliserPersistenceWave(unittest.TestCase):
         readme = (APP / "README.md").read_text()
         self.assertIn("**SAVE**", readme, "README control table must gain the SAVE row")
         self.assertNotIn("It does not save", readme)
-        # the deliberately-unused list SHRINKS truthfully: SAVE out, others in
+        # the deliberately-unused list SHRINKS truthfully as features land:
+        # SAVE landed in the persistence wave, REC landed in the G1 race-modes
+        # wave (race clock); the rest stay documented-unused until they earn rows
         unused_line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
-        for kept in ["LFO", "EDIT", "ARP", "SEQ", "REC"]:
+        for kept in ["LFO", "EDIT", "ARP", "SEQ"]:
             self.assertIn(kept, unused_line, f"{kept} must remain documented-unused")
         self.assertNotIn("SAVE", unused_line, "SAVE is mapped now -- the list must shrink")
+        self.assertNotIn("REC", unused_line, "REC races now (G1) -- the list must shrink")
+        self.assertIn("**REC**", readme, "README control table must gain the REC row")
 
     def test_persistence_probe_script_house_format(self):
         """House shot-script law: every event line carries an '<ms>' timestamp

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""gen_sprite.py -- GLISER's boat sprite: authored ASCII -> packed bit-table.
+"""gen_sprite.py -- GLISER's boat sprites: authored ASCII -> packed bit-tables.
 
 The §5 sprite-pipeline discipline from the scene survey (DT-DEEP-STUDY.md §5:
 hand-authored ASCII art compiled to packed rows, NOT runtime-decoded blobs),
@@ -14,6 +14,13 @@ LOWEST (bit 0 = column 0), packed left-to-right as the row fills:
     'h' 1  hull
     'd' 2  deck / cabin
     's' 3  sail / spray highlight
+
+Two tables ship (G1 race-modes wave):
+  GL_SPR_ROWS       -- the runner's speedboat (solid, full ink)
+  GL_SPR_GHOST_ROWS -- the GHOST echo boat: the same silhouette reduced to a
+                       dashed outline + waterline, so a persisted best run
+                       reads as an echo on the water (runtime inks are
+                       palette-indirect: the C_GHOST_* tokens in app.c).
 
 House single-file law (an app is ONE C file; the builder copies exactly it):
 the packed rows are embedded INSIDE src/app.c between generation markers, as
@@ -46,29 +53,55 @@ BOAT = [
     "....ddddddd.....",
     "................",
 ]
+# G1: the ghost echo boat -- same silhouette, hollowed to a dashed outline
+# with a solid waterline (original authored reduction; ink 3 traces the echo,
+# ink 2 grounds it). Rendered through the C_GHOST_* palette-indirect tokens.
+BOAT_GHOST = [
+    "......ss........",
+    ".....s..s.......",
+    "....s....s......",
+    "...s......s.s...",
+    "..s..........s..",
+    "...s........s...",
+    "....dddddd......",
+    "................",
+]
 INK = {".": 0, "h": 1, "d": 2, "s": 3}
 W, H = 16, 8
 
 
-def pack() -> str:
+def pack_rows(art) -> list:
     rows = []
-    for y, line in enumerate(BOAT):
+    for y, line in enumerate(art):
         assert len(line) == W, f"row {y} is {len(line)} wide, expected {W}"
         v = 0
         for x, ch in enumerate(line):
             assert ch in INK, f"row {y} col {x}: unknown ink {ch!r}"
             v |= INK[ch] << (2 * x)          # first pixel lowest
         rows.append(v)
+    return rows
+
+
+def pack() -> str:
+    boat = pack_rows(BOAT)
+    ghost = pack_rows(BOAT_GHOST)
+    assert boat != ghost, "ghost art must differ from the runner (echo not vacated)"
     L = [
         BEGIN,
         "/* 16x8 boat, 2 bits a pixel, one uint32 a row, first pixel lowest;",
-        " * runtime inks are palette-indirect (the C_* tokens in app.c). */",
+        " * runtime inks are palette-indirect (the C_* tokens in app.c).",
+        " * GL_SPR_ROWS = the runner; GL_SPR_GHOST_ROWS = the ghost echo boat",
+        " * (G1 race modes: persisted best runs replay as these echoes). */",
         "#define GL_SPR_W 16u",
         "#define GL_SPR_H 8u",
         "",
         "static const uint32_t GL_SPR_ROWS[GL_SPR_H] = {",
     ]
-    for v in rows:
+    for v in boat:
+        L.append(f"    0x{v:08X}u,")
+    L += ["};", ""]
+    L.append("static const uint32_t GL_SPR_GHOST_ROWS[GL_SPR_H] = {")
+    for v in ghost:
         L.append(f"    0x{v:08X}u,")
     L += ["};", END]
     return "\n".join(L)

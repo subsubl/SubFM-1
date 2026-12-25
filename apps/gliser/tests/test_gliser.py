@@ -897,5 +897,242 @@ class VoiceSplit(unittest.TestCase):
                 self.assertIsNone(hit, f"{label} contains mechanism jargon {tok!r}")
 
 
+class RaceLaw(unittest.TestCase):
+    """G1 race-modes wave: the regatta law mirrored independently in pure
+    python (house idiom: mirrors recompute, they do not paste). Constants are
+    parsed from app.c; the pattern tables are parsed and RE-EVALUATED under the
+    mute rule to reproduce gl_pat_on; the countdown/bar-alignment machine is
+    simulated over a synthetic bucket stream. Covers: the density-ladder
+    premise (a clean REGATTA groove is busy but stays under the whitewater
+    threshold -- hazards need PLAYER density on top), the shared advance law
+    boundaries, ghost replay as a PURE function of (frozen pattern beats,
+    recorded stream), the conservation decomposition of a bucket, the score
+    bounds, and the countdown always landing the start on a bar edge."""
+
+    def consts(self) -> dict:
+        t = src()
+        out = {}
+        for name in ["GL_RACE_BARS", "GL_BUSY_ON", "GL_RUSH_ON", "GL_CELLS",
+                     "GL_CHOP_PEN", "GL_SCORE_HI", "GL_GHOST_SLOTS"]:
+            m = re.search(rf"#define {name}\s+(\d+)u", t)
+            if m is None:
+                self.fail(f"{name} define not found")
+            out[name] = int(m.group(1))
+        out["GL_RACE_BEATS"] = out["GL_RACE_BARS"] * 4
+        return out
+
+    def patterns(self) -> dict:
+        t = src()
+        out = {}
+        for name in ("GL_PAT_HARBOR", "GL_PAT_WATER", "GL_PAT_REGATTA"):
+            m = re.search(rf"static const uint8_t {name}\[4\]\[16\] = \{{(.*?)\n\}};", t, re.S)
+            self.assertIsNotNone(m, f"{name} not found")
+            rows = re.findall(r"\{([^{}]*)\}", m.group(1))
+            self.assertEqual(len(rows), 4)
+            out[name] = [[int(x) for x in r.split(",")] for r in rows]
+        return out
+
+    @staticmethod
+    def pat_on(pat, s16: int, mute: int) -> int:
+        """Mirror of gl_pat_on: lane fires at this sixteenth under the mute
+        skip (kick lane 0 skipped when mute==1, hat lane 1 when mute==2, ...)."""
+        n = 0
+        for lane in range(4):
+            if pat[lane][s16] and mute != lane + 1:
+                n += 1
+        return n
+
+    def pat_beats(self, pat, mute: int):
+        return [sum(self.pat_on(pat, b * 4 + s, mute) for s in range(4))
+                for b in range(4)]
+
+    @staticmethod
+    def race_step(d: int, busy_on: int, rush_on: int):
+        """Mirror of gl_race_step: 1 cell, +busy, +rush(stirs whitewater)."""
+        chop = 0
+        s = 1
+        if d >= busy_on:
+            s = 2
+        if d >= rush_on:
+            s = 3
+            chop = 1
+        return s, chop
+
+    def replay(self, pb, stream, c):
+        """Ghost/runner replay through the shared law: returns (cells advanced,
+        final cell mod GL_CELLS, chops). Pure function of its inputs."""
+        cell = 0
+        dist = 0
+        chops = 0
+        for beat in range(c["GL_RACE_BEATS"]):
+            d = pb[beat & 3] + stream[beat]
+            step, chop = self.race_step(d, c["GL_BUSY_ON"], c["GL_RUSH_ON"])
+            chops += chop
+            dist += step
+            cell = (cell + step) % c["GL_CELLS"]
+        return dist, cell, chops
+
+    # --- tests ---------------------------------------------------------------
+    def test_regatta_groove_is_busy_but_flat(self):
+        """The premise of the whole coupling: a CLEAN REGATTA groove (mute 0,
+        no player events) sits at or above the busy threshold on every beat
+        (the extra cell is earned) and strictly below the whitewater threshold
+        (flat water until PLAYER density stirs it). Mutes only ever lower the
+        density, never raise it."""
+        c = self.consts()
+        pats = self.patterns()
+        reg = pats["GL_PAT_REGATTA"]
+        for mute in range(5):
+            pb = self.pat_beats(reg, mute)
+            for b, d in enumerate(pb):
+                if mute == 0:
+                    self.assertGreaterEqual(d, c["GL_BUSY_ON"],
+                                            f"REGATTA beat {b} not busy: {d}")
+                self.assertLess(d, c["GL_RUSH_ON"],
+                                f"REGATTA beat {b} stirs whitewater unaided: {d}")
+
+    def test_race_step_law_boundaries(self):
+        c = self.consts()
+        busy, rush = c["GL_BUSY_ON"], c["GL_RUSH_ON"]
+        self.assertEqual(self.race_step(busy - 1, busy, rush), (1, 0))
+        self.assertEqual(self.race_step(busy, busy, rush), (2, 0))
+        self.assertEqual(self.race_step(rush - 1, busy, rush), (2, 0))
+        self.assertEqual(self.race_step(rush, busy, rush), (3, 1))
+        self.assertEqual(self.race_step(255, busy, rush), (3, 1))
+        # score bounds: clean race vs every-beat-chop worst case, floored at 0
+        clean = c["GL_RACE_BEATS"] * 2                    # busy every beat
+        worst = max(0, c["GL_RACE_BEATS"] * 3 - c["GL_CHOP_PEN"] * c["GL_RACE_BEATS"])
+        self.assertLessEqual(worst, c["GL_SCORE_HI"])
+        self.assertLessEqual(clean, c["GL_SCORE_HI"])
+
+    def test_ghost_replay_is_a_pure_function_of_the_stream(self):
+        """Same frozen pattern beats + same recorded stream => same trajectory
+        (the determinism contract behind the ghost witness), and a HAND-COMPUTED
+        case pins the arithmetic: quiet stream over a 9-event REGATTA beat is
+        2 cells/beat; a triplet burst (3 player events) reaches the rush
+        threshold and costs the chop penalty."""
+        c = self.consts()
+        pb = [9, 9, 9, 9]
+        quiet = [0] * c["GL_RACE_BEATS"]
+        dist, cell, chops = self.replay(pb, quiet, c)
+        self.assertEqual((dist, cell, chops), (32, 32 % c["GL_CELLS"], 0))
+        # determinism: two independent evaluations agree byte-for-byte
+        self.assertEqual(self.replay(pb, quiet, c), (dist, cell, chops))
+        # one triplet burst in beat 2: d = 9+3 = 12 -> rush: +1 cell, +1 chop
+        burst = [0, 0, 3] + [0] * (c["GL_RACE_BEATS"] - 3)
+        dist2, _, chops2 = self.replay(pb, burst, c)
+        self.assertEqual(dist2, dist + 1)
+        self.assertEqual(chops2, 1)
+        # threshold semantics, stated sharply: a SUB-threshold fluctuation
+        # (one player event on a busy beat) cannot move the boat -- the law is
+        # threshold-based, and the record matters exactly at the thresholds
+        sub = [1] + [0] * (c["GL_RACE_BEATS"] - 1)          # d = 10: still step 2
+        self.assertEqual(self.replay(pb, sub, c)[:2], (dist, cell))
+        over = [3] + [0] * (c["GL_RACE_BEATS"] - 1)         # d = 12: rush
+        self.assertNotEqual(self.replay(pb, over, c)[:2], (dist, cell))
+
+    def test_bucket_decomposition_conservation(self):
+        """Mirror of the recorder's decomposition: bucket.on carries pattern +
+        player events (saturating at 255); pat + ply == on whenever the sum is
+        in range, and the mirror floors at zero otherwise (the documented
+        saturation premise -- unreachable in real play, witnessed structurally
+        by the probe's per-beat RBEAT conservation lines)."""
+        c = self.consts()
+        pats = self.patterns()
+        reg = pats["GL_PAT_REGATTA"]
+        for s16 in range(16):
+            pat = self.pat_on(reg, s16, 0)
+            for ply in (0, 1, 3, 12):
+                on = min(255, pat + ply)          # publisher-side saturation
+                recovered = max(0, on - pat)      # recorder-side decomposition
+                self.assertEqual(recovered, ply)
+
+    def test_countdown_always_starts_on_a_bar_edge(self):
+        """Simulate the countdown machine over synthetic bucket streams (s16
+        cycling 0..15, downbeat flag at s16==0) entered at EVERY possible
+        phase: the start must land on an s16==0 bucket, and at least three
+        beat boundaries must elapse between entry and start."""
+        c = self.consts()
+        for phase in range(16):
+            st, cd, go = "COUNT", 3, 0
+            beats_seen = 0
+            started_at = None
+            for i in range(phase, phase + 64):
+                s16 = i & 15
+                flags_downbeat = 1 if s16 == 0 else 0
+                if (s16 & 3) == 3:               # beat boundary
+                    beats_seen += 1
+                    if cd:
+                        cd -= 1
+                    if not cd:
+                        go = 1
+                if flags_downbeat and go:
+                    started_at = i
+                    break
+            self.assertIsNotNone(started_at, f"phase {phase}: race never started")
+            self.assertEqual(started_at & 15, 0, f"phase {phase}: start off the bar edge")
+            self.assertGreaterEqual(beats_seen, 3,
+                                    f"phase {phase}: fewer than three countdown beats")
+
+    def test_race_functions_carry_no_wall_clock(self):
+        """R2-by-construction scan: the race ADVANCE functions contain no
+        fm1_ms / monotonic-clock token once DBG-witness scaffolding (#ifdef
+        GLISER_DBG blocks) and comments are stripped -- state advancement is
+        tick-domain exclusively. gl_race_poll's single fm1_ms use must be the
+        banner-expiry housekeeping line (presentation class, documented)."""
+        t = src()
+        code = strip_code(t)
+        # strip DBG blocks (witness scaffolding, host-only builds)
+        code = re.sub(r"#ifdef GLISER_DBG.*?#endif", "", code, flags=re.S)
+        for fn in ["gl_pat_on", "gl_race_step", "gl_race_void", "gl_race_start",
+                   "gl_race_finish", "gl_race_beat"]:
+            m = re.search(rf"static \w+ {fn}\(.*?\n}}", code, re.S)
+            self.assertIsNotNone(m, f"{fn} not found")
+            for tok in ["fm1_ms", "clock_gettime", "time("]:
+                self.assertNotIn(tok, m.group(0),
+                                 f"{fn} reads a wall clock (R2 law)")
+        m = re.search(r"static void gl_race_poll\(.*?\n\}", code, re.S)
+        self.assertIsNotNone(m)
+        poll_body = m.group(0)
+        clock_lines = [l for l in poll_body.splitlines() if "fm1_ms" in l]
+        self.assertTrue(all("gl_banner_until" in l for l in clock_lines),
+                        "gl_race_poll may only read fm1_ms for banner expiry")
+
+
+class GhostSpriteAndMap(unittest.TestCase):
+    """G1 rendering discipline: the ghost echo table ships inside the generated
+    marker block (drift-guarded by the generator --check tests above), differs
+    from the runner art, and the control map gives REC a real job while the
+    remaining unused rows keep their reasons (all-surface law, shrink truthfully)."""
+
+    def test_ghost_rows_eight_and_distinct_from_runner(self):
+        t = src()
+        m = re.search(r"static const uint32_t GL_SPR_ROWS\[GL_SPR_H\] = \{(.*?)\};", t, re.S)
+        g = re.search(r"static const uint32_t GL_SPR_GHOST_ROWS\[GL_SPR_H\] = \{(.*?)\};", t, re.S)
+        self.assertIsNotNone(g, "ghost sprite table not found in the marker block")
+        rows = [int(x.strip().rstrip("u"), 16) for x in g.group(1).replace("\n", " ").split(",") if x.strip()]
+        runner = [int(x.strip().rstrip("u"), 16) for x in m.group(1).replace("\n", " ").split(",") if x.strip()]
+        self.assertEqual(len(rows), 8)
+        for r in rows:
+            self.assertLess(r, 1 << 32)
+        self.assertNotEqual(rows, runner, "ghost art vacated into a copy of the runner")
+        self.assertTrue(any(rows), "ghost art did not vacate entirely either")
+
+    def test_rec_has_a_real_job_and_unused_rows_shrank(self):
+        cm = ControlMapCompleteness().ctrl_map()
+        rec = cm.get("BTN_REC", "")
+        self.assertIn("race", rec.lower(), "REC must carry the race-clock job")
+        self.assertNotIn("unused", rec.lower())
+        # the deliberately-unused rows that REMAIN still carry reasons
+        for k in ("BTN_LFO", "BTN_EDIT", "BTN_ARP", "BTN_SEQ"):
+            self.assertIn(k, cm)
+            self.assertIn("unused", cm[k].lower())
+        # README's unused list shrank truthfully with the feature landing
+        readme = (APP / "README.md").read_text()
+        line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
+        self.assertNotIn("REC", line)
+        self.assertIn("**REC**", readme, "README control table must gain the REC row")
+
+
 if __name__ == "__main__":
     unittest.main()

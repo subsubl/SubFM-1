@@ -30,16 +30,17 @@ brain on this hardware — the machinery first, the polish later.
 | **GLO** | tap tempo |
 | **HOME** | stop, bring the boat back to the dock — and remember your setup if you changed anything |
 | **SAVE** | remember your setup: tempo, sea state, pattern, levels, colours and mutes come back the next time you power on |
+| **REC** | arm the race clock — on REGATTA: a countdown, four bars of racing, and your best run saved as a ghost boat to race next time |
 | **FX** | spray and wake on / off |
 | **SEL** | HUD page: activity meter / about |
 | **ENV** (hold) | the lead keeps ringing while you hold it |
 | **MASTER** | volume (as always) |
 | MIDI in | notes play like the keys; a DAW's clock and transport lead the boat |
 
-A few buttons (LFO, EDIT, ARP, SEQ, REC) deliberately do nothing in this
+A few buttons (LFO, EDIT, ARP, SEQ) deliberately do nothing in this
 version — there is no editor, no arpeggiator, no sequencer editing and no
-recording yet. They are listed with their reasons in `TECHNICAL.md` so nothing
-is silently missing.
+audio-take recording yet. They are listed with their reasons in
+`TECHNICAL.md` so nothing is silently missing.
 
 ## Watching the coupling
 
