@@ -1,14 +1,26 @@
-# SubSpace host acceptance script
-wait 2000
-btn rec
-wait 1500
-btn rec
-wait 1500
-btn arp
-wait 1500
-btn seq
-wait 1500
-btn fx
-wait 1500
-btn home
-wait 1000
+# SubSpace host acceptance & multi-page screenshot script (SubCore tests/host.c grammar)
+# 01-hero-garden.png (1200ms)
+1200 shot
+# 02-pad.png (BTN_ENV = 4)
+2100 btn 4
+2400 shot
+# 03-bells.png (BTN_ARP = 10)
+2700 btn 10
+3000 shot
+# 04-bass.png (BTN_LFO = 5)
+3300 btn 5
+3600 shot
+# 05-pulse.png (BTN_SEQ = 11)
+3900 btn 11
+4200 shot
+# 06-space.png (BTN_FX = 2)
+4500 btn 2
+4800 shot
+# 07-setup.png (BTN_GLO = 7)
+5100 btn 7
+5400 shot
+# 08-frozen.png (BTN_HOME = 8, BTN_REC = 13)
+5700 btn 8
+5800 btn 13
+6200 shot
+6500 end

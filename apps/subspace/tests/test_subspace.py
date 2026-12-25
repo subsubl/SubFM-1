@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Host unit & audio smoke tests for apps/subspace."""
 import math
-import os
 import re
 import subprocess
 import tempfile
@@ -18,22 +17,106 @@ STUB_PLATFORM = r"""
 typedef struct { uint32_t notes, buttons; } fm1_in_t;
 static fm1_in_t fm1_in;
 static volatile uint32_t fm1_ms = 0;
-typedef struct { int w; } font_t;
-static const font_t FONT_S = {8};
-#define RGB(r,g,b) (uint16_t)((((r)&0xF8)<<8)|(((g)&0xFC)<<3)|((b)>>3))
+
+typedef struct {
+    uint8_t h;
+    uint8_t pad;
+    uint8_t first, last;
+    const uint8_t *adv;
+    const uint8_t *bw;
+    const uint16_t *off;
+    const uint8_t *data;
+} felucca_font_t;
+
+static const uint8_t STUB_ADV[95] = {
+    6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,
+    6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,
+    6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6
+};
+static const uint8_t STUB_BW[95] = {
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+};
+static const uint16_t STUB_OFF[95] = {0};
+static const uint8_t STUB_DATA[16] = {
+    0xF8, 0x8F, 0xF0, 0x0F, 0xAA, 0x55, 0xCC, 0x33,
+    0xF8, 0x8F, 0xF0, 0x0F, 0xAA, 0x55, 0xCC, 0x33
+};
+static const felucca_font_t FONT_S = {
+    2, 0, 32, 126, STUB_ADV, STUB_BW, STUB_OFF, STUB_DATA
+};
+
+#define RGB(r,g,b) ((uint16_t)((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3)))
 #define KEY_LED(k) (32u + (k))
 enum { BTN_OCT_DOWN, BTN_OCT_UP, BTN_FX, BTN_SEL, BTN_ENV, BTN_LFO, BTN_EDIT, BTN_GLO, BTN_HOME, BTN_SAVE, BTN_ARP, BTN_SEQ, BTN_PLAY, BTN_REC };
 enum { ENC_SELECT, ENC_ALGORITHM, ENC_KNOB1, ENC_KNOB2, ENC_KNOB3, ENC_KNOB4, ENC_PRESETS };
-static int stub_fill_calls = 0;
+
+#ifndef CV_MAX
+#define CV_MAX (240u * 136u)
+#endif
+static uint16_t cv_px[CV_MAX];
+static uint32_t cv_w = 0, cv_h = 0;
+static int32_t cv_oy = 0;
+
+static int stub_blit_calls = 0;
 static int stub_save_calls = 0;
 static uint8_t stub_store[1024];
 static uint32_t stub_store_len = 0;
+
+static inline uint16_t swap16(uint32_t c) { return (uint16_t)(((c >> 8) & 0xFFu) | ((c & 0xFFu) << 8)); }
+static inline void lcd_sync(void) {}
+static inline void cv_begin(uint32_t w, uint32_t h, uint16_t bg) {
+    uint32_t i, n;
+    if (w * h > CV_MAX) h = CV_MAX / w;
+    cv_w = w;
+    cv_h = h;
+    n = w * h;
+    for (i = 0; i < n; i++) cv_px[i] = swap16(bg);
+}
+static inline void cv_blit(uint32_t x, uint32_t y) { (void)x; (void)y; stub_blit_calls++; }
+static inline void cv_pset(int32_t x, int32_t y, uint16_t c) {
+    y += cv_oy;
+    if ((uint32_t)x < cv_w && (uint32_t)y < cv_h) cv_px[(uint32_t)y * cv_w + (uint32_t)x] = swap16(c);
+}
+static inline void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c) {
+    int32_t x1 = x + w, y1 = y + h + cv_oy, i;
+    uint16_t sc = swap16(c);
+    y += cv_oy;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x1 > (int32_t)cv_w) x1 = (int32_t)cv_w;
+    if (y1 > (int32_t)cv_h) y1 = (int32_t)cv_h;
+    for (; y < y1; y++)
+        for (i = x; i < x1; i++)
+            cv_px[(uint32_t)y * cv_w + (uint32_t)i] = sc;
+}
+static inline void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c) {
+    int32_t dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+    int32_t dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
+    int32_t err = dx + dy, guard = 2000;
+    while (guard--) {
+        int32_t e2 = 2 * err;
+        cv_pset(x0, y0, c);
+        if (x0 == x1 && y0 == y1) break;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+static inline int32_t text_w(const felucca_font_t *f, const char *s) {
+    int32_t w = 0;
+    for (; *s; s++) {
+        uint32_t ch = (uint8_t)*s;
+        if (ch < f->first || ch > f->last) ch = '?';
+        w += f->adv[ch - f->first];
+    }
+    return w;
+}
+
 static inline void platform_poll(void) {}
 static inline uint32_t fm1_input_edges(uint32_t *rel) { if (rel) *rel = 0; return 0; }
 static inline int fm1_enc_take(int e) { (void)e; return 0; }
 static inline void fm1_led_key(int id, int on) { (void)id; (void)on; }
-static inline void lcd_fill(int x,int y,int w,int h,uint16_t c) { (void)x;(void)y;(void)w;(void)h;(void)c; stub_fill_calls++; }
-static inline void draw_text_box(int x,int y,int w,const font_t *f,const char *s,uint16_t c,int a) { (void)x;(void)y;(void)w;(void)f;(void)s;(void)c;(void)a; }
 static inline int settings_load(void *p, uint32_t n) {
     if (stub_store_len != n) return -1;
     memcpy(p, stub_store, n);
@@ -64,6 +147,18 @@ class SubSpaceTests(unittest.TestCase):
             self.assertIn(enc, nc, f"Missing encoder drain for {enc}")
         self.assertIn("ui_update_leds()", nc)
 
+        cv_pos = src.find("#define CV_MAX (240u * 136u)")
+        inc_pos = src.find('#include "platform.c"')
+        self.assertGreater(cv_pos, -1, "Missing CV_MAX definition")
+        self.assertGreater(inc_pos, cv_pos, "CV_MAX must be defined before #include \"platform.c\"")
+
+        for buf in ("ap1_buf", "ap2_buf", "echo_buf", "tape_buf", "rev_a", "rev_b", "rev_c", "rev_d"):
+            self.assertRegex(
+                nc,
+                rf"\b{buf}\[[^\]]+\]\s+SS_POOL\s*;",
+                f"Buffer {buf} missing SS_POOL placement",
+            )
+
     def test_compile_dsp_persistence_ui_and_determinism(self):
         driver = r"""
 #include "app.c"
@@ -79,10 +174,10 @@ static uint32_t hash_buf(const int32_t *b, uint32_t n) {
 int main(void) {
     int32_t buf[512];
     int i, p, steps[12], pcs[4];
+    int has_pylon = 0, has_arch = 0, has_wave = 0;
     char cname[16];
     uint64_t abs_sum = 0;
     int32_t peak = 0;
-    int f0, f1;
 
     /* 1. All 8 pieces valid within param bounds */
     for (i = 0; i < (int)SS_NPIECES; i++) {
@@ -154,7 +249,7 @@ int main(void) {
     assert(abs_sum > 0);
     assert(peak <= 32767);
 
-    /* 7. Determinism check (same state -> same hash) */
+    /* 7. Determinism check (same state -> non-zero deterministic hash) */
     ss_rng_state = 0x12345678u;
     trigger_bell(0, 0);
     app_audio(buf, 256);
@@ -163,14 +258,62 @@ int main(void) {
         assert(h1 != 0);
     }
 
-    /* 8. Dirty-region UI redraws emit fewer fills after boot frame */
-    stub_fill_calls = 0;
+    /* 8. Generative voyage objects & stepping */
+    ui_voyage_init();
+    ui_bell_seq++;
+    ui_chord_seq++;
+    ui_kick_seq++;
+    ui_voyage_step();
+    for (i = 0; i < SS_MAX_OBJS; i++) {
+        if (ui_objs[i].kind == OBJ_PYLON) has_pylon = 1;
+        if (ui_objs[i].kind == OBJ_ARCH) has_arch = 1;
+        if (ui_objs[i].kind == OBJ_WAVE) has_wave = 1;
+    }
+    assert(has_pylon && has_arch && has_wave);
+
+    /* 9. All 7 views, frozen mode, and help card render cleanly */
+    ui_help = 0;
+    e_frozen = 0;
+    for (i = 0; i < (int)SS_NVIEWS; i++) {
+        ui_view = (uint8_t)i;
+        stub_blit_calls = 0;
+        ui_draw();
+        assert(stub_blit_calls >= 1);
+    }
+    ui_view = V_GARDEN;
+    e_frozen = 1;
+    stub_blit_calls = 0;
     ui_draw();
-    f0 = stub_fill_calls;
-    stub_fill_calls = 0;
-    ui_draw();
-    f1 = stub_fill_calls;
-    assert(f0 > f1);
+    assert(stub_blit_calls >= 1);
+    e_frozen = 0;
+
+    ui_help = BTN_ENV + 1;
+    stub_blit_calls = 0;
+    draw_main();
+    assert(stub_blit_calls == 1);
+    ui_help = 0;
+
+    /* 10. Dirty-hash caching for header & knob strip */
+    ui_sig_hdr = 0;
+    ui_sig_knb = 0;
+    stub_blit_calls = 0;
+    draw_header();
+    draw_knobs();
+    assert(stub_blit_calls == 2);
+
+    stub_blit_calls = 0;
+    draw_header();
+    draw_knobs();
+    assert(stub_blit_calls == 0);
+
+    ui_dirty ^= 1;
+    draw_header();
+    assert(stub_blit_calls == 1);
+
+    stub_blit_calls = 0;
+    ui_view = V_SPACE;
+    draw_knobs();
+    assert(stub_blit_calls == 1);
 
     ui_update_leds();
     puts("SUBSPACE SUITE OK");
@@ -186,7 +329,7 @@ int main(void) {
             out = dp / "test_bin"
             r = subprocess.run(
                 [
-                    "gcc", "-Wall", "-Wextra", "-Wno-unused-function", "-Os",
+                    "gcc", "-DSS_HOST_TEST=1", "-Wall", "-Wextra", "-Wno-unused-function", "-Os",
                     "-I", str(dp), "-I", str(APP_C.parent),
                     str(drv), "-o", str(out),
                 ],

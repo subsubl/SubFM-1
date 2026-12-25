@@ -2,16 +2,38 @@
 
 **A deep-space generative ambient machine for the M-VAVE FM-1.**
 
-SubSpace is a 1:1 SubCore port of [AMB-1](https://github.com/charlesvestal/fm1-amb) by Charles Vestal, featuring a **restyled deep-space UI** and **subtle sonic updates** while preserving every piece, mode, parameter, loop length, and control mapping.
+SubSpace is a 1:1 SubCore port of [AMB-1](https://github.com/charlesvestal/fm1-amb) by Charles Vestal, featuring a **7-page deep-space canvas GUI** with a **generative pseudo-3D retro UFO SpeedBoat voyage** on the main `Garden` screen and **subtle sonic updates** while preserving every piece, mode, parameter, loop length, and control mapping.
+
+## Screens
+
+| Garden (Voyage) | Pad | Bells | Bass |
+| :---: | :---: | :---: | :---: |
+| ![Garden](docs/screens/01-hero-garden.png) | ![Pad](docs/screens/02-pad.png) | ![Bells](docs/screens/03-bells.png) | ![Bass](docs/screens/04-bass.png) |
+
+| Pulse | Space | Setup | Frozen |
+| :---: | :---: | :---: | :---: |
+| ![Pulse](docs/screens/05-pulse.png) | ![Space](docs/screens/06-space.png) | ![Setup](docs/screens/07-setup.png) | ![Frozen](docs/screens/08-frozen.png) |
 
 ## What changed from AMB-1
 
-- **Restyled UI (deep-space palette)**: Replaces the warm paper palette with a dark indigo-obsidian void (`RGB(8, 10, 26)`), electric cyan bells, magenta-rose pad nebula, amber bass core, teal-jade Euclidean pulse, ice-cyan freeze halo, and an orbital constellation view.
+- **7-page, flicker-free canvas GUI (AMB-1 3-band structure)**:
+  - **Header (`240×28`)**: dirty-hashed piece pill, root/mode, tempo, beat orb / play triangle / frozen diamond, unsaved amber dot, and action toasts.
+  - **Main view (`240×136`)**:
+    - **Garden**: deep-space twilight sky, warp starfield, striped horizon sun with 12-note orbital scale/chord halo, left vertical layer meters, right chord + drift bar, perspective curved synthwave sea, scrolling depth grid, generative passing objects (`OBJ_PYLON` on bell hits, `OBJ_ARCH` on chord changes, `OBJ_WAVE` on kick hits), V-wake foam, and a rear-3/4 retro UFO SpeedBoat traveling away from the camera with tapered twin afterburners.
+    - **Pad**: 4 breathing voice bars, 12-note scale/chord ring, Rhodes vs Voices dual-formant visualizer.
+    - **Bells**: 4 concentric orbital tape-loop rings (`13 / 17 / 23 / 29`) + octave card.
+    - **Bass**: amber sine + sub oscilloscope, `5TH` badge, note + glide bar.
+    - **Pulse**: 3 side-by-side Euclidean drum rings (`16 / 12 / 7`) + `SWING` & `HATS` bar.
+    - **Space**: metallic-rimmed spinning dual tape reels + shimmer plate chamber.
+    - **Setup**: 12-key scale-pool mini keyboard + identity & save/help badges.
+  - **Knob strip (`240×76`)**: dirty-hashed page title, 7 page dots, 4 columns with hot highlight, 270° rotary arcs for continuous parameters, discrete switch pips for short selectors, and unified ice-cyan tint when frozen.
+  - **Hold-for-help cards**: hold any non-`SAVE` button for 0.8 s to see its card overlay.
 - **Slight sound updates**:
   - **Stereo orbital pad chorus**: subtle anti-phase L/R micro-detune per pad voice for wider headphone space.
-  - **Warm tape echo saturation**: Q15 soft-clip curve on the Echoplex & long tape loop feedback paths for smooth analog bloom.
-  - **Gentle shimmer tail**: faint fifth/octave air injected lightly into the reverb feedback on bell hits.
-- **1:1 parity**: All 8 pieces (`Garden`, `Departures`, `Voices`, `Afternoon`, `Night Bus`, `Shoreline`, `Glass`, `Tides`), all 8 modes, all 28 parameters, 4 breathing pad voices, 4 unequal bell loops (`13, 17, 23, 29`), gliding bass, 3 Euclidean pulse lanes (`16, 12, 7`), slow ARC tide, Freeze, and full panel/page mapping.
+  - **Dattorro input diffusers + modulated plate tank**: two cascaded input all-pass diffusers and LFO-modulated tank read.
+  - **Warm tape echo saturation**: odd-symmetric Q15 soft-clip curve (`soft_tape`) on the Echoplex & long tape loop feedback paths.
+  - **Gentle shimmer tail**: faint fifth air injected lightly into the reverb feedback on bell hits.
+- **1:1 parity**: All 8 pieces (`Garden`, `Departures`, `Voices`, `Afternoon`, `Night Bus`, `Shoreline`, `Glass`, `Tides`), all 8 modes, all 28 parameters, 4 breathing pad voices (`Rhodes` / `Voices`), 4 unequal bell loops (`13, 17, 23, 29`), gliding bass, 3 Euclidean pulse lanes (`16, 12, 7`), slow ARC tide, Freeze, and full panel/page mapping.
 
 ## Controls
 
@@ -19,8 +41,8 @@ SubSpace is a 1:1 SubCore port of [AMB-1](https://github.com/charlesvestal/fm1-a
 | --- | --- |
 | **Keys** | Toggle pitch classes in/out of the active scale pool (root stays locked) |
 | **PLAY** | Grow / rest (reverb & echo tails ring on) |
-| **REC** | **FREEZE** — holds the chord and sustains the reverb tail |
-| **ARP** | Advance to the next chord & open the Bells page |
+| **REC** | **FREEZE** — holds the chord, sustains the shimmer tail, and shifts the UI to ice-cyan |
+| **EDIT** | Advance to the next chord immediately (`NEXT CHORD`) |
 | **HOME · ENV · ARP · LFO · SEQ · FX · GLO** | Pages: Garden, Pad, Bells, Bass, Pulse, Space, Setup |
 | **KNOB 1–4** | Adjust the active page's four parameters |
 | **SELECT** | Cycle pages |
@@ -28,11 +50,13 @@ SubSpace is a 1:1 SubCore port of [AMB-1](https://github.com/charlesvestal/fm1-a
 | **PRESETS** | Cycle piece (8 pieces) |
 | **OCT− / OCT+** | Bell octave (−2 to +2) |
 | **SAVE** | Save session; hold 1.5 s to reset current piece to its recipe |
+| **Any other button (hold 0.8 s)** | Show button help card overlay |
 
 ## Build & identity
 
 - **Identity family**: `FM-1_34x` (dev `FM-1_340`, releases `FM-1_341`–`FM-1_349`; see [`docs/IDENTITIES.md`](../../docs/IDENTITIES.md))
 - **Store magic**: `SSPC` (`0x53535043`)
+- **Host tests**: `python3 -m unittest -v apps/subspace/tests/test_subspace.py`
 - **Build**: `python3 tools/build_app.py subspace --host-tests`
 - **Channel**: `beta` (pending hardware bench verification)
 
