@@ -489,6 +489,25 @@ static const uint32_t GL_SPR_ROWS_NIGHT[GL_SPR_H] = {
 static const int8_t GL_OFF_TAB[GL_OFF_TAB_SZ] = { 0, 0, 0, 0, 3, -2, 5, -4 };
 static const uint8_t GL_DRIFT_TAB[GL_DRIFT_TAB_SZ] = { 2, 2, 4, 2 };
 
+/* ---- stage 1C gain-trim normalization (owner ear verdict, 2026-12-25) -------
+ * The parity pairs in ~/workspace/sound-parity-artifacts/ measured the shipped
+ * stage-1 engine ~+10 dB RMS hotter than the pinned hyp_host references (kick
+ * 2835 vs 889, +10.1 dB). These DOWNWARD-ONLY Q15 trims level-match the A/B
+ * pairs so the owner compares TIMBRE, not loudness. Every trim <= 32767, so
+ * each headroom proof (VpHeadroomLedger worst-case ledger, tremolo unity cap,
+ * shed fade) survives untouched -- trims can only shrink the worst case. The
+ * walk methodology + measured target table live in TECHNICAL.md section 20 and
+ * the artifacts README; the constants below are the SHIPPED end of that walk.
+ * Per-source (not master) trims: the tonal bus, the grain bed, the kick and
+ * the hats each carry their own number, so future ears can rebalance one
+ * voice without touching the others. Defined OUTSIDE the GL_VP_DRUMS guard on
+ * purpose: the tonal + bed sites serve the slice control builds too (NOVP and
+ * NOSLICE renders stay compilable and level-consistent with the ship path). */
+#define GL_TRIM_TONAL_Q15 10519u  /* tonal bus (four lanes post->>1): -9.7 dB */
+#define GL_TRIM_BED_Q15   10519u  /* grain bed: -9.7 dB                       */
+#define GL_TRIM_KICK_Q15  10519u  /* kick engine: -9.7 dB                     */
+#define GL_TRIM_HAT_Q15   10519u  /* hat engine: -9.7 dB                      */
+
 /* Slice ingredient gates (host-witness build flags ONLY -- the device builder
  * defines neither, so device builds always take the full-slice path):
  *   GLISER_NOSLICE     -> the ENTIRE slice compiles out (state included):
@@ -610,19 +629,19 @@ static uint32_t glq_con;                            /* main-loop domain: consume
 #define GL_W_LEAD 96u
 
 static const uint8_t GL_PAT_HARBOR[4][16] = {
-    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* kick */ { 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0 },
     /* hat  */ {  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0 },
     /* bass */ { 45, 0, 0, 0,  0, 0, 0, 0, 41, 0, 0, 0,  0, 0, 0, 0 },
     /* lead */ { 69, 0, 0, 0,  0, 0, 0, 0, 72, 0, 0, 0,  0, 0, 0, 0 },
 };
 static const uint8_t GL_PAT_WATER[4][16] = {
-    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* kick */ { 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0 },
     /* hat  */ {  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0 },
     /* bass */ { 45, 0, 0, 0, 45, 0, 0, 0, 41, 0, 0, 0, 43, 0, 0, 0 },
     /* lead */ { 69, 0, 0, 0, 72, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 79 },
 };
 static const uint8_t GL_PAT_REGATTA[4][16] = {
-    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* kick */ { 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0 },
     /* hat  */ { 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24 },
     /* bass */ { 45, 0, 45, 0, 45, 0, 41, 0, 41, 0, 41, 0, 43, 0, 43, 0 },
     /* lead */ { 69, 0, 72, 0, 74, 0, 76, 0, 79, 0, 76, 0, 74, 0, 72, 0 },
@@ -652,37 +671,37 @@ static const char *const GL_PAT_NAMES[3] = { "HARBOR", "OPEN WATER", "REGATTA" }
  * take 2). NIGHT LIVERY (bit1) stays the visual certificate it shipped as.
  * RAM-honest: no wider texture families, no new resident symbols. */
 static const uint8_t GL_TAKE_HARBOR_1[4][16] = {
-    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* kick */ { 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0 },
     /* hat  */ {  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0 },
     /* bass */ { 0, 0, 41, 0,  0, 0, 0, 0,  0, 0, 45, 0,  0, 0, 0, 0 },
     /* lead */ { 0, 72, 0, 0,  0, 0, 0, 0,  0, 69, 0, 0,  0, 0, 0, 0 },
 };
 static const uint8_t GL_TAKE_HARBOR_2[4][16] = {
-    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* kick */ { 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0 },
     /* hat  */ {  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0 },
     /* bass */ { 41, 0, 0, 0,  0, 0, 0, 0,  45, 0, 0, 0,  0, 0, 0, 0 },
     /* lead */ { 72, 0, 0, 0,  0, 0, 0, 0,  69, 0, 0, 0,  0, 0, 0, 0 },
 };
 static const uint8_t GL_TAKE_WATER_1[4][16] = {
-    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* kick */ { 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0 },
     /* hat  */ {  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0 },
     /* bass */ { 45, 0, 0, 0, 43, 0, 0, 0, 41, 0, 0, 0, 43, 0, 0, 0 },
     /* lead */ { 72, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 79, 0, 0, 74 },
 };
 static const uint8_t GL_TAKE_WATER_2[4][16] = {
-    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* kick */ { 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0 },
     /* hat  */ {  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0,  0, 0, 24, 0 },
     /* bass */ { 41, 0, 0, 0, 43, 0, 0, 0, 45, 0, 0, 0, 41, 0, 0, 0 },
     /* lead */ { 76, 0, 0, 0, 74, 0, 0, 0, 72, 0, 0, 0, 69, 0, 0, 72 },
 };
 static const uint8_t GL_TAKE_REGATTA_1[4][16] = {
-    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* kick */ { 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0 },
     /* hat  */ { 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24 },
     /* bass */ { 0, 45, 0, 45, 0, 43, 0, 43, 0, 41, 0, 41, 0, 43, 0, 45 },
     /* lead */ { 74, 0, 76, 0, 79, 0, 76, 0, 72, 0, 74, 0, 76, 0, 79, 0 },
 };
 static const uint8_t GL_TAKE_REGATTA_2[4][16] = {
-    /* kick */ { 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0, 45, 0, 0, 0 },
+    /* kick */ { 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0, 33, 0, 0, 0 },
     /* hat  */ { 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24 },
     /* bass */ { 45, 0, 41, 0, 43, 0, 45, 0, 41, 0, 43, 0, 45, 0, 41, 0 },
     /* lead */ { 69, 0, 74, 0, 76, 0, 72, 0, 79, 0, 74, 0, 72, 0, 76, 0 },
@@ -1198,6 +1217,13 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
             }
         }
         s >>= 1;                                         /* four-lane headroom trim */
+#if GL_VP_DRUMS || GL_SLICE_A1
+        /* stage 1C gain-trim normalization: the tonal bus carries its own
+         * DOWNWARD-ONLY Q15 trim (owner ear verdict -- level-matched A/B pairs;
+         * derivation + measured walk: TECHNICAL.md section 20). Applied here,
+         * before the duck, so every downstream proof only sees a smaller bus. */
+        s = (s * (int32_t)GL_TRIM_TONAL_Q15) >> 15;
+#endif
 #if GL_VP_DRUMS
         {   /* sidechain: the kick pushes the tonal bus down, briefly -- the
              * studied shape (amb.c:3139-3151): gain built from the env BEFORE
@@ -1239,7 +1265,7 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
                 + (gl_gr >> 7) + crk;                    /* |tex| <= 4736       */
             duck_q15 = (int32_t)(((uint32_t)gl_pump_env * GL_PUMP_DEPTH_Q15) >> 15);
             ducked = gl_bed_env - ((gl_bed_env * duck_q15) >> 15); /* downward-only */
-            s += (tex * ducked) >> 12;                   /* |bed| <= 2775       */
+            s += ((((tex * ducked) >> 12) * (int32_t)GL_TRIM_BED_Q15) >> 15); /* stage 1C trim */
         }
 #endif
 #if GL_VP_DRUMS
@@ -1260,7 +1286,17 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
                     gl_kick.rl2 += ((gl_kick.rl1 - gl_kick.rl2) * 393) >> 15;
                     int32_t rt = (int32_t)(((int64_t)(gl_kick.r1 - gl_kick.r2)
                         * (gl_kick.rl2 * 3 + (GL_SIN[gl_kick.rp >> 24] >> 1))) >> 15);
-                    if (rt > 6000) rt = 6000; else if (rt < -6000) rt = -6000;
+                    // stage 1C character refinement: the INTERMEDIATE +-6000
+                    // rumble clamp is REMOVED -- the studied architecture has
+                    // none (amb.c:3085-3093 adds the rumble straight into the
+                    // body; saturation lives in the drive, amb.c:3095 fm_tanhf,
+                    // mirrored here by the soft-knee curve whose +-20480
+                    // asymptote keeps the VpHeadroomLedger proof untouched).
+                    // The +-24000 body clip below remains the hard bound, and
+                    // the rt product is int64-guarded exactly as before (zero
+                    // new chip-law sites). Measured effect: sub:low energy
+                    // ratio in the kick window walks toward the reference's
+                    // (TECHNICAL.md section 20 witness table).
                     body += rt;
                     gl_kick.r1 = (int32_t)(((int64_t)gl_kick.r1 * 65527) >> 16); /* ~0.35 s */
                     gl_kick.r2 = (int32_t)(((int64_t)gl_kick.r2 * 65438) >> 16); /* ~35 ms  */
@@ -1280,6 +1316,7 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
                         o = u < 0 ? -(12288 + c) : 12288 + c;
                     }
                     kd = ((o * gl_kick.knorm) >> 15) * GL_VP_KICK_LVL >> 15;
+                    kd = (kd * (int32_t)GL_TRIM_KICK_Q15) >> 15; /* stage 1C trim */
                 }
                 if (!clk_run) gl_kick.amp = gl_slew(gl_kick.amp, 0, 4);
                 gl_kick.ph += (uint32_t)gl_kick.inc;
@@ -1313,6 +1350,7 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
                 hpv = bpc;
                 if (hpv > 16384) hpv = 16384; else if (hpv < -16384) hpv = -16384;
                 hd = ((((hpv * gl_hat.amp) >> 15) * gl_hat.att) >> 15) * GL_VP_HAT_LVL >> 15;
+                hd = (hd * (int32_t)GL_TRIM_HAT_Q15) >> 15;     /* stage 1C trim */
                 if (!clk_run) gl_hat.amp = gl_slew(gl_hat.amp, 0, 4);
                 gl_hat.amp = (int32_t)(((int64_t)gl_hat.amp * gl_hat.adec) >> 24);
                 gl_hat.att += ((32767 - gl_hat.att) * 9830) >> 15;
@@ -2381,7 +2419,7 @@ static void gl_bench_apply(uint8_t v)
             }
         break;
     default:                                        /* 3 FILL: last-beat stamp*/
-        gl_work_buf[dst_i][GL_L_KICK][14u] = 45u;   /* ghost snap on the "and"*/
+        gl_work_buf[dst_i][GL_L_KICK][14u] = 33u;   /* ghost snap on the "and" -- registered to the parity kick's A1 home (stage 1C) */
         gl_work_buf[dst_i][GL_L_HAT][13u]  = 24u;   /* 16th push ...          */
         gl_work_buf[dst_i][GL_L_HAT][15u]  = 24u;   /* ... into the downbeat  */
         break;

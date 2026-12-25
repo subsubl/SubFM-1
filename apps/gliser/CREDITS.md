@@ -142,6 +142,13 @@ Per-item posture table (stage 1 -- drum synthesis):
 | Duck depth law min(0.55x,0.85) | COPIED VERBATIM (numeric law) | amb.c:3130 |
 | Soft-knee drive curve | ORIGINAL (tanh CONCEPT studied only) | concept amb.c:3095 |
 | base/ MPL-2.0 files | NOT vendored (none individually required) | LICENSING.md / fm1-base |
+
+Per-item posture additions (stage 1C -- owner-ear correction package):
+| Item | Posture | Source citation |
+|---|---|---|
+| Kick register law (parity cells authored at MIDI 33/A1) | ADAPTED numeric law (formula studied; value derived for GLISER's root framing, documented old->new placement) | amb.c:1300 kick_note() |
+| Rumble summed UNSATURATED into the body (intermediate clamp removed); saturation only in drive | CODE-FOLLOWING correction (studied architecture has no intermediate clamp) | amb.c:3085-3093 vs 3095 |
+| Gain-trim normalization constants (4x Q15 downward-only) | ORIGINAL measured values (house trim history; no borrowed numerics) | n/a -- measurement walk, artifacts README |
 Study-only (concepts never code, law #3 unchanged): DT/KRSG/NR/GrooveOS/
 KICK-RUNNER lineages. LICENSE notices preserved per copied item per GPL-3.0
 §4; corresponding source = this repository at the merge commit.

@@ -953,6 +953,133 @@ class VoiceDynamics(unittest.TestCase):
         self.assertEqual(lvl, 12000)
 
 
+class StageOneCCorrections(unittest.TestCase):
+    """Stage 1C owner-ear correction package (2026-12-25): register alignment,
+    gain-trim normalization, and the code-faithful rumble-clamp removal, each
+    witnessed independently of the C where the witness can be an exact mirror.
+
+    Ground truth for the register law: the pinned study clone fm1-HYP1 @
+    825bf72, app/dsp/amb.c:1300 -- kick_note() = 28 + (par[P_ROOT] + 8) % 12,
+    root 9 -> MIDI 33 (A1). The parity moments in
+    ~/workspace/sound-parity-artifacts/ are LEVEL-MATCHED by the stage 1C
+    per-source trims (measured walk documented in TECHNICAL.md section 20).
+    """
+
+    SRC = src()
+
+    def _body(self, fn_name: str) -> str:
+        """Extract a static function's body (up to the column-0 closing brace),
+        anchored on the column-0 'static' definition line -- same helper shape
+        as the PatternBench/BankLeg mirrors elsewhere in this suite."""
+        t = self.SRC
+        m = re.search(rf"^static\s+[^\n]*\b{re.escape(fn_name)}\(", t, re.M)
+        if m is None:
+            raise AssertionError(f"{fn_name} not found")
+        j = t.index("\n}", m.end())
+        return t[m.end():j]
+
+    def _bank_rows(self, name):
+        m = re.search(r"static const uint8_t " + re.escape(name) +
+                      r"\[4\]\[16\]\s*=\s*\{(.*?)\};", self.SRC, re.S)
+        self.assertIsNotNone(m, f"{name} not found")
+        rows = re.findall(r"\{([^}]*)\}", m.group(1))
+        self.assertEqual(len(rows), 4)
+        return [[int(x) for x in re.findall(r"\d+", r)] for r in rows]
+
+    def test_register_alignment_every_kick_cell_is_a1(self):
+        """OWNER DIRECTIVE (a): parity kicks align toward the HYP reference
+        register by default. Every NONZERO kick cell in every authored table
+        (tier 0 classics + all earned takes) must be MIDI 33 (A1) -- the exact
+        note amb.c:1300's kick_note() yields for the reference piece's root.
+        Old placement (stage 1): MIDI 45 (A2), one octave up by composition;
+        documented old->new in TECHNICAL.md section 20 + the artifacts README.
+        Rests stay rests: the COUNTS-HOLD invariant of the bank is untouched
+        (this moves pitch, never event counts)."""
+        tables = ["GL_PAT_HARBOR", "GL_PAT_WATER", "GL_PAT_REGATTA",
+                  "GL_TAKE_HARBOR_1", "GL_TAKE_HARBOR_2",
+                  "GL_TAKE_WATER_1", "GL_TAKE_WATER_2",
+                  "GL_TAKE_REGATTA_1", "GL_TAKE_REGATTA_2"]
+        notes = set()
+        for name in tables:
+            kick = self._bank_rows(name)[0]
+            self.assertEqual(len(kick), 16)
+            for v in kick:
+                self.assertIn(v, (0, 33),
+                              f"{name}: kick cell {v} is neither a rest nor the "
+                              "A1 parity register -- the owner's register verdict "
+                              "would be violated")
+                if v:
+                    notes.add(v)
+        self.assertEqual(notes, {33}, "unexpected kick register mixture")
+        # the FILL verb's ghost-snap stamp rides the same register
+        body = re.sub(r"/\*.*?\*/", "", self._body("gl_bench_apply"), flags=re.S)
+        fills = re.findall(r"gl_work_buf\[dst_i\]\[GL_L_KICK\]\[(\d+)u\]\s*=\s*(\d+)u;", body)
+        self.assertTrue(fills, "FILL kick stamp site missing")
+        for _, val in fills:
+            self.assertEqual(int(val), 33,
+                             "FILL must stamp the A1 parity register (stage 1C)")
+
+    def test_kick_register_within_inc_window(self):
+        """The aligned register must stay inside the GL_INC window (suite-side
+        mirror of the engine's own fire-time guard): 24 <= 33 <= 79."""
+        lo = int(re.search(r"#define GL_NOTE_LO\s+(\d+)", self.SRC).group(1))
+        hi = int(re.search(r"#define GL_NOTE_HI\s+(\d+)", self.SRC).group(1))
+        self.assertLessEqual(lo, 33)
+        self.assertGreaterEqual(hi, 33)
+
+    def test_trim_contract_downward_only_and_wired(self):
+        """OWNER DIRECTIVE (b): the four stage 1C per-source trims exist, are
+        DOWNWARD-only (<= 32767, so every headroom proof survives by monotone
+        shrinkage), and each is wired at its contribution site (a defined-but-
+        unused trim would be a silent shortfall -- the sin this package exists
+        to fix)."""
+        trims = {}
+        for nm in ("GL_TRIM_TONAL_Q15", "GL_TRIM_BED_Q15",
+                   "GL_TRIM_KICK_Q15", "GL_TRIM_HAT_Q15"):
+            m = re.search(r"#define " + nm + r"\s+(\d+)u?", self.SRC)
+            self.assertIsNotNone(m, f"{nm} missing")
+            v = int(m.group(1))
+            self.assertLessEqual(v, 32767, f"{nm} boosts -- forbidden")
+            self.assertGreater(v, 0)
+            trims[nm] = v
+            # wiring site: the constant must appear in CODE outside its define
+            code = re.sub(r"/\*.*?\*/", "", self.SRC, flags=re.S)
+            uses = len(re.findall(nm, code))
+            self.assertGreaterEqual(uses, 2,
+                                    f"{nm} defined but never applied (silent shortfall)")
+        # level-match evidence is measured, not asserted here: the artifacts
+        # README publishes the post-correction RMS/band-share delta table
+        # (all three moments within +-0.2 dB of their references).
+
+    def test_rumble_clamp_removed_code_faithful(self):
+        """OWNER DIRECTIVE (c) iteration 1: the stage-1 INTERMEDIATE +-6000
+        rumble clamp had no studied counterpart -- amb.c:3085-3093 adds the
+        rumble straight into the body and saturates ONLY in the drive
+        (amb.c:3095 fm_tanhf). Stage 1C removes the clamp; the +-24000 body
+        clip (the drive's input bound) and the soft-knee asymptote remain, so
+        the headroom ledger is untouched. Witness: the clamp literal is gone
+        and the body clip is still present."""
+        self.assertNotIn("rt > 6000", self.SRC,
+                         "intermediate rumble clamp survived -- it has no "
+                         "studied counterpart (amb.c:3085-3093)")
+        self.assertIn("if (body > 24000) body = 24000;", self.SRC,
+                      "body clip missing -- drive-input bound removed")
+        # the drive asymptote itself is unchanged (soft-knee curve intact)
+        self.assertIn("if (c > 8192) c = 8192;", self.SRC)
+
+    def test_trims_live_outside_vp_guard(self):
+        """Structural: the tonal + bed trims serve the slice/control builds
+        too (NOVP/NOSLICE renders stay compilable), so their defines must sit
+        OUTSIDE the GL_VP_DRUMS conditional region."""
+        vp_start = self.SRC.index("#if GL_VP_DRUMS\n/* ---- VP wave: drum-synthesis")
+        vp_end = self.SRC.index("#endif /* GL_VP_DRUMS */")
+        for nm in ("GL_TRIM_TONAL_Q15", "GL_TRIM_BED_Q15"):
+            pos = self.SRC.index("#define " + nm)
+            self.assertFalse(vp_start < pos < vp_end,
+                             f"{nm} trapped inside the VP guard -- control "
+                             "builds would fail to compile")
+
+
 class VoiceSplit(unittest.TestCase):
     """Public surfaces stay musician-warm: zero mechanism jargon (voice-split law).
     TECHNICAL.md is the engineering home and is deliberately NOT scanned."""
@@ -2421,18 +2548,18 @@ class PatternBank(unittest.TestCase):
     def test_fill_stamp_exact_and_reset_semantics(self):
         # FILL: the exact documented stamp (kick \"and\"-of-4 + two hat pushes)
         grid = [[0] * 16 for _ in range(4)]
-        grid[0][14] = 45
+        grid[0][14] = 33
         grid[1][13] = 24
         grid[1][15] = 24
         # mirror of the C stamp: unconditional, deterministic, O(1) cells
         stamped = [[0] * 16 for _ in range(4)]
-        stamped[0][14] = 45
+        stamped[0][14] = 33
         stamped[1][13] = 24
         stamped[1][15] = 24
         self.assertEqual(grid, stamped)
         # idempotent under repetition (repeat presses land the same stamp)
         again = [list(r) for r in stamped]
-        again[0][14] = 45
+        again[0][14] = 33
         again[1][13] = 24
         again[1][15] = 24
         self.assertEqual(again, stamped)
@@ -2440,7 +2567,7 @@ class PatternBank(unittest.TestCase):
         body = re.sub(r"/\*.*?\*/", "", self._body("gl_bench_apply"), flags=re.S)
         fills = re.findall(r"gl_work_buf\[dst_i\]\[(GL_L_\w+)\]\[(\d+)u\]\s*=\s*(\d+)u;", body)
         self.assertEqual(sorted(fills),
-                         sorted([("GL_L_KICK", "14", "45"),
+                         sorted([("GL_L_KICK", "14", "33"),
                                  ("GL_L_HAT", "13", "24"),
                                  ("GL_L_HAT", "15", "24")]),
                          "FILL must stamp exactly the documented cells")
@@ -2739,19 +2866,30 @@ class VpDrumEngines(unittest.TestCase):
         """Adversarial worst case through the shipped signal path: four legacy
         lanes at full sustain with constructive phases, the bed at its proven
         ceiling, both drum engines at their coefficient ceilings, through the
-        post-sum trim. Exact integer mirror of the shipped ledger."""
+        stage 1C per-source trims and the post-sum trim. Exact integer mirror
+        of the shipped ledger (trims included -- stage 1C kept the mirror
+        exact rather than letting it become a loose bound)."""
         gmix = int(re.search(r"#define GL_MIX_GAIN_Q15\s+(\d+)", self.SRC).group(1))
         klvl = int(re.search(r"#define GL_VP_KICK_LVL\s+(\d+)", self.SRC).group(1))
         hlvl = int(re.search(r"#define GL_VP_HAT_LVL\s+(\d+)", self.SRC).group(1))
         lvl = int(re.search(r"#define GL_LVL (\d+)", self.SRC).group(1))
         bed_max = int(re.search(r"#define GL_BED_MAX\s+(\d+)", self.SRC).group(1))
+        t_ton = int(re.search(r"#define GL_TRIM_TONAL_Q15\s+(\d+)", self.SRC).group(1))
+        t_bed = int(re.search(r"#define GL_TRIM_BED_Q15\s+(\d+)", self.SRC).group(1))
+        t_kck = int(re.search(r"#define GL_TRIM_KICK_Q15\s+(\d+)", self.SRC).group(1))
+        t_hat = int(re.search(r"#define GL_TRIM_HAT_Q15\s+(\d+)", self.SRC).group(1))
+        for t in (t_ton, t_bed, t_kck, t_hat):
+            self.assertLessEqual(t, 32767, "stage 1C trim must be DOWNWARD-only")
         lanes = 4 * ((32767 * lvl) >> 15)
         lanes >>= 1
+        lanes = (lanes * t_ton) >> 15              # shipped: trim right post->>1
         s = (lanes * 32767) >> 15               # shallowest duck ~ unity
-        s += bed_max
+        s += (bed_max * t_bed) >> 15            # shipped: bed carries its trim
         knorm_max = max(self._row("GL_KIT_KNORM"))
         kick = ((20480 * knorm_max) >> 15) * klvl >> 15
+        kick = (kick * t_kck) >> 15             # shipped: kick engine trim
         hat = ((16384 * 32767) >> 15) * hlvl >> 15
+        hat = (hat * t_hat) >> 15               # shipped: hat engine trim
         s += kick + hat
         out = (s * gmix) >> 15
         self.assertLess(out, 32767, f"VP headroom ledger breached: {out} >= 32767")

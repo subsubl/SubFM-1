@@ -200,7 +200,7 @@ the build is judged as GLISER itself, not as the reference engine:
 
 Details, numbers and the engineering story live in `TECHNICAL.md`.
 
-## Sound (VP wave, stage 1)
+## Sound (VP wave, stage 1 + 1C corrections)
 
 The drums are no longer beeps: the kick sweeps from five-to-eight times its note
 down to the note with a click transient, tube-style drive and a sub rumble tail
@@ -212,3 +212,10 @@ flavor: HARBOR rolls round (House), OPEN WATER drives (Techno), REGATTA grinds
 (Hard, a little crushed). Sea state feeds the kick's drive -- choppy water bites
 harder. Listen for it against the paired renders in the sound-parity artifacts
 directory; the boat still crosses one wake cell per beat, exactly as before.
+
+After your ear verdict on the first pair of renders, the correction pass moved
+the kick down an octave to where the reference piece keeps it (deep A1 thump
+instead of the higher knock), matched the volume of both sides within a few
+tenths of a decibel so you are comparing tone and not loudness, and gave the
+sub tail room to swell into the drive exactly like the reference does. Every
+pattern keeps its exact rhythm -- only the pitch home and the levels changed.

@@ -1736,3 +1736,51 @@ citation discipline (render_acid amb.c:2726-2853, render_bass amb.c:2601-2724,
 pad_coefs/VOWEL/BREATH amb.c:844-899, 723-725) but NOT landed; each carries
 its own witness plan in the wave contract. Stage 5 (echo) remains DESIGN-ONLY
 per the RAM-wall math (274 KiB excluded pending owner pool act).
+
+## 20. VP wave -- stage 1C correction package + stages 2-4 landing home
+
+Owner verdict driving this section: stage-1 drums passed every measurement gate
+and still failed the ear ("Gliser semple is foruble 8bit... compared to the hyp
+1 is like a todler"). CODE IS THE TERRITORY: every mechanism below cites
+file:line into the pinned study clone ~/workspace/hyp1-study/clones/fm1-HYP1 @
+825bf72 (app/dsp/amb.c, GPL-3.0-only; credits line of record in CREDITS.md).
+
+### 20.1 Correction package (a)-(e), with measured evidence
+
+| Item | Change | Evidence |
+|---|---|---|
+| (a) Register alignment | 9 authored tables' kick cells MIDI 45 -> 33 (A1); FILL stamp follows | amb.c:1300 kick_note()=28+(root+8)%12, root 9 -> 33; suite witness test_register_alignment_every_kick_cell_is_a1; sub-band share 16.5% -> 29.0% |
+| (b) Gain-trim normalization | 4 downward-only per-source Q15 trims (tonal/bed/kick/hat, all 10519 = -9.71 dB) wired at contribution sites | artifacts README trim table; post-correction deltas kick +0.12 dB / hats +0.55 dB / groove -0.15 dB (was +9.7..+10.1); VpHeadroomLedger mirror updated EXACT (trims included) |
+| (c) Character refinement | intermediate +-6000 rumble clamp REMOVED (no studied counterpart: amb.c:3085-3093 sums rumble unsaturated; drive-only saturation amb.c:3095 fm_tanhf ~ our soft-knee curve); body clip +-24000 + drive asymptote +-20480 keep the ledger exact | test_rumble_clamp_removed_code_faithful; headroom ledger unchanged by construction (trim monotone-shrink argument) |
+| (d) Missing pairs regenerated | hats-gliser.wav + groove-gliser.wav NOW WRITTEN (stage-1 silent shortfall closed); RAW variants of all three moments preserved; baseline-render continuity proved byte-exact FIRST (rebuilt 8c246d0 engine == committed kick-gliser.wav sha 0e3e26b4...) | artifacts README inventory + gliser-scripts/ provenance dir |
+| (e) Dual acceptance gate | spectral windows published per moment (README table e); owner-ear sign-off workflow stated in README + PR body: mechanical+spectral gates pass => merge under standing authority; owner rejection after 1C => correction wave follows | README "Acceptance dual gate" section |
+
+Golden re-baseline (announced ritual per 15.2): old sha256 9ac7f248... -> new
+9d90ef1e..., frames 167424 @ 44100 unchanged; MANIFEST machine-rewritten by
+scripts/regen_golden.py --write; app.json engine_sha256 pin repinned to shipped
+source in the same commit.
+
+### 20.2 Stage witnesses (1C legs)
+
+- Suites: app 100 -> 105 OK (StageOneCCorrections x5 added); root 136 OK
+  (floors held; no shrink).
+- Chip law: zero new int64-mult sites beyond the declared 9 (trim products are
+  word-sized int32 * Q15 constants); zero 64-bit divisions; zero float/double
+  tokens in code (comments excluded); whole-file scan-tested by the existing
+  test_vp_blocks_are_integer_only_no_64bit_division leg.
+- Determinism: trim/clamp/register changes are deterministic functions of the
+  seed-carried state; regen internal double-render equality enforces it.
+- NOVP/NOSLICE control builds still compile (trim defines live OUTSIDE the
+  GL_VP_DRUMS guard on purpose -- structural witness
+  test_trims_live_outside_vp_guard).
+- Tick cost [H] host-measured: see wave summary (AUDPROBE protocol unchanged).
+- Device relay build + package sha + identity decode + attestation legs:
+  executed on the FINAL tree this wave (closes the stage-1 PENDING leg);
+  results in the wave summary + PR body.
+
+### 20.3 Staging honesty for stages 2-5
+
+Stage 2 (acid SVF cascade + generative masks), stage 3 (drone), stage 4 (pad
+family min-viable), stage 5 (echo DESIGN-ONLY against the 274 KiB RAM wall)
+carry their own design/citation/witness sections appended below as they land;
+nothing half-ships silently.
