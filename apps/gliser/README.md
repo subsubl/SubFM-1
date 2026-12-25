@@ -32,7 +32,7 @@ brain on this hardware — the machinery first, the polish later.
 | **SAVE** | remember your setup: tempo, sea state, pattern, levels, colours and mutes come back the next time you power on |
 | **REC** | arm the race clock — on REGATTA: a countdown, four bars of racing, and your best run saved as a ghost boat to race next time |
 | **FX** | spray and wake on / off |
-| **SEL** | HUD page: activity meter / about |
+| **SEL** | HUD page: activity meter / crossing log / about — turn cycles forward through all three |
 | **ENV** (hold) | the lead keeps ringing while you hold it |
 | **LFO** | gentle motion on demand: tap once and the lead line sways with vibrato while the whole mix breathes with a soft pulse; tap again to let it rest. Its rate follows your tempo — and its switch lives for the current power-on only |
 | **MASTER** | volume (as always) |
@@ -92,6 +92,34 @@ a fresh record flashes **NEW BEST** across the sea. Stop mid-race, change the
 pattern, or tap REC again and the attempt simply doesn't count — nothing
 half-finished is ever stored.
 
+## Keeping score
+
+Turn **SEL** to the middle page — the **crossing log** — and the numbers of
+your current visit are there in plain figures: how far the boat has travelled
+(wake-cells crossed), the beats it has survived, the longest **chain** you've
+strung together through busy passages (every packed beat links the chain; a
+whitewater-packed beat links it twice; let the music rest and the chain starts
+over — the log also keeps the longest chain of the session), how many races
+you've finished, and how your latest finish compares with your **personal
+best** (first finish ever says FIRST; a later finish below your best shows the
+signed gap, so you always know exactly what the water cost you). Underneath,
+the **records board**: the standing best score you've ever posted, on which
+pattern, beside two little lamps.
+
+Those lamps are your **earned gear**, and the economy is deliberately simple
+and honest — no timers, no randomness, nothing for sale:
+
+- **Gold wake** — once your best race score reaches 20, the foam trailing the
+  boat turns gold while you cross.
+- **Night livery** — reach 32, the maximum a clean four-bar regatta can score
+  (busy-but-flat water, every beat, zero whitewater stirs), and your boat
+  changes into its night colours: dark hull, warm deck, pale sail. It is the
+  perfect-four-bars certificate, worn on the water.
+
+Gear, once earned, is yours for good — it stands with your saved best runs and
+comes back every power-on. The thresholds are fixed facts about racing well,
+not moving targets.
+
 ## Feeling the motion
 
 Tap **LFO** and the tune starts to breathe: the lead line picks up a gentle
@@ -116,7 +144,10 @@ decision) lives in `TECHNICAL.md`.
   What is NOT kept: your position mid-crossing, your laps and the wake behind
   you — every power-on starts a fresh crossing from the dock, by design — and
   the LFO's engage switch rests too (tap it again each visit; a deliberate
-  choice for this version, reasoned in `TECHNICAL.md`). The engineering story
+  choice for this version, reasoned in `TECHNICAL.md`). The crossing log's
+  session figures live and die with the visit the same way: docking with HOME
+  resets them alongside the boat, while your best runs and any earned gear
+  stand firm. The engineering story
   (and why saving waits for silence on this hardware) lives in `TECHNICAL.md`.
 - The scene survey found no speedboat-themed app among the 583 FM-1 firmwares
   catalogued on 2026-12-24 (the nearest neighbour was SURF SLOOP, a surf game

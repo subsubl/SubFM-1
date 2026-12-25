@@ -297,5 +297,90 @@ class GliserSliceWave(unittest.TestCase):
                          fields["sha256"], "golden wav drifted from its MANIFEST")
 
 
+class GliserProgressWave(unittest.TestCase):
+    """Root-level wiring for the G2 progression & scoring wave: the things
+    the ROOT must know without duplicating the app's deep suite -- the new
+    witness script's house format (<ms> prefixes, exercised surfaces), the
+    WRITTEN-DOWN storage-stance verdict in the manifest (runtime-only deferral
+    with the frozen-length figure, per the storage clause), and the doc-sweep
+    truthfulness of the three new public surfaces. Identity/version fields stay
+    untouched: NO publish acts (the owner-gated next drop awaits his call)."""
+
+    def test_progression_script_house_format(self):
+        p = APP / "scripts" / "z-gliser_prog.txt"
+        self.assertTrue(p.exists(), "progression witness script missing")
+        events = [l for l in p.read_text().splitlines()
+                  if l.strip() and not l.strip().startswith("#")]
+        self.assertTrue(events)
+        for line in events:
+            self.assertRegex(line.strip(), r"^\d+\s+\S+",
+                             f"{p.name}: event line lacks the '<ms>' prefix "
+                             f"(silently skipped): {line!r}")
+        self.assertTrue(events[-1].strip().endswith("end"),
+                        f"{p.name} must end with 'end'")
+        # surfaces the witness relies on: transport arm/play, REC (race),
+        # HOME (dock rhythm), SEL (page cycle), player notes, KNOB4 pattern
+        # taps and shots for the pixel legs. Unlike the slice script this one
+        # INTENTIONALLY carries persistence/race surfaces (it witnesses the
+        # fin arithmetic and the dock rhythm); its isolation claim is the
+        # double-run itself, asserted inside the probe driver.
+        text = "\n".join(events)
+        for needle in ("btn 12", "btn 13", "btn 8", "btn 3", "midi 0x90",
+                       "enc 4", "shot"):
+            self.assertIn(needle, text,
+                          f"{p.name} must exercise {needle!r}")
+
+    def test_manifest_declares_progression_with_written_storage_verdict(self):
+        aj = json.loads((APP / "app.json").read_text())
+        for feat in ("session-stats", "records-board", "milestone-unlocks"):
+            self.assertIn(feat, aj["features"],
+                          "the shipped progression features must be honest "
+                          "manifest rows")
+        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
+        self.assertEqual(aj["data_family"], "GLSR")
+        self.assertEqual(aj["product"], "FM-1_170",
+                         "assigned identity family FM-1_17x must not drift")
+        note = aj["_provenance"].get("progression_note", "")
+        self.assertTrue(note, "the progression-wave provenance note must exist")
+        low = note.lower()
+        self.assertIn("runtime-only", low,
+                      "the STORAGE-STANCE verdict must be written down "
+                      "(runtime-only + derived-from-existing-record), not "
+                      "improvised mid-wave")
+        self.assertIn("54", note,
+                      "the frozen schema-v2 length figure must appear in the "
+                      "verdict (the clause demands the stance be prominent)")
+        src = aj["_provenance"]["engine_source"]
+        self.assertIn("G2 progression wave", src,
+                      "engine_source must announce the wave")
+        self.assertIn("UNCHANGED", src[src.index("G2 progression wave"):],
+                      "engine_source must state the golden-audio fixture was "
+                      "NOT re-baselined by this wave")
+
+    def test_docs_sweep_covers_the_new_surfaces(self):
+        """README gains the musician-voice rows (SEL three pages + Keeping
+        score section); TECHNICAL.md gains the engineering home with the
+        prominent verdict; CREDITS.md cites the studied cadence shape."""
+        readme = (APP / "README.md").read_text()
+        sel_row = next(l for l in readme.splitlines() if l.startswith("| **SEL**"))
+        self.assertIn("crossing log", sel_row.lower(),
+                      "README control table must document the grown SEL job")
+        self.assertIn("## Keeping score", readme,
+                      "README must carry the musician-voice progression rows")
+        tech = (APP / "TECHNICAL.md").read_text()
+        self.assertIn("## 17. Progression & scoring", tech,
+                      "TECHNICAL.md must carry the engineering home")
+        v = tech[tech.index("### 17.6"):]
+        v = v[:v.index("### 17.7")]
+        self.assertIn("STORAGE-STANCE VERDICT", v,
+                      "the verdict must be PROMINENT per the storage clause")
+        self.assertIn("V3 DESIGN SKETCH", v,
+                      "the deferred branch demands a documented v3 sketch")
+        credits = (APP / "CREDITS.md").read_text()
+        self.assertIn("Milestone-cadence shape", credits,
+                      "CREDITS.md must cite the studied pattern where leaned on")
+
+
 if __name__ == "__main__":
     unittest.main()

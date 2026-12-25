@@ -15,12 +15,18 @@ LOWEST (bit 0 = column 0), packed left-to-right as the row fills:
     'd' 2  deck / cabin
     's' 3  sail / spray highlight
 
-Two tables ship (G1 race-modes wave):
+Three tables ship (the third added by the G2 progression wave):
   GL_SPR_ROWS       -- the runner's speedboat (solid, full ink)
   GL_SPR_GHOST_ROWS -- the GHOST echo boat: the same silhouette reduced to a
                        dashed outline + waterline, so a persisted best run
-                       reads as an echo on the water (runtime inks are
-                       palette-indirect: the C_GHOST_* tokens in app.c).
+                       reads as an echo on the water (G1 race modes; runtime
+                       inks are palette-indirect: the C_GHOST_* tokens)
+  GL_SPR_ROWS_NIGHT -- the NIGHT LIVERY unlock (G2 progression): a distinct
+                       authored livery -- swept sail over a long hull with an
+                       amber cabin strip -- drawn ONLY when the milestone is
+                       earned (gear derived from the standing persisted best;
+                       runtime inks are palette-indirect: the C_NIGHT_* tokens
+                       in app.c). Same marker discipline, same drift guard.
 
 House single-file law (an app is ONE C file; the builder copies exactly it):
 the packed rows are embedded INSIDE src/app.c between generation markers, as
@@ -66,6 +72,21 @@ BOAT_GHOST = [
     "....dddddd......",
     "................",
 ]
+# G2 progression: the NIGHT LIVERY unlock -- a distinct authored livery (NOT a
+# recolor of the runner: a swept-back sail over a long low hull with an amber
+# cabin strip, so the earned gear reads as a different boat at a glance).
+# Rendered through the C_NIGHT_* palette-indirect tokens in app.c; drawn only
+# while the milestone stands (gear derived from the persisted best).
+BOAT_NIGHT = [
+    ".......ss.......",
+    "......sdd.......",
+    ".....sddd.......",
+    "....shhhdss.....",
+    "..sshhhhhdss....",
+    ".shhhhhhhhs.....",
+    "..ddddddd.......",
+    "................",
+]
 INK = {".": 0, "h": 1, "d": 2, "s": 3}
 W, H = 16, 8
 
@@ -85,13 +106,18 @@ def pack_rows(art) -> list:
 def pack() -> str:
     boat = pack_rows(BOAT)
     ghost = pack_rows(BOAT_GHOST)
+    night = pack_rows(BOAT_NIGHT)
     assert boat != ghost, "ghost art must differ from the runner (echo not vacated)"
+    assert night != boat and night != ghost, "night livery must be its own art"
+    assert any(night), "night livery did not vacate entirely either"
     L = [
         BEGIN,
         "/* 16x8 boat, 2 bits a pixel, one uint32 a row, first pixel lowest;",
         " * runtime inks are palette-indirect (the C_* tokens in app.c).",
         " * GL_SPR_ROWS = the runner; GL_SPR_GHOST_ROWS = the ghost echo boat",
-        " * (G1 race modes: persisted best runs replay as these echoes). */",
+        " * (G1 race modes: persisted best runs replay as these echoes);",
+        " * GL_SPR_ROWS_NIGHT = the NIGHT LIVERY unlock (G2 progression:",
+        " * drawn only while the earned milestone stands). */",
         "#define GL_SPR_W 16u",
         "#define GL_SPR_H 8u",
         "",
@@ -102,6 +128,10 @@ def pack() -> str:
     L += ["};", ""]
     L.append("static const uint32_t GL_SPR_GHOST_ROWS[GL_SPR_H] = {")
     for v in ghost:
+        L.append(f"    0x{v:08X}u,")
+    L += ["};", ""]
+    L.append("static const uint32_t GL_SPR_ROWS_NIGHT[GL_SPR_H] = {")
+    for v in night:
         L.append(f"    0x{v:08X}u,")
     L += ["};", END]
     return "\n".join(L)

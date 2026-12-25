@@ -1652,5 +1652,353 @@ class SliceLaw(unittest.TestCase):
                          "resident mark set drifted -- STOP-AND-REPORT law")
 
 
+class ProgressionLaw(unittest.TestCase):
+    """G2 progression wave: session telemetry, the records board and the
+    milestone unlocks mirrored independently in pure python (house idiom:
+    mirrors RECOMPUTE from parsed constants and tables, they never paste).
+    Covers: the density-weighted chain law at every boundary plus saturation;
+    gear derivation as a PURE, monotone, refusal-safe function of the standing
+    persisted best; the PROVABLE quiet-race score ceiling and its coupling to
+    the NIGHT LIVERY threshold (the perfect-four-bars certificate); signed-delta
+    bounds; the storage stance STRUCTURALLY (schema v2 frozen at its recomputed
+    length, zero progression tokens anywhere near the flash-facing surface);
+    the dock rhythm (session log resets, records never do); consume-only
+    containment (scoring writes nothing back into the tick domain -- the
+    structural complement of probe witnesses 5/6); the LOG page glyph budget
+    recomputed against the platform font's advance table; and the night-livery
+    sprite-table + palette-token disciplines."""
+
+    def consts(self) -> dict:
+        t = src()
+        out = {}
+        for name in ["GL_BUSY_ON", "GL_RUSH_ON", "GL_CHOP_PEN", "GL_RACE_BARS",
+                     "GL_STAT_DIST_MAX", "GL_COMBO_CAP", "GL_UNLOCK_WAKE",
+                     "GL_UNLOCK_LIVERY", "GL_SCORE_HI", "GL_GHOST_SLOTS",
+                     "GL_GH_HDR"]:
+            m = re.search(rf"#define {name}\s+(\d+)u?", t)
+            if m is None:
+                self.fail(f"{name} define not found")
+            out[name] = int(m.group(1))
+        # GL_SESS_LEN2 is an EXPRESSION (frozen v2 envelope), not a bare
+        # integer -- parse it symbolically so the mirror recomputes rather
+        # than pastes (house idiom).
+        m = re.search(r"#define GL_SESS_LEN2\s+\((\d+)u \+ GL_GHOST_SLOTS \* GL_GH_SLOT \+ (\d+)u\)", t)
+        self.assertIsNotNone(m, "GL_SESS_LEN2 formula drifted from the frozen shape")
+        out["GL_SESS_LEN2_BASE"] = int(m.group(1)) + int(m.group(2))
+        out["GL_RACE_BEATS"] = out["GL_RACE_BARS"] * 4
+        return out
+
+    @staticmethod
+    def _body(fn_name: str) -> str:
+        """Extract a static function's body (up to the column-0 closing brace).
+        Anchored on the column-0 'static' definition line so comment prose
+        naming the function can never masquerade as its definition."""
+        t = src()
+        m = re.search(rf"^static\s+[^\n]*\b{re.escape(fn_name)}\(", t, re.M)
+        if m is None:
+            raise AssertionError(f"{fn_name} not found")
+        j = t.index("\n}", m.end())
+        return t[m.start():j]
+
+    def pat_beats(self, pat_name: str, mute: int = 0):
+        t = src()
+        m = re.search(rf"static const uint8_t {pat_name}\[4\]\[16\] = \{{(.*?)\n\}};", t, re.S)
+        self.assertIsNotNone(m, f"{pat_name} not found")
+        rows = re.findall(r"\{([^{}]*)\}", m.group(1))
+        notes = [[int(x) for x in r.split(",")] for r in rows]
+        beats = []
+        for b in range(4):
+            n = 0
+            for s in range(4):
+                for lane in range(4):
+                    if notes[lane][b * 4 + s] and mute != lane + 1:
+                        n += 1
+            beats.append(n)
+        return beats
+
+    # -- the chain law -------------------------------------------------------
+    def test_chain_weighting_and_saturation_mirror(self):
+        c = self.consts()
+        busy, rush = c["GL_BUSY_ON"], c["GL_RUSH_ON"]
+        cap, dmax = c["GL_COMBO_CAP"], c["GL_STAT_DIST_MAX"]
+
+        def feed(dist, chain, top, d, step):
+            dist = min(dist + step, dmax)
+            if d >= busy:
+                chain = min(chain + 1 + (1 if d >= rush else 0), cap)
+                top = max(top, chain)
+            else:
+                chain = 0
+            return dist, chain, top
+
+        # boundary behaviour at every ladder rung
+        self.assertEqual(feed(0, 0, 0, busy - 1, 1)[1], 0)      # flat breaks
+        self.assertEqual(feed(0, 0, 0, busy, 2)[1], 1)          # busy earns 1
+        self.assertEqual(feed(0, 0, 0, rush - 1, 2)[1], 1)      # still 1
+        self.assertEqual(feed(0, 0, 0, rush, 3)[1], 2)          # rush earns 2
+        # saturation: long busy streaks pin at the cap, distance at the bound
+        dist, chain, top = 0, 0, 0
+        for _ in range(cap * 3):
+            dist, chain, top = feed(dist, chain, top, rush, 3)
+        self.assertEqual(chain, cap)
+        self.assertEqual(top, cap)
+        self.assertLessEqual(dist, dmax)
+        # top never loses to a breaking streak
+        _, chain2, top2 = feed(dist, cap, top, busy - 1, 1)
+        self.assertEqual(chain2, 0)
+        self.assertEqual(top2, top)
+
+    # -- gear derivation ------------------------------------------------------
+    def test_gear_derivation_pure_monotone_refusal_safe(self):
+        c = self.consts()
+        wake, live, hi = c["GL_UNLOCK_WAKE"], c["GL_UNLOCK_LIVERY"], c["GL_SCORE_HI"]
+
+        def gear(steps_present: bool, score: int) -> int:
+            g = 0
+            if steps_present:
+                if score >= wake:
+                    g |= 1
+                if score >= live:
+                    g |= 2
+            return g
+
+        # refusal culture extends to rewards: no standing record => no gear,
+        # whatever a corrupt score field might claim
+        self.assertEqual(gear(False, hi), 0)
+        self.assertEqual(gear(False, 999), 0)
+        # monotone in the score, tiered honestly
+        prev = gear(True, 0)
+        for score in range(0, hi + 1):
+            g = gear(True, score)
+            self.assertGreaterEqual(g, prev)
+            prev = g
+        self.assertEqual(gear(True, wake - 1), 0)
+        self.assertEqual(gear(True, wake), 1)
+        self.assertEqual(gear(True, live - 1), 1)
+        self.assertEqual(gear(True, live), 3)
+        self.assertEqual(gear(True, hi), 3)
+        # STRUCTURAL purity: the C body reads ONLY the standing best record
+        body = self._body("gl_gear_bits")
+        ids = set(re.findall(r"\b(gl_\w+|GL_\w+)\b", body))
+        allowed = {"gl_gear_bits", "gl_gh_steps", "gl_gh_score", "GL_UNLOCK_WAKE",
+                   "GL_UNLOCK_LIVERY"}
+        self.assertTrue(ids <= allowed,
+                        f"gear derivation reads foreign state: {ids - allowed}")
+
+    # -- the ceiling certificate ---------------------------------------------
+    def test_quiet_regatta_ceiling_couples_to_the_livery_threshold(self):
+        c = self.consts()
+        busy, rush, pen = c["GL_BUSY_ON"], c["GL_RUSH_ON"], c["GL_CHOP_PEN"]
+        beats_reg = c["GL_RACE_BEATS"]
+
+        def contrib(d: int) -> int:
+            s, chop = 1, 0
+            if d >= busy:
+                s = 2
+            if d >= rush:
+                s = 3
+                chop = 1
+            return s - pen * chop
+
+        # exhaustive per-beat bound: NO density anywhere beats the busy-flat
+        # rung (rush trades +1 cell for -pen points => strictly worse)
+        mx = max(contrib(d) for d in range(256))
+        self.assertEqual(mx, 2)
+        ceiling = mx * beats_reg
+        # the clean REGATTA groove is busy-but-flat on every bar => a QUIET
+        # race (zero player accrual) rides groove[beat & 3] for all 16 beats
+        # and ATTAINS the ceiling exactly (attainability, not just a bound)
+        groove = self.pat_beats("GL_PAT_REGATTA", mute=0)
+        self.assertTrue(all(busy <= d < rush for d in groove),
+                        f"clean groove must stay busy-but-flat: {groove}")
+        quiet_total = sum(contrib(groove[beat & 3]) for beat in range(beats_reg))
+        self.assertEqual(quiet_total, ceiling)
+        # the unlock economy rides the certificate: LIVERY == the ceiling
+        # (the perfect-four-bars certificate), WAKE tiers below it, and both
+        # sit inside the stored-score domain
+        self.assertEqual(c["GL_UNLOCK_LIVERY"], ceiling)
+        self.assertLess(c["GL_UNLOCK_WAKE"], ceiling)
+        self.assertLessEqual(ceiling, c["GL_SCORE_HI"])
+
+    # -- signed delta ---------------------------------------------------------
+    def test_signed_delta_never_wraps(self):
+        c = self.consts()
+        hi = c["GL_SCORE_HI"]
+        # delta = score - prev_best with both inside the stored domain
+        self.assertLess(hi, 2**15)               # int16 headroom proven
+        # every reachable pair survives an int16 two's-complement round-trip
+        # unchanged (no wrap, no sign flip): the readout can never lie
+        for a in (0, 1, hi // 2, hi):
+            for b in (0, 1, hi // 2, hi):
+                d = a - b
+                self.assertEqual((((d + 0x8000) & 0xFFFF) - 0x8000), d)
+
+    # -- storage stance -------------------------------------------------------
+    def test_storage_stance_v2_frozen_zero_new_bytes(self):
+        c = self.consts()
+        # the record length STILL recomputes to the frozen v2 envelope
+        slot = c["GL_GH_HDR"] + c["GL_RACE_BARS"] * 4
+        len2 = c["GL_SESS_LEN2_BASE"] + c["GL_GHOST_SLOTS"] * slot
+        self.assertEqual(len2, 54, "schema v2 is FROZEN at 54 B by suite pins")
+        # STRUCTURAL: no progression token anywhere in the flash-facing block
+        t = src()
+        a = t.index("GL-PERSIST BEGIN")
+        b = t.index("GL-PERSIST END")
+        block = t[a:b]
+        for tok in ["gl_stat_", "gl_combo", "gl_gear", "GL_UNLOCK_", "GL_PAGE_N",
+                    "gl_draw_log", "gl_put_i", "GLC_WAKE_GOLD", "GLC_NIGHT_",
+                    "progression"]:
+            self.assertNotIn(tok, block,
+                             f"progression token {tok!r} leaked toward the "
+                             "storage surface -- the stance is runtime-only "
+                             "+ derived-from-existing-record")
+
+    def test_dock_rhythm_resets_session_only(self):
+        body = self._body("gl_stats_dock")
+        assigned = set(re.findall(r"^\s*(gl_\w+)\s*=", body, re.M))
+        self.assertEqual(assigned, {"gl_stat_dist", "gl_combo", "gl_combo_best",
+                                    "gl_stat_races", "gl_stat_delta",
+                                    "gl_stat_first"},
+                         "the dock rhythm must reset EXACTLY the session log")
+        self.assertNotIn("gl_gh_", body,
+                         "records NEVER dock -- they stand (same doctrine as "
+                         "G1's voids)")
+
+    def test_scoring_is_consume_only_at_two_sites(self):
+        t = src()
+        calls = re.findall(r"^\s*gl_stats_beat\(([^)]*)\);", t, re.M)
+        self.assertEqual(len(calls), 2,
+                         "exactly TWO consumption points (ordinary advance + "
+                         "regatta law) -- a third site would risk double-book")
+        self.assertIn("beat_on, step", "".join(calls))
+        self.assertIn("d, step", "".join(calls))
+        # STRUCTURAL containment: the scoring/gear/dock/formatter bodies write
+        # NOTHING back into the tick domain (ring, recorder, ghosts, cell,
+        # wake, patterns, tempo) nor touch storage -- the binding regression
+        # law (probe witnesses 5/6) holds BY CONSTRUCTION, not just by witness
+        for fn in ["gl_stats_beat", "gl_gear_bits", "gl_stats_dock", "gl_put_i"]:
+            body = self._body(fn)
+            forbidden = re.findall(
+                r"\b(glq_\w+|gl_rec_\w+|gl_gh_\w+|gl_cell\w*|gl_wake\w*|"
+                r"gl_pat_beats|clk_tempo)\s*(?:=[^=]|\+\+|--)", body)
+            self.assertEqual(forbidden, [],
+                             f"{fn} writes tick-domain state: {forbidden}")
+            self.assertNotIn("settings_", body)
+            self.assertNotIn("area_", body)
+
+    # -- rendering disciplines ------------------------------------------------
+    def test_log_page_glyph_budget_recomputed(self):
+        import os
+        root = APP.parents[1]
+        subcore = Path(os.environ.get("GLISER_SUBCORE",
+                                      root / "firmware" / "subcore"))
+        fh = subcore / "firmware" / "gen" / "felucca_font.h"
+        if not fh.exists():
+            self.skipTest("SubCore font header not available")
+        txt = fh.read_text()
+        m = re.search(r"FONT_S_ADV\[95\] = \{([^}]*)\}", txt)
+        self.assertIsNotNone(m, "FONT_S_ADV table not found")
+        adv = [int(x.strip()) for x in m.group(1).split(",") if x.strip()]
+
+        def width(s: str) -> int:
+            return sum(adv[ord(ch) - 32] for ch in s)
+
+        c = self.consts()
+        # box widths parsed straight out of the renderer's draw calls; row 4
+        # carries TWO mutually-exclusive draws (record headline vs empty
+        # state) sharing one governed box, so dedupe by y into four rows
+        body = self._body("gl_draw_log")
+        rows = {}
+        for m in re.finditer(r"draw_text_box\(\s*\d+,\s*(\d+),\s*(\d+),", body):
+            rows.setdefault(int(m.group(1)), int(m.group(2)))
+        boxes = [rows[y] for y in sorted(rows)]
+        self.assertEqual(len(boxes), 4, "four governed rows expected")
+        # pattern names parsed from the engine (longest is the long pole)
+        m_names = re.search(r"GL_PAT_NAMES\[3\] = \{([^}]*)\}", src())
+        self.assertIsNotNone(m_names, "GL_PAT_NAMES table not found")
+        names = re.findall(r'"([^"]+)"', m_names.group(1))
+        longest = max(names, key=len)
+        dist_digits = len(str(c["GL_STAT_DIST_MAX"]))
+        cap_digits = len(str(c["GL_COMBO_CAP"]))
+        hi_digits = len(str(c["GL_SCORE_HI"]))
+        worst = [
+            # row 1: distance (saturating) + beats (uint32 theoretical max)
+            f"DIST {'9' * dist_digits}  BEATS 4294967295",
+            # row 2: chain + top at the saturation cap
+            f"CHAIN x{'9' * cap_digits}  TOP x{'9' * cap_digits}",
+            # row 3: runs (u8) + the widest personal-best readout
+            f"RUNS 255  PB -{'9' * hi_digits}",
+            # row 4: records headline at the stored-score bound
+            f"BEST {'9' * hi_digits}  {longest}",
+        ]
+        alt = [f"RUNS 255  PB FIRST", f"NO RUNS YET"]
+        for s, box in zip(worst, boxes):
+            self.assertLessEqual(width(s), box,
+                                 f"LOG row overflows its box: {s!r}")
+        for s in alt:
+            self.assertLessEqual(width(s), boxes[2],
+                                 f"LOG placeholder overflows: {s!r}")
+
+    def test_night_livery_table_discipline(self):
+        t = src()
+        a = t.index("GL-SPRITE BEGIN")
+        b = t.index("GL-SPRITE END")
+        block = t[a:b]
+
+        def table(name):
+            m = re.search(rf"static const uint32_t {name}\[[^\]]*\] = \{{([^}}]*)\}}",
+                          block)
+            self.assertIsNotNone(m, f"{name} not found in the marker block")
+            vals = [int(x.strip().removesuffix("u"), 0)
+                    for x in m.group(1).split(",") if x.strip()]
+            return vals
+
+        night = table("GL_SPR_ROWS_NIGHT")
+        runner = table("GL_SPR_ROWS")
+        ghost = table("GL_SPR_GHOST_ROWS")
+        self.assertEqual(len(night), 8)
+        # distinct authored art in BOTH directions (an unlock that renders
+        # identically to the base boat would be a silent scope lie)
+        self.assertNotEqual(night, runner)
+        self.assertNotEqual(night, ghost)
+        self.assertNotEqual(runner, ghost)
+        # non-vacuous: the night art carries ink (some pixel bit set)
+        ink = sum(bin(v).count("1") for v in night)
+        self.assertGreater(ink, 0)
+        # 2-bit packing discipline: every row fits sixteen 2-bit fields
+        for v in night:
+            self.assertLess(v, 2**32)
+
+    def test_gear_inks_stay_palette_indirect(self):
+        t = src()
+        for tok in ["GLC_WAKE_GOLD", "GLC_NIGHT_HULL", "GLC_NIGHT_DECK",
+                    "GLC_NIGHT_SAIL"]:
+            m = re.search(rf"#define {tok}\s+(.+)", t)
+            self.assertIsNotNone(m, f"{tok} define not found")
+            self.assertRegex(m.group(1), r"^RGB\(",
+                             f"{tok} must ride the palette-indirect token "
+                             "family (a skin wave swaps VALUES, never code)")
+        # and the renderer SELECTS through the tokens (no raw literals in the
+        # gear-driven branches)
+        sea = self._body("gl_draw_sea")
+        self.assertIn("GLC_WAKE_GOLD", sea)
+        self.assertIn("GLC_NIGHT_HULL", sea)
+        self.assertIn("GL_SPR_ROWS_NIGHT", sea)
+
+    def test_ctrl_map_rows_document_the_g2_jobs(self):
+        t = src()
+        a = t.index("CTRL-MAP BEGIN")
+        b = t.index("CTRL-MAP END")
+        block = t[a:b]
+        sel = re.search(r"BTN_SEL:(.*)", block)
+        home = re.search(r"BTN_HOME:(.*)", block)
+        self.assertIsNotNone(sel)
+        self.assertIsNotNone(home)
+        self.assertIn("three pages", sel.group(1))
+        self.assertIn("CROSSING LOG", sel.group(1))
+        self.assertIn("session log", home.group(1))
+        self.assertIn("DOCKS", home.group(1))
+
+
 if __name__ == "__main__":
     unittest.main()
