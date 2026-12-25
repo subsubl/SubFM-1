@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-25T11:38:05Z",
+  "updated": "2026-12-25T11:48:08Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
   "firmwares": [
     {
       "id": "gliser",
       "name": "GLISER Sound System",
-      "version": "0.1",
+      "version": "0.2",
       "author": "Prometheus lab / subsubl",
       "license": "GPL-3.0-only",
       "description": "A speedboat rides your tune: press PLAY and it crosses the water one wake-cell per beat, faster when the music is busy. On REGATTA, tap REC to race: chop fed by musical density, best runs kept as ghost boats. SAVE remembers your setup. Proof-of-concept coupled overlay on SubCore.",
@@ -18,16 +18,16 @@
         "poc"
       ],
       "artifact": {
-        "url": "https://github.com/subsubl/SubFM-1/releases/download/gliser-v0.1/gliser-0.1.fwsc",
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/gliser-v0.2/gliser-0.2.fwsc",
         "urls": [
-          "https://subsubl.github.io/SubFM-1/fw/gliser-0.1.fwsc",
-          "https://github.com/subsubl/SubFM-1/releases/download/gliser-v0.1/gliser-0.1.fwsc"
+          "https://subsubl.github.io/SubFM-1/fw/gliser-0.2.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/gliser-v0.2/gliser-0.2.fwsc"
         ],
-        "sha256": "9d88dfdbe63fa27ebb42fc5de7e00b03876e18a9452cc6568a8c53f2b8c78eb7",
+        "sha256": "78bac6d25005b6975ad82477e1fc2f104ac746e141c209ea717e431fa8e55181",
         "size_bytes": 612276,
         "format": "fwsc"
       },
-      "identity": "FM-1_171",
+      "identity": "FM-1_172",
       "min_subcore": "subcore-v0.3.1",
       "boards": [
         "fm1"
