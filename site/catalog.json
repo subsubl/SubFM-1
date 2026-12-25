@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-25T00:25:18Z",
+  "updated": "2026-12-25T11:38:05Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
   "firmwares": [
@@ -10,7 +10,7 @@
       "version": "0.1",
       "author": "Prometheus lab / subsubl",
       "license": "GPL-3.0-only",
-      "description": "A speedboat rides your tune: press PLAY and a little internally-clocked loop plays while the boat crosses the water one wake-cell per beat, faster when the music is busy. SAVE remembers your setup for next time. Proof-of-concept coupled overlay on SubCore.",
+      "description": "A speedboat rides your tune: press PLAY and it crosses the water one wake-cell per beat, faster when the music is busy. On REGATTA, tap REC to race: chop fed by musical density, best runs kept as ghost boats. SAVE remembers your setup. Proof-of-concept coupled overlay on SubCore.",
       "tags": [
         "game",
         "overlay",
