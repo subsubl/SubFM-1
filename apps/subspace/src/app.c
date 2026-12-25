@@ -214,19 +214,31 @@ static const char *const KNOB_LABEL[SS_NVIEWS][4] = {
 /* =========================================================================
  * Integer Math Helpers (zero float, zero libgcc div64)
  * ========================================================================= */
-static inline int32_t m15(int32_t a, int32_t b)
+#if defined(__GNUC__) || defined(__clang__)
+#define SS_INLINE static inline __attribute__((always_inline))
+#else
+#define SS_INLINE static inline
+#endif
+
+SS_INLINE int32_t m15(int32_t a, int32_t b)
 {
     return (int32_t)(((int64_t)a * (int64_t)b) >> 15);
 }
 
-static inline int32_t sat16(int32_t x)
+/* Fast 32-bit Q15 multiply: safe when |a|<=32767 and |b|<=65535 (product < 2^31) */
+SS_INLINE int32_t m15_32(int32_t a, int32_t b)
+{
+    return (a * b) >> 15;
+}
+
+SS_INLINE int32_t sat16(int32_t x)
 {
     if (x > 32767) return 32767;
     if (x < -32767) return -32767;
     return x;
 }
 
-static inline int32_t clamp_i32(int32_t x, int32_t lo, int32_t hi)
+SS_INLINE int32_t clamp_i32(int32_t x, int32_t lo, int32_t hi)
 {
     if (x < lo) return lo;
     if (x > hi) return hi;
@@ -234,23 +246,23 @@ static inline int32_t clamp_i32(int32_t x, int32_t lo, int32_t hi)
 }
 
 /* Unity-gain odd-symmetric cubic soft-limiter: f(x) = x - (4/27)x^3 for |x|<1.5,
- * clamping smoothly to +/-32767 at |x|>=49152. Zero divisions, exact slope 1.0 at 0. */
-static int32_t soft_tape(int32_t x)
+ * clamping smoothly to +/-32767 at |x|>=49152. Pure 32-bit, zero divisions. */
+SS_INLINE int32_t soft_tape(int32_t x)
 {
     int32_t neg = (x < 0);
-    int32_t ax;
-    int32_t u2, u3, c;
+    int32_t ax, h, u2, u3, c;
     if (x == (-2147483647 - 1)) return -32767;
     ax = neg ? -x : x;
     if (ax >= 49152) return neg ? -32767 : 32767;
-    u2 = (int32_t)(((int64_t)ax * (int64_t)ax) >> 15);
-    u3 = (int32_t)(((int64_t)u2 * (int64_t)ax) >> 15);
-    c = ax - (int32_t)(((int64_t)u3 * 4855) >> 15);
+    h = ax >> 1;
+    u2 = (h * h) >> 13;
+    u3 = (u2 * h) >> 14;
+    c = ax - ((u3 * 4855) >> 15);
     if (c > 32767) c = 32767;
     return neg ? -c : c;
 }
 
-static inline int32_t sn(uint32_t ph)
+SS_INLINE int32_t sn(uint32_t ph)
 {
     uint32_t i = ph >> 24;
     uint32_t f = (ph >> 16) & 255u;
@@ -259,7 +271,7 @@ static inline int32_t sn(uint32_t ph)
     return a + (((b - a) * (int32_t)f) >> 8);
 }
 
-static inline int32_t cs(uint32_t ph)
+SS_INLINE int32_t cs(uint32_t ph)
 {
     return sn(ph + 0x40000000u);
 }
@@ -726,41 +738,41 @@ static uint32_t shim_ph = 0;
 static uint32_t shim_inc = 0;
 static int32_t shim_env = 0;
 
-static inline int32_t dl_tap(const dl_t *d, int k)
+SS_INLINE int32_t dl_tap(const dl_t *d, int k)
 {
     int j = d->i - k;
     if (j < 0) j += d->n;
     return (int32_t)d->b[j];
 }
-static inline void dl_push(dl_t *d, int32_t x)
+SS_INLINE void dl_push(dl_t *d, int32_t x)
 {
     d->b[d->i] = (int16_t)sat16(x);
     if (++d->i >= d->n) d->i = 0;
 }
 /* Input diffusers: shift-only exact g = 0.75 (3/4) and 0.625 (5/8) */
-static inline int32_t dl_ap_34(dl_t *d, int len, int32_t x)
+SS_INLINE int32_t dl_ap_34(dl_t *d, int len, int32_t x)
 {
     int32_t z = dl_tap(d, len);
     int32_t v = x - ((z * 3) >> 2);
     dl_push(d, v);
     return z + ((v * 3) >> 2);
 }
-static inline int32_t dl_ap_58(dl_t *d, int len, int32_t x)
+SS_INLINE int32_t dl_ap_58(dl_t *d, int len, int32_t x)
 {
     int32_t z = dl_tap(d, len);
     int32_t v = x - ((z * 5) >> 3);
     dl_push(d, v);
     return z + ((v * 5) >> 3);
 }
-static inline int32_t dl_ap_tank(dl_t *d, int len, int32_t x, int32_t g_q15)
+SS_INLINE int32_t dl_ap_tank(dl_t *d, int len, int32_t x, int32_t g_q15)
 {
     int32_t z = dl_tap(d, len);
-    int32_t v = x - m15(z, g_q15);
+    int32_t v = x - m15_32(z, g_q15);
     dl_push(d, v);
-    return z + m15(v, g_q15);
+    return z + m15_32(sat16(v), g_q15);
 }
 /* LFO-modulated tank allpass with linear fractional Q8 interpolation (g = -0.7) */
-static inline int32_t dl_ap_mod(dl_t *d, int base_len, int32_t mod_q8, int32_t x)
+SS_INLINE int32_t dl_ap_mod(dl_t *d, int base_len, int32_t mod_q8, int32_t x)
 {
     int32_t len_q8 = (base_len << 8) + mod_q8;
     int k = len_q8 >> 8;
@@ -771,9 +783,9 @@ static inline int32_t dl_ap_mod(dl_t *d, int base_len, int32_t mod_q8, int32_t x
     z0 = dl_tap(d, k);
     z1 = dl_tap(d, k + 1);
     z = z0 + (((z1 - z0) * fr) >> 8);
-    v = x + m15(z, 22938); /* -(-0.7) */
+    v = x + m15_32(z, 22938); /* -(-0.7) */
     dl_push(d, v);
-    return z - m15(v, 22938);
+    return z - m15_32(sat16(v), 22938);
 }
 
 static void plate_init(void)
@@ -793,37 +805,33 @@ static void plate_init(void)
     shim_env = 0;
 }
 
-static inline void plate_step(int32_t in_q15, int32_t *ol_q15, int32_t *or_q15)
+SS_INLINE void plate_step(int32_t in_q15, int32_t mod_s_q8, int32_t mod_c_q8, int32_t *ol_q15, int32_t *or_q15)
 {
-    int32_t x, a, b, fb_l, fb_r, mod_s_q8, mod_c_q8, sl, sr;
+    int32_t x, a, b, fb_l, fb_r, sl, sr;
     if (!dl[0].b) { *ol_q15 = *or_q15 = 0; return; }
     dl_push(&dl[L_PRE], in_q15 >> 1); /* store at Q14 for tank headroom */
     x = dl_tap(&dl[L_PRE], PRE_N);
-    pl_bw += m15(x - pl_bw, 19661);   /* 0.6 input bandwidth LP */
+    pl_bw += m15_32(x - pl_bw, 19661);   /* 0.6 input bandwidth LP */
     x = dl_ap_34(&dl[L_IN1], DS(142), pl_bw);
     x = dl_ap_34(&dl[L_IN2], DS(107), x);
     x = dl_ap_58(&dl[L_IN3], DS(379), x);
     x = dl_ap_58(&dl[L_IN4], DS(277), x);
 
-    pl_lfo_ph += 68357u;              /* ~0.7 Hz quadrature LFO */
-    mod_s_q8 = (sn(pl_lfo_ph) * EXC) >> 7;
-    mod_c_q8 = (cs(pl_lfo_ph) * EXC) >> 7;
-
     fb_l = dl_tap(&dl[L_D2R], DS(3163));
     fb_r = dl_tap(&dl[L_D2L], DS(3720));
 
-    a = dl_ap_mod(&dl[L_APL], DS(672), mod_s_q8, x + m15(pl_decay_q15, fb_l));
+    a = dl_ap_mod(&dl[L_APL], DS(672), mod_s_q8, x + m15_32(fb_l, pl_decay_q15));
     dl_push(&dl[L_D1L], a);
     b = dl_tap(&dl[L_D1L], DS(4453));
-    pl_damp_l += m15(b - pl_damp_l, 14746); /* 0.45 */
-    b = dl_ap_tank(&dl[L_AP2L], DS(1800), m15(pl_damp_l, pl_decay_q15), pl_dd2_q15);
+    pl_damp_l += m15_32(b - pl_damp_l, 14746); /* 0.45 */
+    b = dl_ap_tank(&dl[L_AP2L], DS(1800), m15_32(pl_damp_l, pl_decay_q15), pl_dd2_q15);
     dl_push(&dl[L_D2L], b);
 
-    a = dl_ap_mod(&dl[L_APR], DS(908), mod_c_q8, x + m15(pl_decay_q15, fb_r));
+    a = dl_ap_mod(&dl[L_APR], DS(908), mod_c_q8, x + m15_32(fb_r, pl_decay_q15));
     dl_push(&dl[L_D1R], a);
     b = dl_tap(&dl[L_D1R], DS(4217));
-    pl_damp_r += m15(b - pl_damp_r, 14746);
-    b = dl_ap_tank(&dl[L_AP2R], DS(2656), m15(pl_damp_r, pl_decay_q15), pl_dd2_q15);
+    pl_damp_r += m15_32(b - pl_damp_r, 14746);
+    b = dl_ap_tank(&dl[L_AP2R], DS(2656), m15_32(pl_damp_r, pl_decay_q15), pl_dd2_q15);
     dl_push(&dl[L_D2R], b);
 
     sl = dl_tap(&dl[L_D1R], DS(266)) + dl_tap(&dl[L_D1R], DS(2974)) - dl_tap(&dl[L_AP2R], DS(1913)) +
@@ -857,7 +865,7 @@ static int32_t fb_lean_q15 = 0;
 static int32_t hg_q15[4] = {32767, 0, 0, 32767};
 static uint32_t head_left = 0;
 
-static inline int32_t tape_read_q15(int32_t d_q8)
+SS_INLINE int32_t tape_read_q15(int32_t d_q8)
 {
     int k = d_q8 >> 8;
     int32_t fr = d_q8 & 255;
@@ -894,23 +902,23 @@ static void echo_time_update(void)
     if (echo_len_q8 <= 0) echo_len_q8 = echo_len_t_q8;
 }
 
-static inline void echoes_step(int32_t in_q15, int32_t *el, int32_t *er, int32_t *xl, int32_t *xr)
+SS_INLINE void echoes_step(int32_t in_q15, int32_t *el, int32_t *er, int32_t *xl, int32_t *xr)
 {
     int32_t y = (int32_t)plex_buf[plex_w] << 1; /* Q14 -> Q15 */
     int t = plex_w - PLEX_TAP;
     int32_t y2;
     if (t < 0) t += PLEX_N;
     y2 = (int32_t)plex_buf[t] << 1;
-    plex_lp += m15(y - plex_lp, 11469);   /* 0.35 */
-    plex_lp2 += m15(y2 - plex_lp2, 11469);
-    plex_buf[plex_w] = (int16_t)sat16(soft_tape(in_q15 + m15(18022, plex_lp)) >> 1);
+    plex_lp += m15_32(y - plex_lp, 11469);   /* 0.35 */
+    plex_lp2 += m15_32(y2 - plex_lp2, 11469);
+    plex_buf[plex_w] = (int16_t)(soft_tape(in_q15 + m15_32(plex_lp, 18022)) >> 1);
     if (++plex_w >= PLEX_N) plex_w = 0;
     *xl = plex_lp;
     *xr = plex_lp2;
 
-    tape_acc += in_q15 + m15(9830, plex_lp); /* 0.3 */
+    tape_acc += in_q15 + m15_32(plex_lp, 9830); /* 0.3 */
     if (++tape_ph >= 4) {
-        int32_t wow_q15 = m15(m15(98, motion_q15), s_mod[5].v); /* +/-0.003 * motion */
+        int32_t wow_q15 = m15_32(m15_32(98, motion_q15), s_mod[5].v); /* +/-0.003 * motion */
         int32_t d_q8, h1, h2, fb, d2_q8;
         tape_ph = 0;
         echo_len_q8 += (echo_len_t_q8 - echo_len_q8) >> 10;
@@ -923,11 +931,11 @@ static inline void echoes_step(int32_t in_q15, int32_t *el, int32_t *er, int32_t
         d2_q8 = (int32_t)(((int64_t)d_q8 * (int64_t)head2_q15) >> 15);
         h1 = tape_read_q15(d_q8);
         h2 = tape_read_q15(d2_q8);
-        tape_lp += m15(h1 + m15(fb_lean_q15, h2 - h1) - tape_lp, 18022); /* 0.55 */
-        tape_hp += m15(tape_lp - tape_hp, 983);                          /* 0.03 */
+        tape_lp += m15_32(h1 + m15_32(fb_lean_q15, h2 - h1) - tape_lp, 18022); /* 0.55 */
+        tape_hp += m15_32(tape_lp - tape_hp, 983);                          /* 0.03 */
         fb = tape_lp - tape_hp;
         if (++tape_w >= TAPE_N) tape_w = 0;
-        tape_buf[tape_w] = (int16_t)sat16(soft_tape((tape_acc >> 2) + m15(echo_fb_q15, fb)) >> 1);
+        tape_buf[tape_w] = (int16_t)(soft_tape((tape_acc >> 2) + m15_32(fb, echo_fb_q15)) >> 1);
         tape_acc = 0;
         tape_p1 = tape_c1;
         tape_p2 = tape_c2;
@@ -937,8 +945,8 @@ static inline void echoes_step(int32_t in_q15, int32_t *el, int32_t *er, int32_t
     {
         int32_t h1 = tape_p1 + (((tape_c1 - tape_p1) * tape_ph) >> 2);
         int32_t h2 = tape_p2 + (((tape_c2 - tape_p2) * tape_ph) >> 2);
-        *el = m15(hg_q15[0], h1) + m15(hg_q15[2], h2);
-        *er = m15(hg_q15[1], h1) + m15(hg_q15[3], h2);
+        *el = m15_32(h1, hg_q15[0]) + m15_32(h2, hg_q15[2]);
+        *er = m15_32(h1, hg_q15[1]) + m15_32(h2, hg_q15[3]);
     }
 }
 
@@ -1804,20 +1812,20 @@ static void render_bells_block(uint32_t n)
             v->wait = 0;
         }
         for (; j < n; j++) {
-            int32_t m = m15(sn(v->mph), v->idx_q12);
+            int32_t m = m15_32(sn(v->mph), v->idx_q12);
             int32_t s = sn(v->cph + ((uint32_t)m << 20));
             int32_t x;
             v->cph += v->cinc;
             v->mph += v->minc;
-            v->att_q15 += m15(32767 - v->att_q15, arate_q15);
+            v->att_q15 += m15_32(32767 - v->att_q15, arate_q15);
             v->amp_q24 -= (int32_t)(((int64_t)v->amp_q24 * (int64_t)v->adec_rate_q30) >> 30);
             v->idx_q12 -= (int32_t)(((int64_t)v->idx_q12 * (int64_t)v->idec_rate_q30) >> 30);
             v->amp_q15 = v->amp_q24 >> 9;
-            x = m15(m15(m15(s, v->amp_q15), v->att_q15), g_q15);
-            mixl[j] += m15(x, v->gl_q15);
-            mixr[j] += m15(x, v->gr_q15);
-            rsend[j] += m15(x, 22938); /* 0.70 */
-            esend[j] += m15(x, 27853); /* 0.85 */
+            x = m15_32(m15_32(m15_32(s, v->amp_q15), v->att_q15), g_q15);
+            mixl[j] += m15_32(x, v->gl_q15);
+            mixr[j] += m15_32(x, v->gr_q15);
+            rsend[j] += m15_32(x, 22938); /* 0.70 */
+            esend[j] += m15_32(x, 27853); /* 0.85 */
         }
         if (v->amp_q15 < 26) v->on = 0;
     }
@@ -1883,7 +1891,7 @@ static void app_audio(int32_t *out, uint32_t n)
     while (n > 0u) {
         uint32_t k = (n > SS_BLK) ? SS_BLK : n;
         uint32_t j;
-        int32_t rg_q15, eg_q15, er_mix_q15;
+        int32_t rg_q15, eg_q15, er_mix_q15, mod_s_q8, mod_c_q8;
 
         /* Trim block at next sixteenth note or swung drum hit */
         if (e_playing) {
@@ -1909,6 +1917,10 @@ static void app_audio(int32_t *out, uint32_t n)
         render_bells_block(k);
         render_drums_block(k);
 
+        pl_lfo_ph += 68357u * k;
+        mod_s_q8 = (sn(pl_lfo_ph) * EXC) >> 7;
+        mod_c_q8 = (cs(pl_lfo_ph) * EXC) >> 7;
+
         for (j = 0; j < k; j++) {
             int32_t el, er, xl, xr, wl, wr, rin, l, r;
             int32_t shim = 0;
@@ -1919,7 +1931,7 @@ static void app_audio(int32_t *out, uint32_t n)
                 shim_env -= (shim_env >> 10) + 1;
             }
             rin = m15(m15(rsend[j], rg_q15) + m15(el + er + xl + xr, er_mix_q15) + shim, 26214);
-            plate_step(rin, &wl, &wr);
+            plate_step(rin, mod_s_q8, mod_c_q8, &wl, &wr);
             l = mixl[j] + m15(el, 24576) + m15(xl, 9830) + wl + m15(wl, 9830);
             r = mixr[j] + m15(er, 24576) + m15(xr, 9830) + wr + m15(wr, 9830);
             /* Output scaling matching AMB-1 master bus (* 0.65 -> soft_tape -> raw Q15) */
