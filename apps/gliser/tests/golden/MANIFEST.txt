@@ -1,3 +1,3 @@
 # GLISER golden-audio fixtures -- machine-written by scripts/regen_golden.py --write.
 # Regeneration ritual + tolerance policy: TECHNICAL.md section 15.2. Never hand-edit.
-gliser_audio.wav sha256=25b96b95e36cc38f8b67718bc4fe9ceed21b511269436cd53a16c8739285ce5e frames=167424 rate=44100 script=scripts/z-gliser_audio.txt engine_sha256_at_generation=f9ba27c23d43cc59bcc745cb3c6effab8c792f77919a38fb0017f77774e077f6
+gliser_audio.wav sha256=9ac7f2483bbfb21ee91ec55f2883d99aa394587c2874aa17c4ff4ae3b9b0b08c frames=167424 rate=44100 script=scripts/z-gliser_audio.txt engine_sha256_at_generation=0c6285bcfcfe6ad566da7b9ef603e9269619a82a2a169c81c9361662276007f9

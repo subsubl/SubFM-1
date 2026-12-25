@@ -509,6 +509,17 @@ static const uint8_t GL_DRIFT_TAB[GL_DRIFT_TAB_SZ] = { 2, 2, 4, 2 };
 #define GL_SLICE_A2 1u
 #endif
 
+/* ---- VP wave gates (voice-parity wave, 2026-12-25) -------------------------
+ * Same host-witness-control culture as the slice gates above: GLISER_NOVP is
+ * a PROBE-driver flag ONLY (never defined by the device builder), so a paired
+ * render can attribute the drum engines' acoustic presence ingredient by
+ * ingredient. Device builds always take GL_VP_DRUMS=1. */
+#if defined(GLISER_NOVP)
+#define GL_VP_DRUMS 0u
+#else
+#define GL_VP_DRUMS 1u
+#endif
+
 /* ---- palette-indirect inks (theme-neutral; owner skinnable later) ----------
  * Screen RGB565 via the gfx RGB() macro. Every pixel routes through these
  * tokens, so a skin wave swaps values, not code. */
@@ -835,8 +846,8 @@ static uint8_t  gl_stat_first;                       /* delta-over-nothing    */
  * ENC_SELECT: palette cycle (three water skins, owner-brandable later; the chosen skin joins the saved session)
  * ENC_ALGORITHM: lane-mute cycle (ALL -> kick -> hat -> bass -> lead -> ALL; the mute state joins the saved session)
  * ENC_KNOB1: tempo 60..180 BPM (kit latches per beat: C5-safe; persisted; since S1 the LFO rate ALSO follows this tempo at two cycles per beat -- documented dual-context behaviour, the knob's own job unchanged)
- * ENC_KNOB2: sea state (shimmer rows + spray density; persisted; since the P3 slice the GRAIN BED's level AND onset density ALSO ride this state -- documented dual-context behaviour exactly like KNOB1/tempo-LFO in S1, the knob's own job unchanged)
- * ENC_KNOB3: pattern select (HARBOR / OPEN WATER / REGATTA density ladder; persisted; REGATTA is the race pattern -- arm the race clock with REC; since S2 each slot ALSO carries its own shelf of authored takes -- evolution and the earned tier ride above the knob, its own job unchanged)
+ * ENC_KNOB2: sea state (shimmer rows + spray density; persisted; since the P3 slice the GRAIN BED's level AND onset density ALSO ride this state -- documented dual-context behaviour exactly like KNOB1/tempo-LFO in S1, the knob's own job unchanged; since the VP wave the KICK engine's drive ALSO rides it, 1.00..1.25x scaled by the slot's kit vector -- choppy water bites harder, second documented dual-context growth, the knob's own job still unchanged)
+ * ENC_KNOB3: pattern select (HARBOR / OPEN WATER / REGATTA density ladder; persisted; REGATTA is the race pattern -- arm the race clock with REC; since S2 each slot ALSO carries its own shelf of authored takes -- evolution and the earned tier ride above the knob, its own job unchanged; since the VP wave each slot ALSO shapes its drum-kit flavor -- HARBOR->House, OPEN WATER->Techno, REGATTA->Hard, numeric vectors from the studied KITS table per CREDITS.md's posture row -- third documented dual-context growth, its own job still unchanged)
  * ENC_KNOB4: lead lane trim (level 0..100%; persisted)
  * ENC_PRESETS: session preset cycle (CALM / RUN / REGATTA bundles: pattern+tempo+octave; the bundles themselves stay in RAM, the parameters they set join the saved session)
  * KEYS F3..G5 (27): player lead-line notes, MIDI 53..79 one-to-one; each firing stamps the activity ring (the boat feels the player)
@@ -966,6 +977,143 @@ static int8_t   gl_drift_off;                         /* harmonic-centre offset*
 static uint8_t  gl_drift_bars = (uint8_t)GL_DRIFT_INIT;/* bars left until move */
 static uint32_t gl_bar_ct;                            /* bars consumed (trace) */
 
+#if GL_VP_DRUMS
+/* ---- VP wave: drum-synthesis engines (voice-parity wave, 2026-12-25) -------
+ * HYP-class drum voices in THIS engine's integer discipline. The signal-flow
+ * math mirrors the pinned study clone fm1-HYP1 @ 825bf72 app/dsp/amb.c
+ * (GPL-3.0-only; the credits line of record lives in CREDITS.md):
+ *   kick  -- sine sweeping from k_start x its note down to the note
+ *            (amb.c:1312-1323), click transient with ~2 ms fall (amb.c:3084,
+ *            3104), rumble = slow envelope minus fast one over low-passed
+ *            noise plus a note-rate sine (amb.c:3085-3093), soft-knee drive
+ *            (concept amb.c:3095 fm_tanhf; curve ORIGINAL piecewise here),
+ *            sidechain duck set on every hit (amb.c:1321-1322), applied to
+ *            the tonal bus only, recovery ~3 sixteenths (amb.c:1750,
+ *            3139-3151; the grain bed keeps its OWN pump -- amb.c:3152-3156
+ *            ducks noise harder than the mix, same doctrine as slice A1);
+ *   hats  -- four squares at the TR-808 inharmonic ratios 304.4/369.6/522.7/
+ *            800 Hz (amb.c:983 HAT_INC, verbatim ratios) times the kit metal
+ *            factor, plus kit noise through a Chamberlin SVF high-pass
+ *            (amb.c:2938-2943), attack softening + exponential decay
+ *            (amb.c:2948-2949); closed-hit re-fire resets the voice (the
+ *            studied choke needs two hat lanes; this bank has one --
+ *            documented exclusion);
+ *   kits  -- parameter vectors whose NUMERIC values are verbatim from
+ *            KITS[8] (amb.c:581-614: Hypno/House/Techno/Acid/Break/Minimal/
+ *            Hard/808, names amb.c:159). Slot shapes the flavor:
+ *            HARBOR->House, WATER->Techno, REGATTA->Hard. Kick duck depth
+ *            = min(0.55 x kit.duck, 0.85) exactly as amb.c:3130; crush is
+ *            the studied hold-and-step bit-crush of the drums' own addition
+ *            (amb.c:3160-3180), Hard 0.25 / Break 0.6 only.
+ * DELIBERATELY UNUSED here (truthful list, TECHNICAL.md VP section): snare /
+ * clap / perc lanes (this bank has four lanes: kick/hat/bass/lead), break-
+ * CHOP ghost hits and rolls (amb.c:1412,1452-1475 -- they would move the
+ * published event COUNTS the race economy's conservation identity depends
+ * on; witnesses [5]/[6] stay byte-stable by construction), swing sample-
+ * exact waits (no swing surface exists yet), open-hat lane + choke.
+ * PRECISION DOC (the owner's "same math" law): every exponential-family
+ * constant is computed OFFLINE at full precision into Q24/Q32 integers
+ * (RULES.md "compute constants on your computer"); per-sample ops keep
+ * guard bits (int64 products wherever magnitude demands -- multiplication
+ * is legal, 64-bit DIVISION never appears). Coefficient refresh rides
+ * control-rate boundaries (per fire event, per tick, per block), the
+ * studied architecture's own chunking lesson (amb.c:441-476 threading,
+ * 32-sample coefficient refreshes amb.c:2628,2743). Float-native remains
+ * FEASIBLE on pi32v2 silicon (measured 2026-12-25: JieLi clang 4.0.1
+ * -target pi32v2 compiles float and pulls __addsf3/__mulsf3/__floatsisf,
+ * all present in the AC79 SDK libcompiler_rt.a which fm1-base links --
+ * build.py:671); SubCore's no-float rule stands until a platform act, so
+ * this wave ships the integer re-expression with offline-exact coefficients
+ * and documents the float path as the owner-gated option. */
+typedef struct {
+    uint32_t ph;          /* Q32-turns phase (gl_v culture)                  */
+    int32_t  inc;         /* current pitch step Q32; glides toward inc_end   */
+    int32_t  inc_end;     /* the note's exact-rational step (GL_INC entry)   */
+    int32_t  amp;         /* Q15 amplitude envelope (exponential per sample) */
+    int32_t  adec;        /* Q24 multiplicative decay, per kit               */
+    int32_t  att;         /* Q15 attack softening (rises 0.25/sample)        */
+    int32_t  ck;          /* Q15 click amount (~2 ms fall, amb.c:3104)       */
+    int32_t  cka;         /* Q15 click level, per kit                        */
+    int32_t  r1, r2;      /* Q15 rumble slow/fast envelopes (init k_rumble)  */
+    int32_t  rl1, rl2;    /* Q15 rumble noise-follow states (0.012 poles)    */
+    uint32_t rp;          /* Q32 rumble note-sine phase                      */
+    int32_t  kdrop;       /* Q15 pitch-drop glide coefficient, per kit       */
+    int32_t  kdrv;        /* Q12 drive gain, kit x sea-state modulation      */
+    int32_t  knorm;       /* Q15 drive normalisation, per kit (amb.c:3079)   */
+    int32_t  krum;        /* Q15 rumble amount (0: the rumble path sleeps)   */
+    uint8_t  on;          /* engine active                                   */
+} gl_kick_t;
+typedef struct {
+    uint32_t mph[4];      /* the four square phases, Q32 turns               */
+    uint8_t  hkit;        /* kit row into GL_KIT_HINC (set at fire + block)  */
+    int32_t  x1, x2;      /* Chamberlin SVF states, Q15                      */
+    int32_t  hpq;         /* SVF coefficient Q15: 0.72 fixed (no tune knob   */
+                          /* exists here; amb.c's clamp band never exceeds   */
+                          /* 1.1 only WITH a tune surface -- ours cannot)    */
+    int32_t  amp;         /* Q15 envelope                                    */
+    int32_t  adec;        /* Q24 decay, per kit                              */
+    int32_t  att;         /* Q15 attack softening (0.3 rise, amb.c:2949)     */
+    int32_t  hnoise;      /* Q15 noise mix, per kit                          */
+    uint8_t  on;
+} gl_hat_t;
+/* Kick envelope decay + hat decay: exp(-6.9 / ((k_dec0 + k_dec1 x 0.5) x SR))
+ * and exp(-6.9 / ((0.015 + 0.1 x 0.5) x h_dec x SR)) at the FIXED decay
+ * midpoint 0.5 (GLISER has no per-lane Decay surface yet -- truthful list);
+ * SR = 44100. Q24 keeps the long tails exact where Q15 would drift ~9%
+ * over 1000 samples (the measured quantisation trap class, blueprint R2). */
+static const int32_t GL_KIT_ADEC24[8] = {
+    16772217, 16772842, 16770123, 16771112, 16769141, 16766925, 16771251, 16774830 };
+static const int32_t GL_KIT_ADECH24[8] = {
+    16736880, 16740543, 16719623, 16732404, 16710043, 16696641, 16726811, 16726811 };
+/* Hat metal increments: round(ratio x h_metal / SR x 2^32), ratios verbatim
+ * from amb.c:983 {304.4, 369.6, 522.7, 800.0}; h_metal verbatim per kit. */
+static const uint32_t GL_KIT_HINC[8][4] = {
+    { 29645987u,  35995916u,  50906562u,  77913239u },  /* Hypno  x1.0  */
+    { 37057484u,  44994895u,  63633203u,  97391549u },  /* House x1.25 */
+    { 45951280u,  55793670u,  78905172u, 120765520u },  /* Techno x1.55*/
+    { 29645987u,  35995916u,  50906562u,  77913239u },  /* Acid  x1.0  */
+    { 38539784u,  46794691u,  66178531u, 101287211u },  /* Break x1.3  */
+    { 41504382u,  50394283u,  71269187u, 109078535u },  /* Minimal x1.4*/
+    { 23716790u,  28796733u,  40725250u,  62330591u },  /* Hard  x0.8  */
+    { 34092886u,  41395304u,  58542547u,  89600225u },  /* 808   x1.15 */
+};
+/* Remaining kit fields, verbatim numerics -> house Q formats (derivations
+ * mirrored independently in the app suite's KitTableDerivation test):
+ * k_start Q8 | k_drop Q15 | k_click Q15 | k_drive Q12 | norm Q15
+ * (0.85/min(1+0.25(d-1),1.6)) | k_rumble Q15 | h_noise Q15 | duck Q15
+ * (min(0.55x,0.85)) | crush Q8. */
+static const int32_t GL_KIT_KSTART[8] = { 1280, 819, 1792, 1024, 1536, 1024, 2048, 563 };
+static const int32_t GL_KIT_KDROP[8]  = { 52, 36, 79, 46, 72, 59, 92, 23 };
+static const int32_t GL_KIT_CKA[8]    = { 8192, 3932, 13107, 11469, 14746, 16384, 19661, 2621 };
+static const int32_t GL_KIT_KDRV[8]   = { 4096, 2458, 6554, 5120, 10240, 4096, 13107, 2048 };
+static const int32_t GL_KIT_KNORM[8]  = { 27853, 30948, 24220, 26214, 20257, 27853, 17970, 31832 };
+static const int32_t GL_KIT_KRUM[8]   = { 0, 0, 19661, 0, 6554, 0, 29491, 0 };
+static const int32_t GL_KIT_HNOISE[8] = { 19661, 29491, 11469, 19661, 32768, 9830, 26214, 16384 };
+static const int32_t GL_KIT_DUCK[8]   = { 18022, 22528, 19825, 18022, 18022, 25231, 23429, 20726 };
+static const uint8_t GL_KIT_CRUSHQ8[8]= { 0, 0, 0, 0, 154, 0, 64, 0 };
+/* Slot -> kit flavor (musical naming stays musical; zero new HUD strings):
+ * HARBOR's round wake gets House, OPEN WATER's rolling groove gets Techno
+ * (the rumble+drive signature), REGATTA's industrial race gets Hard. */
+static const uint8_t GL_SLOT_KIT[3] = { 1, 2, 6 };
+#define GL_VP_KICK_LVL 13000   /* Q15 bus budget for the kick (proven bound  */
+                               /* below: clip 20480 x norm x lvl >> 2x double */
+                               /* shift <= 7900)                             */
+#define GL_VP_HAT_LVL   9000   /* Q15 bus budget for the hats (<= 4505)      */
+#define GL_MIX_GAIN_Q15 16384  /* post-sum unity trim: worst-case ledger     */
+                               /* 31998 lanes + 2775 bed + 12400 drums       */
+                               /* = 47173 x 0.5 = 23586 < 32767 EXACT,       */
+                               /* mirror-proven in the app suite's           */
+                               /* VpHeadroomLedger test. Downstream tremolo  */
+                               /* and shed fades stay downward-only.         */
+static gl_kick_t gl_kick;
+static gl_hat_t  gl_hat;
+static volatile int32_t gl_duck_q24;   /* sidechain env: 1<<24 at a kick hit */
+static int32_t gl_duck_dec_q24;        /* recovery coefficient, per tick     */
+static uint8_t gl_kit_idx;             /* per-block kit snapshot (ISR-local) */
+static uint8_t gl_crush_cnt;           /* crush hold counter                 */
+static int32_t gl_crush_held;          /* crush held sample                  */
+#endif /* GL_VP_DRUMS */
+
 AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
 {   /* the mix: four mono lanes added into the zeroed stereo buffer (L = R),
      * trimmed >>1 for four-lane headroom; under a shed request the master mix
@@ -979,6 +1127,24 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
         gl_shed_left = AG_KILL_FADE_FRAMES;       /* P2 in shape: the ladder asked */
 #endif
     gl_lfo_inc = clk_tempo * GL_LFO_INC_K;         /* per-block rate refetch: two cycles per beat */
+#if GL_VP_DRUMS
+    {   /* VP per-block control-rate snapshot (the chunking lesson, amb.c:441-
+         * 476): kit flavor follows the pattern slot with gl_tick's EXACT
+         * defensive clamp (the suite pins both sites so the mirror can never
+         * diverge); sea state scales the kick drive 1.00..1.25x -- KNOB 2's
+         * grown dual-context job (CTRL-MAP row says so). */
+        uint8_t vp_sel = gl_pat_sel;
+        if (vp_sel > GL_PAT_HI) vp_sel = 1u;
+        gl_kit_idx = GL_SLOT_KIT[vp_sel];
+        uint32_t vp_sea = gl_sea_state;
+        if (vp_sea > GL_SEA_HI) vp_sea = GL_SEA_HI;
+        gl_kick.kdrv = (int32_t)(((int64_t)GL_KIT_KDRV[gl_kit_idx]
+                                  * (int32_t)(16384u + 1024u * vp_sea)) >> 14);
+        gl_hat.hkit = gl_kit_idx;
+        gl_hat.adec = GL_KIT_ADECH24[gl_kit_idx];
+        gl_hat.hnoise = GL_KIT_HNOISE[gl_kit_idx];
+    }
+#endif
     for (i = 0; i < n; i++) {
         int32_t s = 0;
         int32_t lfo = 0;                           /* the shared mod signal; 0 while disengaged */
@@ -986,6 +1152,19 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
             gl_lfo_ph += gl_lfo_inc;
             lfo = GL_SIN[gl_lfo_ph >> 24];
         }
+#if GL_SLICE_A1 || GL_VP_DRUMS
+        /* ONE texture recurrence per rendered sample, hoisted so the grain bed
+         * (slice A1) and the VP drum engines share a single noise stream --
+         * the studied architecture's own one-global-noise doctrine
+         * (amb.c:980 `static uint32_t noise`, advanced by every consumer).
+         * The per-sample SEQUENCE is unchanged from the pre-VP engine (one
+         * draw, same order), so the A1 bed stays bit-identical. */
+        gl_nz = gl_nz * GL_NZ_MUL + GL_NZ_ADD;
+#endif
+        int32_t nzq = 0;
+#if GL_SLICE_A1 || GL_VP_DRUMS
+        nzq = (int32_t)(gl_nz >> 16) - 32768;      /* [-32768, 32767] Q15-ish */
+#endif
         for (k = 0; k < 4u; k++) {
             gl_voice_t *v = &gl_v[k];
             if (v->dip) {                                 /* retrigger dip: level to zero */
@@ -1019,6 +1198,19 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
             }
         }
         s >>= 1;                                         /* four-lane headroom trim */
+#if GL_VP_DRUMS
+        {   /* sidechain: the kick pushes the tonal bus down, briefly -- the
+             * studied shape (amb.c:3139-3151): gain built from the env BEFORE
+             * its decay, downward-only so every headroom proof survives
+             * untouched; the grain bed bypasses this duck and keeps its OWN
+             * pump (amb.c:3152-3156 ducks noise harder than the mix), and the
+             * drum engines ride under neither duck -- they ARE its cause. */
+            int32_t dgain = 32767
+                          - ((GL_KIT_DUCK[gl_kit_idx] * (gl_duck_q24 >> 9)) >> 15);
+            s = (s * dgain) >> 15;
+            gl_duck_q24 = (int32_t)(((int64_t)gl_duck_q24 * gl_duck_dec_q24) >> 24);
+        }
+#endif
 #if GL_SLICE_A1
         {   /* HYP slice A1: the grain bed -- a bounded noise-grain texture
              * UNDER the lanes (KB 2.5, re-expressed as ORIGINAL integer
@@ -1035,8 +1227,7 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
             gl_bed_env = gl_slew(gl_bed_env, clk_run ? lvl : 0, 6);
             gl_pump_env = gl_slew(gl_pump_env, 0, 10);   /* ~218 ms pump tail */
             gl_imp_env = gl_slew(gl_imp_env, 0, 5);      /* ~6 ms grains      */
-            gl_nz = gl_nz * GL_NZ_MUL + GL_NZ_ADD;       /* texture recurrence */
-            wht = (int32_t)(gl_nz >> 16) - 32768;        /* [-32768, 32767]    */
+            wht = nzq;                                  /* the hoisted shared draw */
             gl_gp += (wht - gl_gp) >> 5;                 /* pink cascade stage 1 */
             gl_gq += (gl_gp - gl_gq) >> 6;               /* pink cascade stage 2 */
             gl_gr += (wht >> 4) - (gl_gr >> 6);          /* brown depth         */
@@ -1049,6 +1240,106 @@ AG_RESIDENT static void gl_render(int32_t *out, uint32_t n)
             duck_q15 = (int32_t)(((uint32_t)gl_pump_env * GL_PUMP_DEPTH_Q15) >> 15);
             ducked = gl_bed_env - ((gl_bed_env * duck_q15) >> 15); /* downward-only */
             s += (tex * ducked) >> 12;                   /* |bed| <= 2775       */
+        }
+#endif
+#if GL_VP_DRUMS
+        {   /* VP drum engines (citations in the state block above): kick +
+             * hats ride OVER the bed and UNDER no duck; the kit crush
+             * (Hard/Break only) hold-and-steps the drums' own addition as
+             * amb.c:3160-3180 does. Stopped transport releases both engines
+             * through the same floor-guarded glide culture as the lanes (C5:
+             * exact-zero arrival, no click -- the persistence silence gate
+             * stays honest). */
+            int32_t kd = 0, hd = 0, dsum, dmix;
+            if (gl_kick.on) {
+                int32_t body = ((int32_t)GL_SIN[gl_kick.ph >> 24] * gl_kick.amp) >> 15;
+                body = (body * gl_kick.att) >> 15;               /* attack softening */
+                body += (((gl_kick.ck * gl_kick.cka) >> 15) * nzq) >> 15;  /* the click */
+                if (gl_kick.krum) {                              /* slow minus fast */
+                    gl_kick.rl1 += ((nzq - gl_kick.rl1) * 393) >> 15;
+                    gl_kick.rl2 += ((gl_kick.rl1 - gl_kick.rl2) * 393) >> 15;
+                    int32_t rt = (int32_t)(((int64_t)(gl_kick.r1 - gl_kick.r2)
+                        * (gl_kick.rl2 * 3 + (GL_SIN[gl_kick.rp >> 24] >> 1))) >> 15);
+                    if (rt > 6000) rt = 6000; else if (rt < -6000) rt = -6000;
+                    body += rt;
+                    gl_kick.r1 = (int32_t)(((int64_t)gl_kick.r1 * 65527) >> 16); /* ~0.35 s */
+                    gl_kick.r2 = (int32_t)(((int64_t)gl_kick.r2 * 65438) >> 16); /* ~35 ms  */
+                    gl_kick.rp += gl_kick.inc_end;               /* note-rate sine */
+                }
+                if (body > 24000) body = 24000; else if (body < -24000) body = -24000;
+                {   /* soft-knee drive: linear to +-12288, quarter-slope beyond,
+                     * asymptote +-20480 -- bounded, monotone, odd-symmetric.
+                     * The tanh CONCEPT is studied (amb.c:3095); the curve is
+                     * ORIGINAL integer here (no libm on this platform). */
+                    int32_t u = (body * gl_kick.kdrv) >> 12;
+                    int32_t a = u < 0 ? -u : u, o;
+                    if (a <= 12288) o = u;
+                    else {
+                        int32_t d = a - 12288, c = d - (d >> 2);
+                        if (c > 8192) c = 8192;
+                        o = u < 0 ? -(12288 + c) : 12288 + c;
+                    }
+                    kd = ((o * gl_kick.knorm) >> 15) * GL_VP_KICK_LVL >> 15;
+                }
+                if (!clk_run) gl_kick.amp = gl_slew(gl_kick.amp, 0, 4);
+                gl_kick.ph += (uint32_t)gl_kick.inc;
+                gl_kick.inc += (int32_t)(((int64_t)(gl_kick.inc_end - gl_kick.inc)
+                                          * gl_kick.kdrop) >> 15);   /* the drop */
+                gl_kick.amp = (int32_t)(((int64_t)gl_kick.amp * gl_kick.adec) >> 24);
+                gl_kick.att += (32767 - gl_kick.att) >> 2;
+                gl_kick.ck = (int32_t)(((int64_t)gl_kick.ck * 32277) >> 15);
+                if (gl_kick.amp < 64 && gl_kick.ck < 64
+                    && gl_kick.r1 - gl_kick.r2 < 64 && gl_kick.r2 - gl_kick.r1 < 64) {
+                    gl_kick.on = 0;                              /* exact arrival */
+                    gl_kick.amp = 0;
+                    gl_kick.ck = 0;
+                }
+            }
+            if (gl_hat.on) {
+                int32_t metal = 0, inx, bpc, hpv;
+                uint32_t j2;
+                for (j2 = 0; j2 < 4u; j2++) {
+                    gl_hat.mph[j2] += GL_KIT_HINC[gl_hat.hkit][j2];
+                    metal += (gl_hat.mph[j2] & 0x80000000u) ? -8191 : 8191;
+                }
+                inx = metal + ((nzq * gl_hat.hnoise) >> 15);
+                if (inx > 32767) inx = 32767; else if (inx < -32768) inx = -32768;
+                bpc = inx - gl_hat.x2 - ((gl_hat.x1 * 26214) >> 15);  /* Chamberlin HP */
+                if (bpc > 32767) bpc = 32767; else if (bpc < -32768) bpc = -32768;
+                gl_hat.x1 += (bpc * gl_hat.hpq) >> 15;
+                gl_hat.x2 += (gl_hat.x1 * gl_hat.hpq) >> 15;
+                if (gl_hat.x1 > 32767) gl_hat.x1 = 32767; else if (gl_hat.x1 < -32767) gl_hat.x1 = -32767;
+                if (gl_hat.x2 > 32767) gl_hat.x2 = 32767; else if (gl_hat.x2 < -32767) gl_hat.x2 = -32767;
+                hpv = bpc;
+                if (hpv > 16384) hpv = 16384; else if (hpv < -16384) hpv = -16384;
+                hd = ((((hpv * gl_hat.amp) >> 15) * gl_hat.att) >> 15) * GL_VP_HAT_LVL >> 15;
+                if (!clk_run) gl_hat.amp = gl_slew(gl_hat.amp, 0, 4);
+                gl_hat.amp = (int32_t)(((int64_t)gl_hat.amp * gl_hat.adec) >> 24);
+                gl_hat.att += ((32767 - gl_hat.att) * 9830) >> 15;
+                if (gl_hat.amp < 64) { gl_hat.on = 0; gl_hat.amp = 0; }
+            }
+            dsum = kd + hd;
+            dmix = dsum;
+            {
+                uint8_t cq = GL_KIT_CRUSHQ8[gl_kit_idx];
+                if (cq) {   /* hold-and-step, amb.c:3163-3179 shape: hold = 2 +
+                               crush x 4 samples (q8 math matches their float
+                               floor exactly for 0.25/0.6), 24 levels across
+                               full scale, mix toward the held value by crush */
+                    if (++gl_crush_cnt >= (uint8_t)(2u + (cq >> 6))) {
+                        gl_crush_cnt = 0;
+                        int32_t ix = dsum + 32768;
+                        if (ix < 0) ix = 0;
+                        if (ix > 65535) ix = 65535;
+                        gl_crush_held = ((ix * 24) >> 16) * 2730 - 32767;
+                    }
+                    dmix = dsum + (((gl_crush_held - dsum) * ((int32_t)cq << 7)) >> 15);
+                }
+            }
+            s += dmix;
+            /* post-sum unity trim: the ledger above is proven EXACT in the
+             * suite's VpHeadroomLedger (worst 23591 < 32767, 28% margin) */
+            s = (s * (int32_t)GL_MIX_GAIN_Q15) >> 15;
         }
 #endif
         if (gl_mod_on) {
@@ -1092,6 +1383,20 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
     (void)ofs;
     if (tick % 6u != 0u) return;                    /* act on sixteenth boundaries only */
     uint32_t s16 = (tick / 6u) & 15u;
+#if GL_VP_DRUMS
+    {   /* duck recovery coefficient, refreshed at the control rate (one tick =
+         * one sixteenth): exp(-4/(3 x step_len)) linearised at Q24 -- error
+         * < 2 LSB across the whole tempo range (measured offline); the divisor
+         * is PROVEN nonzero: KNOB 1 clamps 60..180 BPM -> step_len >= 3675
+         * samples, and the defensive clamp holds even against a corrupted
+         * latch (RULES.md: test your divisors). */
+        uint32_t bpm = clk_tempo;
+        if (bpm < 60u) bpm = 60u;
+        if (bpm > 180u) bpm = 180u;
+        uint32_t sl = 661500u / bpm;                 /* a sixteenth, in samples */
+        gl_duck_dec_q24 = (int32_t)(16777216u - ((4u * 16777216u) / (3u * sl)));
+    }
+#endif
     uint8_t sel = gl_pat_sel;
     if (sel > 2u) sel = 1u;                         /* defensive: always a real pattern */
     /* S2 bank select: the bench working copy wins while it holds an edit
@@ -1200,21 +1505,76 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
     }
 #endif
     if (kn && gl_mute != 1u) {
+#if GL_VP_DRUMS
+        {   /* VP kick fire (amb.c:1302-1323 shape): the sweep starts at k_start
+             * x the pattern note's EXACT-rational increment (GL_INC) and glides
+             * down to it; click, rumble envelopes and drive coefficients load
+             * from the slot's kit vector; the sidechain duck arms. The
+             * publisher lines below are UNTOUCHED -- event counts invariant,
+             * race witnesses [5]/[6] byte-stable by construction. */
+            uint8_t kit = GL_SLOT_KIT[sel];          /* sel: defensively clamped above */
+            if (kn >= GL_NOTE_LO && kn <= GL_NOTE_HI) {
+                int32_t binc = (int32_t)GL_INC[kn - GL_NOTE_LO];
+                gl_kick.ph = 0;
+                gl_kick.inc_end = binc;
+                gl_kick.inc = (binc * GL_KIT_KSTART[kit]) >> 8;
+                gl_kick.amp = 32767;
+                gl_kick.adec = GL_KIT_ADEC24[kit];
+                gl_kick.att = 0;
+                gl_kick.ck = 32767;
+                gl_kick.cka = GL_KIT_CKA[kit];
+                gl_kick.r1 = GL_KIT_KRUM[kit];
+                gl_kick.r2 = GL_KIT_KRUM[kit];
+                gl_kick.rl1 = 0;
+                gl_kick.rl2 = 0;
+                gl_kick.rp = 0;
+                gl_kick.kdrop = GL_KIT_KDROP[kit];
+                gl_kick.knorm = GL_KIT_KNORM[kit];
+                gl_kick.krum = GL_KIT_KRUM[kit];
+                gl_kick.on = 1;
+                gl_duck_q24 = (int32_t)1 << 24;      /* sidechain hit (amb.c:1321) */
+            }
+        }
+#else
         gl_voice_on(&gl_v[GL_L_KICK], kn, 0, GL_LVL);
+#endif
 #if GL_SLICE_A1
         gl_pump_env = (int32_t)GL_PUMP_MAX;         /* KB 2.5: the kick pumps --
-                                                     * downward-only duck on the
-                                                     * bed alone (our master
-                                                     * carries NO duck, so a
-                                                     * bed-only duck is strictly
-                                                     * harder than the studied
-                                                     * pump-vs-master ratio) */
+                                                     * the bed's OWN duck. Since the
+                                                     * VP wave the tonal bus also
+                                                     * carries the studied sidechain
+                                                     * (amb.c:3139-3151), so the bed
+                                                     * remains the harder-ducked
+                                                     * surface, as studied. */
 #endif
         on = (on < 255u) ? (uint8_t)(on + 1u) : on;
         w = (uint8_t)((w + GL_W_KICK > 255u) ? 255u : w + GL_W_KICK);
     }
     if (hn && gl_mute != 2u) {
+#if GL_VP_DRUMS
+        {   /* VP hat fire: the kit metal speaks (four TR-808-ratio squares +
+             * kit noise through the Chamberlin HP); per-step HAT PITCH is a
+             * documented exclusion -- this bank has no tune surface, and the
+             * studied hats are kit-metal too (amb.c:983,2932-2936). Re-fire
+             * resets in place; the attack softening hides the edge (C5 by
+             * construction, amb.c:2949 culture). */
+            uint8_t kit = GL_SLOT_KIT[sel];
+            uint32_t j2;
+            for (j2 = 0; j2 < 4u; j2++)
+                gl_hat.mph[j2] = 0;
+            gl_hat.x1 = 0;
+            gl_hat.x2 = 0;
+            gl_hat.hpq = 23593;                      /* 0.72 fixed, Q15 */
+            gl_hat.amp = 32767;
+            gl_hat.adec = GL_KIT_ADECH24[kit];
+            gl_hat.att = 0;
+            gl_hat.hnoise = GL_KIT_HNOISE[kit];
+            gl_hat.hkit = kit;
+            gl_hat.on = 1;
+        }
+#else
         gl_voice_on(&gl_v[GL_L_HAT], (uint8_t)(hn + 24u), 1, GL_LVL);
+#endif
         on = (on < 255u) ? (uint8_t)(on + 1u) : on;
         w = (uint8_t)((w + GL_W_HAT > 255u) ? 255u : w + GL_W_HAT);
     }
@@ -1240,7 +1600,13 @@ AG_RESIDENT static void gl_tick(uint32_t tick, uint32_t ofs)
     /* gates: hats and the lead ring one sixteenth past their step (simple,
      * musical); the ENV hold extends the lead's ring; kicks/basses are retrigger
      * dipped one-shots already. Muted lanes stay silent. */
+#if GL_VP_DRUMS
+    /* VP: the hat engine exponential-decays per its kit vector (a drum-machine
+     * hat, amb.c:2948 culture) -- the old pattern-gap choke on the dormant
+     * legacy hat voice is retired with it; the lead gate below is unchanged. */
+#else
     if (!ph[s16] && gl_v[GL_L_HAT].note && gl_mute != 2u) gl_voice_off(&gl_v[GL_L_HAT]);
+#endif
     if (!pl[s16] && gl_v[GL_L_LEAD].note && !gl_sustain && !(flags & 2u))
         gl_voice_off(&gl_v[GL_L_LEAD]);
 }
@@ -1283,7 +1649,11 @@ AG_RESIDENT static void app_audio(int32_t *out, uint32_t n)
          * slews them to their floor through the same resident floor-guarded
          * glide as the voice releases (C5: no step discontinuity, no click;
          * exact-zero arrival keeps the engine's quiet-word honest and the
-         * tail-RMS witness at 0.0). */
+         * tail-RMS witness at 0.0). The VP drum engines self-release inside
+         * gl_render the same way (per-sample floor-guarded slew while
+         * !clk_run, exact-zero cutoff), so the stop reaches true silence
+         * with the engines included -- measured in the wave's silence-gate
+         * witness tails. */
     }
     gl_render(out, n);
 #if defined(GLISER_UI_PROBE)
