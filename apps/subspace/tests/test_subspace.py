@@ -155,7 +155,7 @@ int main(void) {
     assert(peak <= 32767);
 
     /* 7. Determinism check (same state -> same hash) */
-    rng_state = 0x12345678u;
+    ss_rng_state = 0x12345678u;
     trigger_bell(0, 0);
     app_audio(buf, 256);
     {

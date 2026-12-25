@@ -235,15 +235,15 @@ static uint32_t note_inc(int32_t note)
 }
 
 /* Marsaglia xorshift32 PRNG */
-static uint32_t rng_state = 0x51A7E9C3u;
+static uint32_t ss_rng_state = 0x51A7E9C3u;
 static uint32_t ss_rnd(void)
 {
-    uint32_t x = rng_state;
+    uint32_t x = ss_rng_state;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
-    rng_state = x ? x : 1u;
-    return rng_state;
+    ss_rng_state = x ? x : 1u;
+    return ss_rng_state;
 }
 static int32_t ss_irand(int32_t n)
 {
@@ -927,7 +927,7 @@ static void app_audio(int32_t *out, uint32_t n)
 /* =========================================================================
  * UI Formatting & Rendering (Deep-Space Restyle — 240x240 RGB565)
  * ========================================================================= */
-static void fmt_int(int v, char *b)
+static void ss_fmt_int(int v, char *b)
 {
     char t[10];
     int n = 0, neg = v < 0;
@@ -959,7 +959,7 @@ static void fmt_param(int p, int v, char *b)
         const char *s = v ? "ON" : "OFF";
         int i = 0; while ((b[i] = s[i])) i++;
     } else {
-        fmt_int(v, b);
+        ss_fmt_int(v, b);
     }
 }
 
