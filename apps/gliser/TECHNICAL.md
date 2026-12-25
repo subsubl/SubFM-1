@@ -922,3 +922,154 @@ F3/F6 class).
   witness coupling behaviourally via bucket counts, never via the rendered
   word) — verified by repo-wide grep for the old rendered string after the
   edit: zero hits outside this section's historical citation.
+
+### 16.2 The slice: A1 grain bed + A2 chord drift (ORIGINAL integer work)
+
+Blueprint path A slice 1 executed as TWO ingredients inside the existing
+resident closure; A3 deferred (§16.4). Both are original integer
+reimplementations informed by the studied HYP-1 architecture (KB sections
+2.5/2.6/2.8); NO code or table values were copied from any clone.
+
+**A1 — noise-grain bed.** Two fixed-seed recurrences (canonical public-domain
+LCG constants 1664525/1013904223, Numerical Recipes lineage; OUR seeds
+0x1F2E3D4C texture / 0x5A6B7C8D event): the TEXTURE stream advances per
+rendered sample inside `gl_render`, the EVENT stream once per sixteenth
+inside `gl_tick`. From them a SUBSET of the eight studied colour families —
+white (raw shift), pink (two-stage convex cascade), brown (leaky integrator)
+and impulse crackle (sign held in event-stream bit 24, amplitude gated by a
+per-onset envelope) — was chosen because every intermediate stays word-sized
+and the sum bound is provable by induction from zero init: |gp|,|gq| <= 32768,
+gr in [-131072, 131008], crackle <= GL_IMP_LVL>>5 = 128, so |tex| <= 4736.
+The bed rides the PERSISTED sea state through KNOB2's documented dual-context
+(level = 600 + sea*450, onset-lottery threshold 8 + sea*24 over a byte-wide
+draw) — the knob's own job is unchanged, exactly like the KNOB1/tempo-LFO
+precedent from S1. A kick pump ducks the bed ALONE, downward-only (our master
+carries no duck at all, so a bed-only duck is strictly harder than the
+studied pump-vs-master ratio and the four-lane headroom proof survives
+untouched). Headroom, recomputed per-lane with the engine's arithmetic-shift
+floors: worst positive mix 28665, worst negative -28667; with the declared
+GL_BED_MAX 2800 the totals are 31465/31467 < 32767 (margin >= 1300) and the
+tremolo product stays < 2^31. Every envelope (bed level, pump, grain onset)
+reuses the resident floor-guarded glide, so all reach EXACT zero — the C5
+culture, and the precondition for the silence-gated writer never confirming
+over sounding texture (`gl_quiet` now includes the three envelopes).
+Adversarial-simulation proof lives in the suite (`SliceLaw`).
+
+**A2 — chord drift.** A bar-edge tick-domain timer (first move no sooner than
+GL_DRIFT_INIT bars, then hold-counts drawn from GL_DRIFT_TAB {2,2,4,2} —
+reload edge doesn't count, so real spacing is draw+1 bars) picks an offset
+from GL_OFF_TAB {0,0,0,0,3,-2,5,-4} (weighted toward holding: half the table
+is zero). It transposes the pattern BASS and LEAD rows only — "the floor
+stays" (kick/hat untouched, KB 2.6) — clamped into [GL_NOTE_LO, GL_NOTE_HI].
+Player notes stay RAW (expressive sovereignty). The containment law is
+structural: clamping preserves rests-as-rests and notes-as-notes, so nonzero
+EVENT COUNTS are invariant BY CONSTRUCTION — the density ladder, the race
+conservation identity and the ghost-replay arithmetic cannot move (proved
+exhaustively over all patterns x offsets in `SliceLaw`; witnessed live by
+probe witness 10: DBG beat buckets byte-identical with and without the
+slice). The minimum-motion voice-leading idea was ADAPTED honestly to mono
+lanes (register-nearest transposition within a small weighted band), not
+copied from the studied 24-permutation pad search.
+
+**Determinism posture (R3 strengthened).** Both streams are seed-carried by
+construction: fixed compile-time seeds, advanced purely by render/tick
+history — no clock read, no OS entropy, no wall-clock term anywhere. The
+audio-path region scan (banned-token list incl. rand/srand/random/xorshift/
+lfsr/time()/fm1_ms/clock_gettime/gettimeofday) stays CLEAN; determinism
+witness double-runs byte-identical (witnesses 1, 5, 8 and the new 10).
+
+### 16.3 Persistence verdict: RUNTIME-ONLY deferral (written down)
+
+Schema v2 stays 54 bytes. ZERO slice tokens enter the flash-facing surface
+(encode/load/allow-list/ghost-commit) — enforced structurally by
+`SliceLaw.test_slice_state_stays_out_of_the_persist_schema`, which also pins
+that `gl_quiet` DOES carry the envelope clause (the gate must include the
+bed or it could confirm a write while texture still sounds). Rationale:
+(a) the slice parameters are performance texture, not setup identity —
+nothing a player would expect restored after power-off; (b) schema-v3 growth
+needs a migration verdict + wear-math redo for parameters we have not yet
+earned owner adjudication on; (c) the sea-state coupling rides the
+ALREADY-persisted r[3] field, so KNOB2's dual-context needs no schema work
+at all. Runtime-only preferred; extension explicitly DEFERRED (not omitted
+by accident — re-open when a wave owns schema v3 anyway).
+
+### 16.4 A3 acid generativity: DEFERRED (conditional pre-authorised)
+
+The blueprint makes A3 conditional on its state-filter (SVF) witness landing
+clean within budgets. Verdict: NOT attempted this wave. Reasons, in order of
+weight: (1) the engine has NO filter infrastructure at all — oscillators are
+bare sine-table reads; an SVF (Q-format resonant filter + coefficient
+stability discipline) is new resident machinery whose build-and-witness cost
+would breach this wave's containment budget; (2) masterplan step S4 already
+owns filter/oscillator-shape work as its own wave with its own gates — doing
+it here would pre-empt an adjudicated scope; (3) A1+A2 alone deliver the
+owner-directed sound-identity change (texture under the music + harmonic
+motion), so the slice's purpose is met without sprawl. Re-open A3 inside S4
+where the filter substrate gets built properly.
+
+### 16.5 Residency, carve + licence posture
+
+**Residency:** ZERO new AG_RESIDENT symbols — every ingredient inlined into
+the existing nine marked engine functions (suite pins the mark SET; the
+device gate re-measures the carve and re-proves set equality on hardware).
+Existing resident functions GREW bytes (same honest pattern as S1), measured
+on the SAME proof harness the same day: pre-slice trunk engine (c24698b)
+carve **1932 B**, this wave's engine carve **2352 B of 32768** => the slice
+itself accounts for **+420 B**; RAM .data+.bss 18832 -> 18864 (+32 B of
+slice statics), WINDOW 4856 -> 5276. Residency set equality 17/17 re-proved,
+L2 tamper leg still exits 6 naming the offender, L7 stock parity
+byte-identical (golden 2450bde7...). Sources:
+`~/workspace/gliser-device-proof-preslice.log` +
+`~/workspace/gliser-device-proof-p3.log`. (An older GO-B-era log shows
+1816 B; that predates S1 modulation growth and is NOT the comparison base.)
+
+**Licence posture per ingredient (default: original, credited):**
+- A1 grain bed — ORIGINAL integer reimplementation; studied architecture
+  (colour families, pump principle) credited via CREDITS.md with the KB's
+  ready-made verbatim attribution line. LCG constants public-domain canonical
+  (Numerical Recipes lineage); seeds ours. No GPL code touched.
+- A2 chord drift — ORIGINAL; studied minimum-motion/progression idea adapted
+  to mono lanes and credited the same way. Tables are ours ({0,0,0,0,3,-2,5,
+  -4} / {2,2,4,2}), values authored for this wave. No GPL code touched.
+- A3 — deferred; nothing shipped, nothing to credit.
+- The SPECIFIC-copied exception (permissible where copying is simpler+safer
+  than reimplementing, with duties preserved) was JUDGED PER ITEM and NOT
+  exercised: for both ingredients a clean-room integer rewrite was smaller
+  and safer than porting float-engine code, so the err-toward-original
+  default holds everywhere. The engine remains GPL-3.0-only like the repo.
+
+### 16.6 Golden re-baseline (the ritual, announced — never silent)
+
+The slice legitimately changes the audio identity (the golden phrase renders
+through the bed), so tests/golden/gliser_audio.wav was RE-BASELINED through
+scripts/regen_golden.py per the section 15.2 tolerance policy:
+old sha256 9b506003d18d40981cb5ede6cb9eeee21550824c9039c2c49d680bc3003ced8f
+-> new sha256 25b96b95e36cc38f8b67718bc4fe9ceed21b511269436cd53a16c8739285ce5e
+(frames 167424 @ 44100 Hz UNCHANGED — same phrase, same length, new texture;
+MANIFEST machine-rewritten by the tool, engine sha recorded at generation).
+Witnesses encoding the old numbers were re-baselined IN THE SAME COMMIT
+(the app-suite golden comparator reads the MANIFEST, so it follows
+automatically; no hand-edited numbers exist anywhere). The root suite pins
+the announcement itself (`GliserSliceWave.test_golden_rebaseline_pair_...`:
+provenance note vs committed MANIFEST must agree).
+
+### 16.7 Witnesses + gates (P3 evidence ladder pointers)
+
+- Probe witness 10 (scripts/z-gliser_slice.txt): slice determinism
+  double-run byte-identical; attribution deltas vs the GLISER_NOSLICE control
+  (there the ENTIRE slice compiles out — the control render IS the pre-slice
+  engine) total/A2/A1 = 0.727/0.724/0.063 of control play-window RMS; drift
+  trace laws (first move bar 3 >= init+1; offsets/intervals within the parsed
+  tables); CONTAINMENT (beat buckets identical +-slice); sea-response delta
+  0.061 of calm RMS (choppy-vs-calm paired renders); rails 0; post-dock tail
+  silent (bed reaches exact zero); slice-inclusive audio-block max 459 us
+  against the 1000 us ceiling (~87x under the 40 ms frame floor).
+- Witnesses 1-9 re-passed UNCHANGED on the slice engine (incl. modulation
+  presence 0.538 energy delta / CV fingerprint, persistence gating writes
+  [2000, 4600] with tail RMS 0.0 — the bed envelopes did not move a single
+  write timestamp).
+- Suites: root 127 -> 130 OK, app 51 -> 62 OK (grow-not-shrink floors held;
+  SliceLaw mirrors + LawEightLabel + GliserSliceWave root wiring added).
+- Device gate: FM1_OVERLAY=gliser relay build rc0 + package sha recorded;
+  overlay proof legs re-passed (residency set equality, carve re-measured,
+  L2 tamper refusal, stock parity) — numbers in the PR body.
