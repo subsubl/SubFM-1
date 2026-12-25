@@ -1669,3 +1669,70 @@ legs; every determinism leg byte-identical across ALL runs of the wave).
   committed tree carries only intended changes. Guarantee spine, web/site/
   catalog/registry/subcore trees untouched; no tags/releases/version acts
   (owner-gated).
+
+## 19. VP wave -- voice-parity engineering home (stage 1: drums)
+
+Owner verdict driving the wave: GLISER 0.2 reads "8bit" next to the HYP emu;
+CODE IS THE TERRITORY (pinned clone ~/workspace/hyp1-study/clones/fm1-HYP1 @
+825bf72, app/dsp/amb.c 3,315 lines). KB secondary; code wins on conflict.
+
+### 19.1 Implemented mechanisms (file:line citations, amb.c = pinned clone)
+| Mechanism | Shipped at (apps/gliser/src/app.c) | Studied source |
+|---|---|---|
+| Kick sweep/click/rumble/drive | gl_tick VP kick fire + gl_render VP block | amb.c:1312-1323, 3080-3116 |
+| Sidechain duck (tonal bus) | gl_render duck section + per-tick recovery coeff | amb.c:1321-1322, 1750, 3139-3151 |
+| Duck depth law | GL_KIT_DUCK table | amb.c:3130 |
+| TR-808 hats + Chamberlin HP | gl_tick VP hat fire + gl_render hat block | amb.c:983, 2922-2956 |
+| KITS vectors (verbatim numerics) | GL_KIT_* tables | amb.c:581-614 |
+| Crush hold-and-step | gl_render crush block | amb.c:3160-3180 |
+| Control-rate chunking | per-block/per-tick/per-fire coefficient refresh | amb.c:441-476, 2628, 2743 |
+
+Deliberately unused (truthful): snare/clap/perc lanes (bank has four); break-
+chop ghosts+rolls (amb.c:1412,1452-1475 -- would move published event COUNTS
+the race conservation identity rides on; witnesses [5]/[6] byte-stable by
+construction); swing sample-exact waits (no surface); open-hat lane+choke;
+per-lane Decay/Tune surfaces (fixed documented midpoints instead).
+
+### 19.2 Stance verdict (float-vs-integer, measured early as mandated)
+Float-native probe ON THE REAL TOOLCHAIN (JieLi clang 4.0.1, -target pi32v2,
+2026-12-25): float compiles; pulls __addsf3/__mulsf3/__fixsfsi/__floatsisf;
+all present in AC79 SDK libcompiler_rt.a (fm1-base links it, build.py:671;
+HYP-1 itself ships float-only on this silicon). SubCore RULES.md no-float rule
+= platform policy + helper linkage absent from the overlay link env TODAY.
+Verdict: SHIP INTEGER Q-format with offline-exact Q24/Q32 coefficients (same
+math at audio bandwidth; long tails exact where Q15 would drift ~9%/1000
+samples); float migration documented as owner-gated platform act. Spectral
+tolerance windows vs the HYP reference renders live in
+~/workspace/sound-parity-artifacts/README.md (paired artifacts, owner listens).
+
+### 19.3 Chip-law deltas declared (never silent)
+- int64 MULTIPLICATION sites introduced (9; RULES.md:10 explicitly legal;
+  zero 64-bit DIVISIONS -- scan-tested by VpDrumEngines.test_vp_blocks...).
+  The prior-wave mul64_audit property "no 64-bit multiply sites" no longer
+  holds; reported here as the honest delta it is.
+- No AG_RESIDENT marks added; residency SET unchanged (new code lives inside
+  existing resident functions gl_render/gl_tick; new state is .data/.bss).
+  Carve/RAM/image deltas to be re-measured at the device gate (pending leg).
+- Golden re-baseline DECLARED (15.2 ritual): old 25b96b95... -> new
+  9ac7f248...; announced in app.json _provenance + commit a529948.
+- App suite grew 92 -> 100 (VpDrumEngines mirror class); root guards
+  re-baselined to released 0.2 (disclosed maintenance, first commit).
+
+### 19.4 Witness tails (this stage)
+- Build matrix clean: default / NOVP / NOSLICE / NOSLICE_A2 / DBG / UIPROBE.
+- Determinism: regen_golden --write internal double-render identical (ritual
+  enforces it); golden stability leg passed pre-rebaseline.
+- Tick cost [H] host-measured (AUDPROBE, 256-frame blocks): VP engine max
+  104 us / mean 22 us vs the 5.8 ms interrupt budget (<2% worst) -- control
+  build (GLISER_NOVP) numbers recorded in the PR body for attribution.
+- Suites: app 100/100 OK; root 136 after guard re-baselines.
+- Device relay build + package sha + FM-1_170-family identity decode: PENDING
+  leg (disclosed; procedure unchanged from prior waves' gates).
+
+### 19.5 Staging honesty
+Stage 1 (drums) LANDED fully this session. Stage 2 (acid SVF line), stage 3
+(drone), stage 4 (pad family 1-2 voices) are DESIGNED against the same
+citation discipline (render_acid amb.c:2726-2853, render_bass amb.c:2601-2724,
+pad_coefs/VOWEL/BREATH amb.c:844-899, 723-725) but NOT landed; each carries
+its own witness plan in the wave contract. Stage 5 (echo) remains DESIGN-ONLY
+per the RAM-wall math (274 KiB excluded pending owner pool act).

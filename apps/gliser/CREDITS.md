@@ -120,3 +120,28 @@ contributors (Prometheus lab / subsubl), GPL-3.0-only like the repository.
 
 GLISER is the Slovene word for speedboat (the owner's clarification of
 2026-12-24: literal, not decorative). Display name: "GLISER Sound System".
+
+## VP wave (voice-parity, 2026-12-25) -- HYP-1/AMB-1 lineage posture
+
+Governance amendment logged by the overseer: law #3 originality yields to the
+owner parity directive for HYP-1/AMB-1-lineage elements where licenses permit.
+HYP-1 is GPL-3.0-only; this repo is GPL-3.0-only -> merge/vendoring compatible
+WITH the duties below. Credits line of record (fm1.toml, VERBATIM):
+
+    "A RedtailWorks fork of AMB-1 by Charles Vestal, built on fm1-base and
+    felucca-bsp, from Felucca by Leo Kuroshita (Hugelton Instruments)."
+
+Per-item posture table (stage 1 -- drum synthesis):
+| Item | Posture | Source citation |
+|---|---|---|
+| KITS[8] parameter vectors (numeric subset used) | COPIED VERBATIM (derivation pointless) | fm1-HYP1@825bf72 app/dsp/amb.c:581-614 |
+| Hat metal ratios 304.4/369.6/522.7/800 Hz | COPIED VERBATIM | amb.c:983 |
+| Kick signal flow (sweep/click/rumble/drive/duck) | ADAPTED algorithm, ORIGINAL integer re-expression | amb.c:1312-1323, 3080-3116, 1321-1322, 3139-3151 |
+| Hats signal flow (4 squares + noise + Chamberlin HP) | ADAPTED algorithm, ORIGINAL integer re-expression | amb.c:2922-2956 |
+| Crush hold-and-step | ADAPTED algorithm, ORIGINAL integer re-expression | amb.c:3160-3180 |
+| Duck depth law min(0.55x,0.85) | COPIED VERBATIM (numeric law) | amb.c:3130 |
+| Soft-knee drive curve | ORIGINAL (tanh CONCEPT studied only) | concept amb.c:3095 |
+| base/ MPL-2.0 files | NOT vendored (none individually required) | LICENSING.md / fm1-base |
+Study-only (concepts never code, law #3 unchanged): DT/KRSG/NR/GrooveOS/
+KICK-RUNNER lineages. LICENSE notices preserved per copied item per GPL-3.0
+§4; corresponding source = this repository at the merge commit.

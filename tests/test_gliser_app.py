@@ -74,7 +74,7 @@ class GliserPersistenceWave(unittest.TestCase):
         FM-1_17x) -- this test pins THAT assignment so neither side drifts."""
         aj = json.loads((APP / "app.json").read_text())
         self.assertIn("session-save", aj["features"])
-        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["version"], "0.2", "version tracks the released single source of truth (owner release word 2026-12-25; no FURTHER publish acts)")
         self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
         self.assertEqual(aj["data_family"], "GLSR")
         self.assertEqual(aj["product"], "FM-1_170",
@@ -161,7 +161,7 @@ class GliserRaceWave(unittest.TestCase):
         aj = json.loads((APP / "app.json").read_text())
         self.assertIn("ghost-races", aj["features"],
                       "the shipped race feature must be an honest manifest row")
-        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["version"], "0.2", "version tracks the released single source of truth (owner release word 2026-12-25; no FURTHER publish acts)")
         self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
         self.assertEqual(aj["product"], "FM-1_170",
                          "assigned identity family FM-1_17x (PR #19) must not drift")
@@ -215,7 +215,7 @@ class GliserSoundWave(unittest.TestCase):
         aj = json.loads((APP / "app.json").read_text())
         self.assertIn("lfo-modulation", aj["features"],
                       "the shipped modulation feature must be an honest manifest row")
-        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["version"], "0.2", "version tracks the released single source of truth (owner release word 2026-12-25; no FURTHER publish acts)")
         self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
         self.assertEqual(aj["data_family"], "GLSR")
         self.assertEqual(aj["product"], "FM-1_170",
@@ -265,7 +265,7 @@ class GliserSliceWave(unittest.TestCase):
         for feat in ("grain-bed", "chord-drift"):
             self.assertIn(feat, aj["features"],
                           "the shipped slice features must be honest manifest rows")
-        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["version"], "0.2", "version tracks the released single source of truth (owner release word 2026-12-25; no FURTHER publish acts)")
         self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
         self.assertEqual(aj["data_family"], "GLSR")
         self.assertEqual(aj["product"], "FM-1_170",
@@ -338,7 +338,7 @@ class GliserProgressWave(unittest.TestCase):
             self.assertIn(feat, aj["features"],
                           "the shipped progression features must be honest "
                           "manifest rows")
-        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["version"], "0.2", "version tracks the released single source of truth (owner release word 2026-12-25; no FURTHER publish acts)")
         self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
         self.assertEqual(aj["data_family"], "GLSR")
         self.assertEqual(aj["product"], "FM-1_170",
@@ -422,7 +422,7 @@ class GliserPatternWave(unittest.TestCase):
         for feat in ("pattern-bank", "groove-tools"):
             self.assertIn(feat, aj["features"],
                           "the shipped S2 features must be honest manifest rows")
-        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["version"], "0.2", "version tracks the released single source of truth (owner release word 2026-12-25; no FURTHER publish acts)")
         self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
         self.assertEqual(aj["data_family"], "GLSR")
         self.assertEqual(aj["product"], "FM-1_170",

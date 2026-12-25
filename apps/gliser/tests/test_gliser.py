@@ -9,6 +9,7 @@ see (a retrigger that dropped its parked note; a busy-test that never fired).
 Run:  python3 -m unittest discover -s apps/gliser/tests -v
 Stdlib only.
 """
+import math
 import re
 import shutil
 import subprocess
@@ -2632,6 +2633,158 @@ class PatternBank(unittest.TestCase):
         self.assertIsNotNone(gate, "evolution hook is not behind the eligibility gate")
         bar_gate = re.search(r"if \(clk_run\) gl_evo_bar\(\);", apply_body)
         self.assertIsNotNone(bar_gate, "grace-meter hook drifted")
+
+
+class VpDrumEngines(unittest.TestCase):
+    """VP wave (voice-parity, 2026-12-25): the drum-synthesis engines' integer
+    contracts, mirrored independently of the C (house ok()-style discipline).
+
+    Ground truth for the kit tables is the VERBATIM numeric subset of the
+    studied KITS[8] table (fm1-HYP1 @ 825bf72, app/dsp/amb.c:581-614,
+    GPL-3.0-only; the credits line of record lives in CREDITS.md) plus the
+    TR-808 hat ratios verbatim from amb.c:983. Every derived Q-format constant
+    embedded in app.c must equal the offline computation here EXACTLY -- the
+    drift guard that keeps "same math" honest under the owner's parity verdict.
+    """
+
+    SRC = src()
+
+    KITS_SRC = {
+        "Hypno":   (5.0, 0.0016, 0.15, 0.75, 0.25, 1.0, 0.0, 1.0, 0.6, 1.0, 1.0, 1.0, 0.0),
+        "House":   (3.2, 0.0011, 0.20, 0.80, 0.12, 0.6, 0.0, 1.25, 0.9, 1.1, 1.4, 1.25, 0.0),
+        "Techno":  (7.0, 0.0024, 0.12, 0.50, 0.40, 1.6, 0.6, 1.55, 0.35, 0.7, 1.3, 1.1, 0.0),
+        "Acid":    (4.0, 0.0014, 0.13, 0.60, 0.35, 1.25, 0.0, 1.0, 0.6, 0.9, 1.6, 1.0, 0.0),
+        "Break":   (6.0, 0.0022, 0.10, 0.45, 0.45, 2.5, 0.2, 1.3, 1.0, 0.6, 0.8, 1.0, 0.6),
+        "Minimal": (4.0, 0.0018, 0.08, 0.35, 0.50, 1.0, 0.0, 1.4, 0.3, 0.5, 0.7, 1.4, 0.0),
+        "Hard":    (8.0, 0.0028, 0.14, 0.60, 0.60, 3.2, 0.9, 0.8, 0.8, 0.8, 1.2, 1.3, 0.25),
+        "808":     (2.2, 0.0007, 0.30, 1.60, 0.08, 0.5, 0.0, 1.15, 0.5, 0.8, 1.8, 1.15, 0.0),
+    }
+    ORDER = ["Hypno", "House", "Techno", "Acid", "Break", "Minimal", "Hard", "808"]
+    HAT_RATIOS = (304.4, 369.6, 522.7, 800.0)   # amb.c:983 verbatim
+    SR = 44100
+    DEC_MID = 0.5                                # the documented fixed decay midpoint
+
+    def _row(self, name):
+        m = re.search(r"static const \w+ " + re.escape(name) + r"\[8\]\s*=\s*\{([^}]*)\}", self.SRC)
+        self.assertIsNotNone(m, f"{name} table not found in app.c")
+        return [int(x) for x in re.findall(r"-?\d+", m.group(1))]
+
+    def _hinc(self):
+        m = re.search(r"static const uint32_t GL_KIT_HINC\[8\]\[4\]\s*=\s*\{(.*?)\};", self.SRC, re.S)
+        self.assertIsNotNone(m, "GL_KIT_HINC not found")
+        rows = re.findall(r"\{([^}]*)\}", m.group(1))
+        self.assertEqual(len(rows), 8)
+        return [[int(x.rstrip("u")) for x in re.findall(r"\d+", r)] for r in rows]
+
+    def test_kit_envelope_decay_derivations(self):
+        adec = self._row("GL_KIT_ADEC24")
+        adech = self._row("GL_KIT_ADECH24")
+        for i, name in enumerate(self.ORDER):
+            ks, kd, k0, k1, ck, drv, rum, hm, hn, hd, ohd, duck, crush = self.KITS_SRC[name]
+            exp_k = math.exp(-6.9 / ((k0 + k1 * self.DEC_MID) * self.SR))
+            exp_h = math.exp(-6.9 / ((0.015 + 0.1 * self.DEC_MID) * hd * self.SR))
+            self.assertEqual(adec[i], round(exp_k * (1 << 24)),
+                             f"{name} kick adec Q24 drift vs studied math")
+            self.assertEqual(adech[i], round(exp_h * (1 << 24)),
+                             f"{name} hat adec Q24 drift vs studied math")
+
+    def test_kit_scalar_field_derivations(self):
+        fields = {
+            "GL_KIT_KSTART": lambda v: round(v[0] * 256),
+            "GL_KIT_KDROP": lambda v: round(v[1] * 32768),
+            "GL_KIT_CKA": lambda v: round(v[4] * 32768),
+            "GL_KIT_KDRV": lambda v: round(v[5] * 4096),
+            "GL_KIT_KRUM": lambda v: round(v[6] * 32768),
+            "GL_KIT_HNOISE": lambda v: round(v[8] * 32768),
+        }
+        norm_row = self._row("GL_KIT_KNORM")
+        duck_row = self._row("GL_KIT_DUCK")
+        crush_row = self._row("GL_KIT_CRUSHQ8")
+        for fname, fn in fields.items():
+            row = self._row(fname)
+            for i, name in enumerate(self.ORDER):
+                self.assertEqual(row[i], fn(self.KITS_SRC[name]),
+                                 f"{fname}[{i}] ({name}) drift")
+        for i, name in enumerate(self.ORDER):
+            v = self.KITS_SRC[name]
+            norm = 0.85 / min(1.0 + 0.25 * (v[5] - 1.0), 1.6)
+            self.assertEqual(norm_row[i], round(norm * 32768), f"{name} norm drift")
+            self.assertEqual(duck_row[i], round(min(0.55 * v[11], 0.85) * 32768),
+                             f"{name} duck depth drift (amb.c:3130 law)")
+            self.assertEqual(crush_row[i], round(v[12] * 256), f"{name} crush Q8 drift")
+
+    def test_hat_increment_ratios_verbatim(self):
+        hinc = self._hinc()
+        for i, name in enumerate(self.ORDER):
+            hm = self.KITS_SRC[name][7]
+            for j, ratio in enumerate(self.HAT_RATIOS):
+                self.assertEqual(hinc[i][j], round(ratio * hm / self.SR * (2 ** 32)),
+                                 f"{name} hat increment {j} drift from TR-808 ratio {ratio}")
+
+    def test_slot_kit_map_and_ctrlmap_honesty(self):
+        m = re.search(r"static const uint8_t GL_SLOT_KIT\[3\]\s*=\s*\{([^}]*)\}", self.SRC)
+        self.assertIsNotNone(m)
+        vals = [int(x) for x in re.findall(r"\d+", m.group(1))]
+        self.assertEqual(vals, [1, 2, 6])
+        cm = re.search(r"ENC_KNOB3:([^\n]*)", self.SRC)
+        self.assertIsNotNone(cm, "CTRL-MAP KNOB3 row missing")
+        row = cm.group(1)
+        for frag in ("HARBOR->House", "OPEN WATER->Techno", "REGATTA->Hard"):
+            self.assertIn(frag, row, f"CTRL-MAP KNOB3 row must document {frag}")
+        cm2 = re.search(r"ENC_KNOB2:([^\n]*)", self.SRC)
+        self.assertIn("KICK engine's drive", cm2.group(1),
+                      "CTRL-MAP KNOB2 row must document the kick-drive dual context")
+
+    def test_vp_headroom_ledger_exact(self):
+        """Adversarial worst case through the shipped signal path: four legacy
+        lanes at full sustain with constructive phases, the bed at its proven
+        ceiling, both drum engines at their coefficient ceilings, through the
+        post-sum trim. Exact integer mirror of the shipped ledger."""
+        gmix = int(re.search(r"#define GL_MIX_GAIN_Q15\s+(\d+)", self.SRC).group(1))
+        klvl = int(re.search(r"#define GL_VP_KICK_LVL\s+(\d+)", self.SRC).group(1))
+        hlvl = int(re.search(r"#define GL_VP_HAT_LVL\s+(\d+)", self.SRC).group(1))
+        lvl = int(re.search(r"#define GL_LVL (\d+)", self.SRC).group(1))
+        bed_max = int(re.search(r"#define GL_BED_MAX\s+(\d+)", self.SRC).group(1))
+        lanes = 4 * ((32767 * lvl) >> 15)
+        lanes >>= 1
+        s = (lanes * 32767) >> 15               # shallowest duck ~ unity
+        s += bed_max
+        knorm_max = max(self._row("GL_KIT_KNORM"))
+        kick = ((20480 * knorm_max) >> 15) * klvl >> 15
+        hat = ((16384 * 32767) >> 15) * hlvl >> 15
+        s += kick + hat
+        out = (s * gmix) >> 15
+        self.assertLess(out, 32767, f"VP headroom ledger breached: {out} >= 32767")
+        self.assertLessEqual(out, 24000, "ledger grew past its documented planning band")
+
+    def test_duck_depth_within_studied_law(self):
+        row = self._row("GL_KIT_DUCK")
+        for v in row:
+            self.assertLessEqual(v, round(0.85 * 32768),
+                                 "duck depth exceeds amb.c:3130's 0.85 ceiling")
+            self.assertGreater(v, 0)
+
+    def test_vp_blocks_are_integer_only_no_64bit_division(self):
+        # Stronger-than-region invariant: the WHOLE engine source, comments
+        # stripped, carries no float/double token anywhere (the chip law is
+        # file-wide; the stance documentation inside comments may -- and does
+        # -- discuss the word). Region markers are asserted separately.
+        code = re.sub(r"/\*.*?\*/", "", self.SRC, flags=re.S)
+        code = re.sub(r"//[^\n]*", "", code)
+        self.assertIsNone(re.search(r"\b(float|double)\b", code),
+                          "float/double token in engine CODE (comments excluded)")
+        vp_start = self.SRC.index("VP wave: drum-synthesis engines")
+        self.assertIn("#if GL_VP_DRUMS\n        {   /* sidechain", self.SRC[vp_start:],
+                      "VP render blocks not found (marker drifted)")
+        bad = [d for d in re.findall(r"int64_t\)?[^;\n]*/[^;/]", self.SRC) if "int64" in d]
+        self.assertEqual(bad, [], f"64-bit division sites appeared: {bad}")
+
+    def test_gliser_novp_control_build_contract(self):
+        m = re.search(r"#if defined\(GLISER_NOVP\)\s*\n#define GL_VP_DRUMS 0u", self.SRC)
+        self.assertIsNotNone(m, "GLISER_NOVP control gate missing")
+        for token in ("gl_kick.on", "gl_hat.on", "gl_duck_q24"):
+            sites = [mm.start() for mm in re.finditer(re.escape(token), self.SRC)]
+            self.assertTrue(sites, f"{token} has no render site")
 
 
 if __name__ == "__main__":

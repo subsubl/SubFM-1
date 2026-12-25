@@ -199,3 +199,16 @@ the build is judged as GLISER itself, not as the reference engine:
     FM1_OVERLAY=gliser python3 tools/build_app.py gliser
 
 Details, numbers and the engineering story live in `TECHNICAL.md`.
+
+## Sound (VP wave, stage 1)
+
+The drums are no longer beeps: the kick sweeps from five-to-eight times its note
+down to the note with a click transient, tube-style drive and a sub rumble tail
+(slow envelope minus fast one), and every hit ducks the tonal bus for about three
+sixteenths -- sidechain, the way the good records do it. The hats are four square
+waves at the classic 808's inharmonic ratios plus noise through a high-pass, so
+they hiss and snap instead of blipping. Each water slot carries its own kit
+flavor: HARBOR rolls round (House), OPEN WATER drives (Techno), REGATTA grinds
+(Hard, a little crushed). Sea state feeds the kick's drive -- choppy water bites
+harder. Listen for it against the paired renders in the sound-parity artifacts
+directory; the boat still crosses one wake cell per beat, exactly as before.
