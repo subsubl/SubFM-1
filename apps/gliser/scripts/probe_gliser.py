@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """probe_gliser.py -- the coupled-core proof driver (host side).
 
-Nine witnesses, one engine source (acceptance evidence A):
+Eleven witnesses, one engine source (acceptance evidence A):
 
   1. DETERMINISM DOUBLE-RUN: the engine is built once and run twice over the
      SAME probe script; every output (WAV + every PPM screen) is sha256'd and
@@ -68,10 +68,35 @@ Nine witnesses, one engine source (acceptance evidence A):
      AUDPROBE audio-block timers (clock_gettime idiom, compiled out of device
      builds) are reported: worst-case audio block including the vibrato/tremolo
      paths stays orders of magnitude under the 40 ms floor (ceiling asserted).
+ 10. HYP-FLAVOUR SLICE LEG (P3 wave, scripts/z-gliser_slice.txt): determinism
+     double-run byte-identical; attribution deltas vs a -DGLISER_NOSLICE
+     control render isolate the grain-bed/chord-drift footprint; drift-trace
+     laws honored (offsets/intervals within the parsed tables, first move no
+     sooner than the init bars); zero rail-pinned samples; post-dock tail
+     EXACTLY silent (bed envelopes reach zero); CONTAINMENT: beat buckets
+     byte-identical with and without the slice (pitch transposition cannot
+     move event COUNTS -- density/conservation/ghost systems untouched);
+     tick cost INCLUDING grain/chord work under ceiling.
+ 11. G2 PROGRESSION LEG (scripts/z-gliser_prog.txt): determinism double-run
+     byte-identical (outputs + ordered RACE/PROG trace); blank-slate boot;
+     stat-law mirror EXACT on every consumed beat (distance saturation +
+     density-weighted chain recomputed from parsed constants, dock resets
+     included); chain shown EARNING on busy passages and BREAKING on quiet
+     bars; provable-ceiling quiet-race score; first-finish semantics
+     (had=0/first=1/delta==score) earning BOTH milestones at once (gear
+     0->3); records standing across the HOME dock while the session log
+     resets; strict-improvement hold + NEGATIVE signed PB delta on a dirty
+     second finish; gear never lost; schema v2 FROZEN behaviourally (every
+     gated write == the recomputed v2 length, zero new bytes); PIXEL
+     witnesses on measured 565 triples (gear lamps dark->lit, records-board
+     headline ink absent->present, night livery replacing the runner hull,
+     gold wake on the resumed crossing); tick cost INCLUDING the scoring
+     consumption points and the unlock rendering (draw pass + the new LOGIC
+     pass timers), all under ceiling against the 40 ms floor.
 
 Run:  python3 scripts/probe_gliser.py          (from apps/gliser/, or anywhere)
 Requires: cc, the SubCore pin at ../../firmware/subcore (or $GLISER_SUBCORE),
-python3 stdlib only. Exit 0 iff all nine witnesses pass.
+python3 stdlib only. Exit 0 iff all eleven witnesses pass.
 """
 import hashlib
 import os
@@ -90,6 +115,12 @@ PY = sys.executable
 
 HULL = (238, 242, 246)      # GLC_HULL through the 565 round-trip (measured)
 DECK = (213, 97, 57)        # GLC_DECK likewise
+# G2 progression-leg measured triples (same 565 round-trip culture as above;
+# every constant here was MEASURED out of witness-11 renders, never guessed):
+LAMP_OFF = (57, 68, 82)         # GLC_LAMP_OFF (unearned gear lamp)
+WAKE_GOLD = (255, 206, 82)      # GLC_WAKE_GOLD (GOLD WAKE milestone ink/lamp)
+NIGHT_DECK = (255, 178, 65)     # GLC_NIGHT_DECK (NIGHT LIVERY cabin strip/lamp)
+NIGHT_HULL = (41, 44, 74)       # GLC_NIGHT_HULL (NIGHT LIVERY hull)
 
 
 def sh(cmd, **kw):
@@ -160,6 +191,38 @@ def boat_x(ppm_path):
                 if best is None or x < best:
                     best = x
     return best
+
+
+def ppm_pixels(ppm_path):
+    """Load an 8-bit P6 screenshot -> (w, h, pixel bytes after the header).
+    G2 progression-leg helper: the host rig writes ONE header line
+    ('P6 w h 255'), unlike the three-line convention some tools emit."""
+    data = Path(ppm_path).read_bytes()
+    i = data.index(b"\n")
+    hdr = data[:i].split()
+    assert hdr[0] == b"P6" and hdr[3] == b"255", "not an 8-bit P6 ppm"
+    return int(hdr[1]), int(hdr[2]), data[i + 1:]
+
+
+def count_colour(buf, w, h, target, y0, y1, x0=0, x1=None):
+    """Count pixels EQUAL to an MEASURED RGB triple inside a row band.
+    Only measured 565 round-trip triples are ever passed in (house culture:
+    constants measured out of renders, never guessed)."""
+    x1 = w if x1 is None else x1
+    n = 0
+    t0, t1, t2 = target
+    for y in range(y0, min(h, y1)):
+        row = buf[(y * w) * 3:(y + 1) * w * 3]
+        for x in range(x0, x1):
+            j = x * 3
+            if row[j] == t0 and row[j + 1] == t1 and row[j + 2] == t2:
+                n += 1
+    return n
+
+
+def pixel_at(buf, w, x, y):
+    j = (y * w + x) * 3
+    return (buf[j], buf[j + 1], buf[j + 2])
 
 
 def main():
@@ -718,6 +781,233 @@ def main():
     for name, passed in w10:
         if not passed:
             print(f"    WITNESS-10 FAIL: {name}")
+        ok &= passed
+
+    # ---- witness 11: the G2 PROGRESSION leg (scripts/z-gliser_prog.txt) -----
+    # Three-phase script: casual busy-crossing (chain builds AND breaks), a
+    # REGATTA QUIET race (provable-ceiling score, first-ever finish: BOTH
+    # milestones earn at once), a HOME dock (session log resets, RECORDS and
+    # DERIVED GEAR stand), a REGATTA DIRTY race (whitewater chops -> finish
+    # below the standing best -> strict-improvement hold + NEGATIVE signed
+    # PB delta), a second dock, and a resumed crossing (gold wake once the
+    # foam ring wraps). ISOLATION: unlike the determinism script this one
+    # carries persistence/race surfaces BY DESIGN -- its own double-run below
+    # is the isolation evidence (process-local RAM blank slate, same culture
+    # as witness 5).
+    gscript = HERE / "z-gliser_prog.txt"
+    w11 = []
+    diffs11 = []
+    names_ga, rg_a = run(dbg, gscript, BUILD / "prog_a", "gliser-prog")
+    names_gb, rg_b = run(dbg, gscript, BUILD / "prog_b", "gliser-prog")
+    for n in sorted(set(names_ga) | set(names_gb)):
+        pa_, pb_ = BUILD / "prog_a" / n, BUILD / "prog_b" / n
+        if not (pa_.exists() and pb_.exists()):
+            diffs11.append((n, "missing in one run"))
+        elif sha(pa_) != sha(pb_):
+            diffs11.append((n, "sha256 differs"))
+    PROG_KEYS = TRACE_KEYS + ("DBG PROG",)
+
+    def gtrace(res):
+        return [l for l in res.stderr.splitlines() if l.startswith(PROG_KEYS)]
+
+    ta_g, tb_g = gtrace(rg_a), gtrace(rg_b)
+    w11.append((f"outputs byte-identical ({len(names_ga)} files)", not diffs11))
+    w11.append(("ordered instrumented trace byte-identical (RACE+PROG)",
+                ta_g == tb_g and bool(ta_g)))
+
+    # (a) blank-slate boot: no record, no gear (isolation + refusal culture)
+    boot_g = [l for l in ta_g if l.startswith("DBG PROG boot")]
+    w11.append((f"boot from a BLANK SLATE (best=0 steps=0 gear=0): {boot_g[0] if boot_g else 'MISSING'}",
+                bool(boot_g) and "best=0 steps=0" in boot_g[0] and "gear=0" in boot_g[0]))
+
+    # (b) behavioural mirror of the stat laws: replay EVERY consumed beat
+    # through a python mirror built from the PARSED constants (house idiom:
+    # mirrors recompute, they do not paste) and require exact agreement on
+    # distance / chain / top at every single line, dock resets included.
+    g_busy = define_u("GL_BUSY_ON")
+    g_rush = define_u("GL_RUSH_ON")
+    g_dmax = define_u("GL_STAT_DIST_MAX")
+    g_ccap = define_u("GL_COMBO_CAP")
+    g_wake = define_u("GL_UNLOCK_WAKE")
+    g_live = define_u("GL_UNLOCK_LIVERY")
+    m_dist = m_chain = m_top = 0
+    mirror_bad = []
+    beat_n = 0
+    resets_seen = 0
+    for line in ta_g:
+        if line.startswith("DBG PROG dock"):
+            m = re.match(r"DBG PROG dock dist=(\d+) beat=(\d+) chain=(\d+) top=(\d+) races=(\d+)", line)
+            if not m or (int(m.group(1)), int(m.group(3)), int(m.group(4))) != (m_dist, m_chain, m_top):
+                mirror_bad.append(("dock-mismatch", line))
+            m_dist = m_chain = m_top = 0          # the dock rhythm: log resets
+            resets_seen += 1
+            continue
+        m = re.match(r"DBG PROG beat d=(\d+) step=(\d+) dist=(\d+) chain=(\d+) top=(\d+)", line)
+        if not m:
+            continue
+        d, step, ed, ec, et = (int(g) for g in m.groups())
+        beat_n += 1
+        m_dist = min(m_dist + step, g_dmax)
+        if d >= g_busy:
+            m_chain = min(m_chain + 1 + (1 if d >= g_rush else 0), g_ccap)
+            m_top = max(m_top, m_chain)
+        else:
+            m_chain = 0
+        if (m_dist, m_chain, m_top) != (ed, ec, et):
+            mirror_bad.append((beat_n, line, (m_dist, m_chain, m_top)))
+    w11.append((f"stat-law mirror EXACT on all {beat_n} consumed beats "
+                f"(weighting + saturation recomputed from parsed constants)",
+                beat_n >= 40 and not mirror_bad))
+    # the chain law must show BOTH directions behaviourally: it GREW on the
+    # busy passages of the casual phase and was BROKEN by a quiet bar.
+    def _g(pat, line):
+        m = re.search(pat, line)
+        return int(m.group(1)) if m else None
+
+    chains = [c for c in (_g(r"chain=(\d+)", l) for l in ta_g
+                          if l.startswith("DBG PROG beat")) if c is not None]
+    tops = [t for t in (_g(r"top=(\d+)", l) for l in ta_g
+                        if l.startswith("DBG PROG beat")) if t is not None]
+    w11.append((f"density-weighted chain EARNED on busy passages (peak top={max(tops) if tops else 0} "
+                f">= 3) and BROKEN by quiet bars (zero-chain beats seen: {sum(1 for c in chains if c == 0)})",
+                bool(tops) and max(tops) >= 3 and any(c == 0 for c in chains)
+                and any(c > 0 for c in chains)))
+
+    # (c) fin arithmetic: ceiling score, first-finish semantics, signed PB
+    # delta, strict-improvement hold, gear derivation + monotonicity.
+    fins_g = [m for m in (re.match(
+        r"DBG PROG fin score=(\d+) prev=(\d+) had=(\d) first=(\d) delta=(-?\d+) races=(\d+) gear=(\d+)>(\d+)", l)
+        for l in ta_g if l.startswith("DBG PROG fin")) if m]
+    rfins_g = [m for m in (re.match(
+        r"DBG RACE finish ms=(\d+) dist=(\d+) chops=(\d+) score=(\d+) best=(\d) rec=(\d)", l)
+        for l in ta_g if l.startswith("DBG RACE finish")) if m]
+    g_beats = define_u("GL_RACE_BARS") * 4
+    ceiling = 2 * g_beats                      # busy-flat best case, zero chops
+    w11.append((f"two finishes traced and matched to the race-finish lines "
+                f"(fins={len(fins_g)}, race-fins={len(rfins_g)})",
+                len(fins_g) == 2 and len(rfins_g) == 2
+                and all(int(fins_g[i].group(1)) == int(rfins_g[i].group(4)) for i in (0, 1))))
+    if len(fins_g) == 2 and len(rfins_g) == 2:
+        f1, f2 = fins_g
+        s1, p1, h1, fi1, d1, r1, ga1, gb1 = (int(x) for x in f1.groups())
+        s2, p2, h2, fi2, d2, r2, ga2, gb2 = (int(x) for x in f2.groups())
+        w11.append((f"QUIET race hit the PROVABLE CEILING (score={s1} == 2 x {g_beats} beats, "
+                    f"chops={rfins_g[0].group(3)})",
+                    s1 == ceiling and int(rfins_g[0].group(3)) == 0))
+        w11.append((f"first-ever finish: had=0 first=1 delta==score ({d1}=={s1}), races=1",
+                    h1 == 0 and fi1 == 1 and d1 == s1 and r1 == 1))
+        w11.append((f"both milestones earned at once (gear {ga1}>{gb1}, best {s1} >= WAKE {g_wake} "
+                    f"and >= LIVERY {g_live})",
+                    ga1 == 0 and gb1 == 3 and s1 >= g_wake and s1 >= g_live))
+        w11.append((f"RECORDS STAND across the dock: fin2 prev==fin1 score ({p2}=={s1}) "
+                    f"despite the HOME dock in between",
+                    p2 == s1 and resets_seen >= 1))
+        w11.append((f"second finish BELOW the best: score={s2} < {p2} -> strict-improvement hold "
+                    f"(race-fin best flag={rfins_g[1].group(5)}), signed delta {d2}=={s2}-{p2}",
+                    s2 < p2 and rfins_g[1].group(5) == "0" and d2 == s2 - p2 and d2 < 0
+                    and h2 == 1 and fi2 == 0))
+        w11.append((f"gear NEVER lost (bits {ga2}>{gb2}: {(gb2 & ga2) == ga2}); LIVERY threshold "
+                    f"== the ceiling itself ({g_live}=={ceiling}: the perfect-four-bars certificate)",
+                    (gb2 & ga2) == ga2 and g_live == ceiling and g_wake < g_live))
+
+    # (d) storage stance, BEHAVIOURAL: every gated write this script arms lands
+    # at EXACTLY the frozen schema-v2 length (recomputed, never hardcoded) --
+    # the progression wave added ZERO bytes to the record.
+    sizes_ga = [int(m) for m in re.findall(r"settings 0 saved \((\d+) B\)", rg_a.stdout)]
+    sizes_gb = [int(m) for m in re.findall(r"settings 0 saved \((\d+) B\)", rg_b.stdout)]
+    w11.append((f"both runs wrote exactly the v2 record size twice ({sizes_ga}/{sizes_gb} "
+                f"== [{len2}, {len2}]) -- schema v2 FROZEN under progression",
+                sizes_ga == [len2, len2] and sizes_gb == [len2, len2]))
+
+    # (e) pixel witnesses on MEASURED 565 triples (constants measured out of
+    # these very renders, never guessed): gear lamps dark pre-unlock, lit post;
+    # records-board headline ink appears only once a best stands; night livery
+    # replaces the runner hull post-unlock; gold wake paints the foam once the
+    # ring wraps on the resumed crossing.
+    SHOT = lambda ms: BUILD / "prog_a" / f"gliser-prog-{ms}.ppm"
+    LAMP_ON_TRIPLE = (255, 214, 90)             # GLC_LAMP_ON (measured)
+    try:
+        wa_, ha_, ba_ = ppm_pixels(SHOT(3200))       # LOG page, pre-race
+        _, _, b_pre = ppm_pixels(SHOT(8000))         # race-1 sea, gear 0
+        wl, hl, bl = ppm_pixels(SHOT(17800))         # LOG page, post-dock-1
+        wn, hn, bn = ppm_pixels(SHOT(26000))         # race-2 sea, gear 3
+        wr, hr, br = ppm_pixels(SHOT(36500))         # resumed crossing, ring wrapped
+        pre_lamps = (pixel_at(ba_, wa_, 200, 212), pixel_at(ba_, wa_, 214, 212))
+        post_lamps = (pixel_at(bl, wl, 200, 212), pixel_at(bl, wl, 214, 212))
+        w11.append((f"gear lamps DARK pre-unlock on the LOG page {pre_lamps} == LAMP_OFF",
+                    pre_lamps == (LAMP_OFF, LAMP_OFF)))
+        w11.append((f"gear lamps LIT post-unlock {post_lamps} == (WAKE_GOLD, NIGHT_DECK)",
+                    post_lamps == (WAKE_GOLD, NIGHT_DECK)))
+        w11.append((f"records-board headline ink (LAMP_ON) ABSENT pre-race "
+                    f"({count_colour(ba_, wa_, ha_, LAMP_ON_TRIPLE, 192, 240)} px) "
+                    f"and PRESENT post-best "
+                    f"({count_colour(bl, wl, hl, LAMP_ON_TRIPLE, 192, 240)} px)",
+                    count_colour(ba_, wa_, ha_, LAMP_ON_TRIPLE, 192, 240) == 0
+                    and count_colour(bl, wl, hl, LAMP_ON_TRIPLE, 192, 240) > 0))
+        w11.append((f"NIGHT LIVERY on the water: runner hull {count_colour(b_pre, 240, 240, HULL, 96, 192)} px "
+                    f"pre-unlock with ZERO night ink; night hull "
+                    f"{count_colour(bn, 240, hn, NIGHT_HULL, 96, 192)} px + deck "
+                    f"{count_colour(bn, 240, hn, NIGHT_DECK, 96, 192)} px post-unlock "
+                    f"with runner hull gone "
+                    f"({count_colour(bn, 240, hn, HULL, 96, 192)} px)",
+                    count_colour(b_pre, 240, 240, HULL, 96, 192) > 0
+                    and count_colour(b_pre, 240, 240, NIGHT_HULL, 96, 192) == 0
+                    and count_colour(bn, 240, hn, NIGHT_HULL, 96, 192) > 0
+                    and count_colour(bn, 240, hn, NIGHT_DECK, 96, 192) > 0
+                    and count_colour(bn, 240, hn, HULL, 96, 192) == 0))
+        w11.append((f"GOLD WAKE paints the foam on the resumed crossing "
+                    f"({count_colour(br, 240, hr, WAKE_GOLD, 96, 192)} px) and nowhere pre-unlock "
+                    f"({count_colour(b_pre, 240, 240, WAKE_GOLD, 96, 192)} px)",
+                    count_colour(br, 240, hr, WAKE_GOLD, 96, 192) > 0
+                    and count_colour(b_pre, 240, 240, WAKE_GOLD, 96, 192) == 0))
+    except (AssertionError, FileNotFoundError, IndexError) as exc:
+        w11.append((f"pixel witnesses readable ({exc!r})", False))
+
+    # (f) the determinism script stays progression-neutral: no SEL page cycle
+    # either (witness 4 already pins no SAVE/HOME/REC) -- witnesses 1-3 renders
+    # are progression-neutral BY CONSTRUCTION (gear derives from a record that
+    # script can never create; the LOG page is never visited).
+    det_g = script.read_text()
+    w11.append(("determinism script carries NO progression surface (btn 3/8/9/13)",
+                not re.search(r"^\s*\d+\s+btn\s+(3|8|9|13)\b", det_g, re.M)))
+
+    # (g) tick cost INCLUDING scoring/stat/unlock-render work: the UI_PROBE
+    # build over this script times BOTH the draw pass (LOG page visits, gear
+    # lamps, night livery, gold wake) and the new LOGIC pass (panel input +
+    # race supervision + consumption incl. the stat consumption points +
+    # persistence poll). All three ceilings asserted against the 40 ms floor.
+    _, rg_p = run(prb, gscript, BUILD / "prog_uiprobe", "gliser-uiprobe-prog")
+    msum_g = re.search(r"UIPROBE SUMMARY frames=(\d+) max_us=(\d+) mean_us=(\d+)", rg_p.stderr)
+    lsum_g = re.search(r"LOGICPROBE SUMMARY iterations=(\d+) max_us=(\d+) mean_us=(\d+)", rg_p.stderr)
+    asuma_g = re.search(r"AUDPROBE SUMMARY blocks=(\d+) max_us=(\d+) mean_us=(\d+)", rg_p.stderr)
+    us_g = sorted(int(m.group(1)) for m in
+                  re.finditer(r"UIPROBE frame=\d+ us=(\d+)", rg_p.stderr))
+    slow_g = [l for l in rg_p.stderr.splitlines() if "LOGICPROBE slow" in l]
+    if not (msum_g and lsum_g and asuma_g):
+        w11.append(("probe summaries observed over the progression script", False))
+    else:
+        p99_g = us_g[min(len(us_g) - 1, int(len(us_g) * 0.99))] if us_g else None
+        w11.append((f"draw-pass worst case with the LOG page + gear rendering active "
+                    f"<= 2000 us (max={msum_g.group(2)}us p99={p99_g}us)",
+                    int(msum_g.group(2)) <= 2000))
+        w11.append((f"logic-pass worst case INCLUDING the stat consumption points "
+                    f"<= 2000 us (max={lsum_g.group(2)}us mean={lsum_g.group(3)}us; "
+                    f"slow-tail lines >=50us: {len(slow_g)})",
+                    int(lsum_g.group(2)) <= 2000 and not slow_g))
+        w11.append((f"audio-block worst case UNCHANGED by the wave <= 1000 us "
+                    f"(max={asuma_g.group(2)}us; scoring consumes state WITHOUT "
+                    f"perturbing the tick domain)",
+                    int(asuma_g.group(2)) <= 1000))
+    summary_g = ""
+    if msum_g and lsum_g:
+        summary_g = (f"beats mirrored={beat_n}, fins={len(fins_g)}, writes={sizes_ga}, "
+                     f"draw max={msum_g.group(2)}us, logic max={lsum_g.group(2)}us, "
+                     f"audio max={asuma_g.group(2) if asuma_g else '?'}us")
+    print(f"[11] G2 progression leg: outputs {'BYTE-IDENTICAL' if not diffs11 else 'MISMATCH ' + str(diffs11)}, "
+          f"trace lines={len(ta_g)} identical={ta_g == tb_g}; {summary_g}")
+    for name, passed in w11:
+        if not passed:
+            print(f"    WITNESS-11 FAIL: {name}")
         ok &= passed
 
     print("PROBE:", "ALL WITNESSES PASS" if ok else "FAILURES PRESENT")

@@ -1,0 +1,87 @@
+# GLISER progression probe script (host side, '<ms>' prefixes required).
+# Exercises the G2 progression machinery end to end (witness 11):
+#   phase 0  casual OPEN WATER crossing: a 12-note burst stream (125 ms
+#            spacing, ~3 beats) lifts consecutive beats over GL_BUSY_ON --
+#            each note-on is double-stamped (+2 events), so the density-
+#            weighted chain MUST grow to >= 2 links; the following quiet
+#            bars break it (chain law, both directions). The LOG page is
+#            visited mid-run (SEL cycle: meter -> log -> about -> meter)
+#            with shots proving live telemetry rendering.
+#   phase 1  REGATTA QUIET RACE: stop -> REC arm -> PLAY -> countdown ->
+#            bar-edge start -> 16 booked beats with ZERO player events
+#            (clean groove: 9 events/beat = busy-but-flat, no whitewater)
+#            -> finish scores the PROVABLE CEILING 32 (16 x 2 cells, 0
+#            chops). First-ever finish: had=0, first=1, delta=score, and
+#            BOTH milestones earn at once (gear 0 -> 3: 32 >= WAKE 20 and
+#            >= LIVERY 32). Stop -> HOME docks: the session log resets
+#            with the boat while the record and the gear STAND (LOG shot
+#            proves it: fresh zeros + BEST 32 REGATTA + both lamps lit).
+#   phase 2  REGATTA DIRTY RACE: re-arm -> PLAY -> two mid-race 3-note
+#            bursts stir whitewater (pigeonhole: >= 2 notes in one beat
+#            => d >= 13 => chops >= 1 per burst) -> finish scores BELOW
+#            the standing best -> recent slot overwritten, best slot kept
+#            (strict rule), personal-best delta NEGATIVE (signed readout
+#            exercised), gear monotone (no loss). Shots bracket the
+#            finish (RUNS 1 + signed PB visible pre-dock), then stop ->
+#            HOME -> meter shot -> final LOG shot (dock-reset rhythm).
+#   Every gated write this script arms (two race finishes) must land at
+#   EXACTLY the frozen schema-v2 size (54 B, recomputed from the parsed
+#   constants by the driver) -- the storage stance is behavioural, not
+#   merely documented.
+#   The determinism double-run compares EVERY output byte plus the ordered
+#   instrumented trace (RACE/RBEAT/GRACE/GHOST/PERSIST/PROG lines): same
+#   inputs => same telemetry, same records, byte-identical.
+0 shot
+200 btn 12
+1000 midi 0x90 64 110
+1125 midi 0x90 67 100
+1250 midi 0x90 69 120
+1375 midi 0x90 71 90
+1500 midi 0x90 72 110
+1625 midi 0x90 74 100
+1750 midi 0x90 76 120
+1875 midi 0x90 79 90
+2000 midi 0x90 64 120
+2125 midi 0x90 67 100
+2250 midi 0x90 69 110
+2375 midi 0x90 71 90
+3000 btn 3
+3200 shot
+3600 btn 3
+3800 shot
+4200 btn 3
+4600 enc 4 1
+5000 btn 12
+5400 btn 13
+5800 btn 12
+8000 shot
+10000 shot
+12000 shot
+14000 shot
+16400 btn 12
+16800 btn 8
+17200 btn 3
+17800 shot
+18200 btn 13
+18600 btn 12
+20600 shot
+22000 midi 0x90 64 110
+22060 midi 0x90 67 100
+22120 midi 0x90 69 120
+24000 midi 0x90 71 90
+24060 midi 0x90 72 110
+24120 midi 0x90 74 100
+26000 shot
+28400 shot
+28800 shot
+29200 btn 12
+29600 btn 8
+30000 btn 3
+30400 btn 3
+30800 shot
+31200 btn 3
+31600 shot
+32000 btn 12
+33500 shot
+36500 shot
+37000 end
