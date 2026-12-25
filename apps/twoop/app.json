@@ -1,10 +1,10 @@
 {
   "id": "twoop",
   "name": "TWOOP",
-  "version": "0.5",
+  "version": "0.6",
   "author": "Prometheus lab / subsubl",
   "license": "GPL-3.0-only",
-  "description": "Two-operator FM, eight voices — now with a 3-view canvas GUI: live twin-operator FM oscilloscope, ADSR envelope curve with 8 voice meters, keyboard strip, 270° rotary dials, 4 curated patches, octave shift, and soft-limited polyphonic output.",
+  "description": "Two-operator FM, eight voices — all 27 keys (F3..G5 + octave shift), 3-view canvas GUI (FM Scope, Envelope, 27-key keyboard), 32-step phrase recorder, arpeggiator, Hold/Latch, 5.5 Hz vibrato LFO, stereo chorus, scale snap, flash save, and idle-skip main loop.",
   "tagline": "Two-operator FM, eight voices",
   "tags": ["synth", "fm", "two-op"],
   "min_subcore": "subcore-v0.3.1",

@@ -103,8 +103,22 @@ static inline int32_t text_w(const felucca_font_t *f, const char *s) {
 }
 static inline void platform_poll(void) {}
 static inline uint32_t fm1_input_edges(uint32_t *rel) { if (rel) *rel = 0; return 0; }
+static inline uint32_t fm1_input_note_edges(void) { return 0; }
 static inline int fm1_enc_take(int e) { (void)e; return 0; }
 static inline void fm1_led_key(int id, int on) { (void)id; (void)on; }
+static uint8_t tw_stub_store[64];
+static uint32_t tw_stub_len = 0;
+static inline int settings_load(void *p, uint32_t n) {
+    if (tw_stub_len != n) return -1;
+    memcpy(p, tw_stub_store, n);
+    return 0;
+}
+static inline int settings_save(const void *p, uint32_t n) {
+    if (n > sizeof(tw_stub_store)) return -1;
+    memcpy(tw_stub_store, p, n);
+    tw_stub_len = n;
+    return 0;
+}
 """
 
 
@@ -194,6 +208,37 @@ int main(void) {
     stub_blit_calls = 0;
     ui_draw();
     assert(stub_blit_calls == 0);
+
+    /* 5. All 27 keys, LFO, chorus, scale snap, phrase recorder & arpeggiator */
+    {
+        uint32_t idx;
+        for (idx = 0; idx < 256u; idx++) assert(sn(idx << 24) == SIN256[idx]);
+        for (idx = 0; idx < NKEYS; idx++) {
+            uint32_t m = tw_snap_midi(idx, 0, 1);
+            assert(m >= 12u && m <= 108u);
+        }
+        e_lfo = 1; e_chorus = 1; e_rec = REC_ARM;
+        for (idx = 0; idx < 27u; idx += 3u) ev_post(idx);
+        for (i = 0; i < 40; i++) {
+            memset(buf, 0, sizeof(buf));
+            app_audio(buf, 256);
+            for (j = 0; j < 512; j++) {
+                int32_t v = buf[j] < 0 ? -buf[j] : buf[j];
+                assert(v <= 32767);
+            }
+        }
+        e_rec = REC_LOOP; e_arp = 1;
+        for (i = 0; i < 40; i++) {
+            memset(buf, 0, sizeof(buf));
+            app_audio(buf, 256);
+        }
+        e_rec = REC_OFF; e_rec_clear = 1; e_arp = 0; e_lfo = 0; e_chorus = 0;
+        app_audio(buf, 256);
+        tw_save_state();
+        ui_patch = 2;
+        tw_load_state();
+        ui_update_leds(0x15u);
+    }
 
     puts("TWOOP SUITE OK");
     return 0;

@@ -2,14 +2,14 @@
 
 Two-operator FM, eight voices — a crisp, playable FM synth on the M-VAVE FM-1,
 built on SubCore ([fm-1-subcore](https://github.com/subsubl/fm-1-subcore),
-pinned tag `subcore-v0.3.1`). `v0.5` upgrades TWOOP to a **3-view flicker-free
-canvas GUI** with a live twin-operator FM oscilloscope, ADSR envelope curve,
-8-voice metering, keyboard strip, 270° rotary dials, and 4 instant patches.
+pinned tag `subcore-v0.3.1`). `v0.6` unlocks all **27 piano keys** (F3–G5),
+all 14 FM-1 buttons, a **32-step phrase recorder**, arpeggiator, Hold/Latch,
+5.5 Hz vibrato LFO, stereo chorus, scale snap, flash save, and TIMER4 idle-skipping.
 
 Package identity family: **FM-1_65x** (dev `FM-1_650`; releases 0.1..0.9 map to
 `FM-1_651`..`FM-1_659`) — claimed in [`docs/IDENTITIES.md`](../../docs/IDENTITIES.md)
-after the scripted collision check against the live Firmware Hub catalog. `v0.5`
-ships as `FM-1_655`.
+after the scripted collision check against the live Firmware Hub catalog. `v0.6`
+ships as `FM-1_656`.
 
 ## Screens
 
@@ -21,7 +21,7 @@ ships as `FM-1_655`.
 
 | Control | Action |
 | --- | --- |
-| KEYS | Twelve white keys play C major (MIDI 36 + octave shift), 8-voice round-robin polyphony |
+| KEYS (all 27) | F3–G5 chromatic or scale-snapped, 8-voice polyphony |
 | KNOB 1 | Operator ratio: 0.25x, 0.5x, 1.0x, 1.5x, 2.0x |
 | KNOB 2 | FM depth: 0–100% (0.03–0.25 cycle modulator swing) |
 | KNOB 3 | Decay / sustain: 3.0 s down to 0.3 s, plus matching sustain floor |
@@ -29,13 +29,19 @@ ships as `FM-1_655`.
 | SELECT / SEL | Cycle views: FM Scope, Envelope, Keys |
 | ALGORITHM | Step operator ratio cleanly across 0.25x–2.0x |
 | PRESETS | Cycle 4 instant patches: `INIT`, `BELL`, `BASS`, `GLASS` |
-| OCT− / OCT+ | Shift keyboard octave (−1 to +1) |
-| HOME | Smooth 4 s fade-out to silence; any key starts playing again |
+| OCT− / OCT+ | Shift keyboard octave (−2 to +2) |
+| HOME | Smooth 4 s fade-out to silence and stop arp/loop |
+| ENV | Jump to Envelope / Voices view |
+| LFO | Toggle 5.5 Hz pitch vibrato |
+| FX | Toggle stereo chorus |
+| ARP | Toggle 16th-note arpeggiator |
+| SEQ | Toggle key Hold / Latch |
+| REC | Cycle 32-step phrase recorder (`REC` → `LOOP` → `OFF`) |
+| PLAY | Play / pause arp & phrase loop |
+| EDIT | Clear phrase loop (or jump to Keys view) |
+| GLO | Cycle scale snap (`CHROMATIC` / `C MAJOR` / `PENT MIN`) |
+| SAVE | Save patch & settings to flash |
 | MASTER | Platform master volume |
-
-Nothing is kept between power-offs; every start loads `INIT` at gentle defaults
-(`KNOB 4` at 100/127). Integer-only engine (no float/double, no 64-bit division,
-raw Q15 output contract).
 
 ## Screen
 
