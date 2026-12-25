@@ -102,11 +102,15 @@ class GliserPersistenceWave(unittest.TestCase):
         readme = (APP / "README.md").read_text()
         self.assertIn("**SAVE**", readme, "README control table must gain the SAVE row")
         self.assertNotIn("It does not save", readme)
-        # the deliberately-unused list SHRINKS truthfully: SAVE out, others in
+        # the deliberately-unused list SHRINKS truthfully as features land:
+        # SAVE landed in the persistence wave, REC landed in the G1 race-modes
+        # wave (race clock); the rest stay documented-unused until they earn rows
         unused_line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
-        for kept in ["LFO", "EDIT", "ARP", "SEQ", "REC"]:
+        for kept in ["LFO", "EDIT", "ARP", "SEQ"]:
             self.assertIn(kept, unused_line, f"{kept} must remain documented-unused")
         self.assertNotIn("SAVE", unused_line, "SAVE is mapped now -- the list must shrink")
+        self.assertNotIn("REC", unused_line, "REC races now (G1) -- the list must shrink")
+        self.assertIn("**REC**", readme, "README control table must gain the REC row")
 
     def test_persistence_probe_script_house_format(self):
         """House shot-script law: every event line carries an '<ms>' timestamp
@@ -122,6 +126,40 @@ class GliserPersistenceWave(unittest.TestCase):
                              f"event line lacks the '<ms>' prefix (silently skipped): {line!r}")
         self.assertTrue(events[-1].strip().endswith("end"))
         self.assertTrue(any("btn 9" in e for e in events), "script must exercise SAVE")
+
+
+class GliserRaceWave(unittest.TestCase):
+    """Root-level wiring for the G1 race-modes wave: the things the ROOT must
+    know without duplicating the app's deep suite -- the new probe script's
+    house format (<ms> prefixes, exercised surfaces) and manifest honesty about
+    the shipped feature. Identity/version fields stay untouched: this wave
+    performs NO publish acts (the gliser-v0.1 tag remains owner-gated and the
+    merge-freeze holds this branch at draft-PR stage)."""
+
+    def test_race_probe_script_house_format(self):
+        p = APP / "scripts" / "z-gliser_race.txt"
+        self.assertTrue(p.exists(), "race probe script missing")
+        events = [l for l in p.read_text().splitlines()
+                  if l.strip() and not l.strip().startswith("#")]
+        self.assertTrue(events)
+        for line in events:
+            self.assertRegex(line.strip(), r"^\d+\s+\S+",
+                             f"event line lacks the '<ms>' prefix (silently skipped): {line!r}")
+        self.assertTrue(events[-1].strip().endswith("end"))
+        # the surfaces the witnesses rely on must be exercised in-script:
+        # REC arm (13), PLAY (12), HOME (8), SAVE (9), player notes via MIDI
+        text = "\n".join(events)
+        for needle in ("btn 13", "btn 12", "btn 8", "btn 9", "midi 0x90"):
+            self.assertIn(needle, text, f"race script must exercise {needle!r}")
+
+    def test_manifest_declares_ghost_races_without_identity_drift(self):
+        aj = json.loads((APP / "app.json").read_text())
+        self.assertIn("ghost-races", aj["features"],
+                      "the shipped race feature must be an honest manifest row")
+        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
+        self.assertEqual(aj["product"], "FM-1_170",
+                         "assigned identity family FM-1_17x (PR #19) must not drift")
 
 
 if __name__ == "__main__":

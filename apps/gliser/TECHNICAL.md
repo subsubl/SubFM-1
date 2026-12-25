@@ -111,17 +111,22 @@ subtest canvas-contract lesson), pier y160–191 (static), HUD y192–239.
 Machine-readable map lives in the `CTRL-MAP BEGIN/END` block of `app.c`;
 `ControlMapCompleteness` in the suite parses it and fails if any of the 14
 buttons + 7 encoders lacks a job or an explicit why-not. **SAVE is mapped**
-(this wave discharges the logged R5 obligation, §10): it arms a session commit
-that lands at the next confirmed-silence window, the SAVE lamp glows dim while
-queued and pulses solid ONLY when the record truly landed. Intentionally
-unused (each with reason in the block): LFO, EDIT, ARP, SEQ, REC — no editor,
-no arpeggiator, no sequencer editing, and REC would capture the PERFORMANCE
-itself (audio/takes), which stays out of scope: this wave persists session
-PARAMETERS only. HOME doubles as a secondary save trigger: docking arms an
-automatic commit WHEN SOMETHING CHANGED (gates still rule the write; §10).
-MIDI-IN CC / pitch-bend: excluded this wave (documented in-block). SMK-37
-velocity/pads/wheels: inherited by the platform layer, unused under
-`boards=[fm1]`.
+(the persistence wave discharged the logged R5 obligation, §10): it arms a
+session commit that lands at the next confirmed-silence window, the SAVE lamp
+glows dim while queued and pulses solid ONLY when the record truly landed.
+**REC is mapped since the G1 race-modes wave** (§14): it arms/disarms the
+race clock -- one tap = one attempt on REGATTA (countdown of at least three
+beats always starting on a bar edge, four bars of racing, a complete run
+becomes a ghost record; a retap or a stop voids an unfinished run, which is
+never stored). Intentionally unused (each with reason in the block): LFO,
+EDIT, ARP, SEQ -- no editor, no arpeggiator, no sequencer editing; audio-take
+recording remains out of scope (the G1 REC job is the race clock, documented
+here so a future recorder wave knows the surface is spoken for either way).
+HOME doubles as a secondary save trigger: docking arms an automatic commit
+WHEN SOMETHING CHANGED (gates still rule the write; §10) and ends any race in
+progress (§14). MIDI-IN CC / pitch-bend: excluded this wave (documented
+in-block). SMK-37 velocity/pads/wheels: inherited by the platform layer,
+unused under `boards=[fm1]`.
 
 ## 6. MIDI + clock
 
@@ -138,8 +143,9 @@ velocity/pads/wheels: inherited by the platform layer, unused under
 
 ## 7. Tests + probes
 
-- `apps/gliser/tests/test_gliser.py` (29 tests, house unittest idiom):
-  generator drift guards (`--check` ×2), independent exact-rational mirrors of
+- `apps/gliser/tests/test_gliser.py` (42 tests, house unittest idiom):
+  generator drift guards (`--check` ×2, now covering BOTH sprite tables),
+  independent exact-rational mirrors of
   GL_INC/GL_SIN, sprite packing sanity, **R3 scan** (forbidden entropy tokens
   inside the AUDIO-PATH marker region), **R5 DISCHARGED scans** (`PersistScan`:
   no raw flash primitive anywhere in engine code; sanctioned writers
@@ -147,34 +153,60 @@ velocity/pads/wheels: inherited by the platform layer, unused under
   comments stripped so prose can neither hide nor fake a call; silence-gate
   ORDERING asserted structurally — every gate checked before the write;
   release-on-stop precondition; zero AG_RESIDENT marks in the persist block =>
-  residency set untouched by this wave; LED-confirm path cited in BOTH the
-  block and §10), **schema v1 mirrors** (`SessionSchema`: independent python
-  recomputation of the 11-byte record + CRC-8 poly 0x07; round-trips at
-  defaults and both corner sets; encode-side tempo clamp; EVERY corruption
-  layer refuses whole to defaults — truncated/extended/wrong-epoch/checksum
-  flips/nine allow-list range violations with the checksum RECOMPUTED so each
-  refusal is proved to stand on its own; platform envelope culture mirrored —
-  magic/length/CRC32/header-last, zlib.crc32 == the platform's reflected
-  0xEDB88320 algorithm; wear-economy constants bounded; field-order drift
-  guard against the C encoder), CTRL-MAP completeness + why-not parsing,
-  coupling-math mirrors (busy threshold separates the density ladder; weight
-  saturation; clamp conservation invariant), glide/dip dynamics mirrors.
+  residency set untouched by the persistence wave; LED-confirm path cited in
+  BOTH the block and §10), **schema v1 legacy-contract mirrors**
+  (`SessionSchema`: independent python recomputation of the 11-byte record +
+  CRC-8 poly 0x07; round-trips at defaults and both corner sets; encode-side
+  tempo clamp; EVERY corruption layer refuses whole to defaults; platform
+  envelope culture mirrored — magic/length/CRC32/header-last; wear-economy
+  constants bounded; field-order drift guard against the C encoder, updated
+  to the v2 encoder whose [2..9] parameter positions are v1-identical),
+  **schema v2 mirrors** (`SchemaV2`: round-trips with empty AND full ghost
+  slots; the PREFIX IDENTITY the migrate-verdict rests on; every v2 refusal
+  layer with the checksum RECOMPUTED; the boot-time migrate-vs-refuse verdict
+  behaviourally mirrored; storage-budget bounds), CTRL-MAP completeness +
+  why-not parsing, coupling-math mirrors (busy threshold separates the density
+  ladder; weight saturation; clamp conservation invariant), glide/dip dynamics
+  mirrors, **G1 race-law mirrors** (`RaceLaw`: the clean-REGATTA-groove-is-
+  busy-but-flat premise recomputed from the parsed pattern tables under every
+  mute; advance-law boundaries; ghost replay as a PURE function of the frozen
+  pattern beats + recorded stream, including the sharp threshold semantics --
+  sub-threshold fluctuation cannot move a threshold-law boat; bucket-decomposition
+  conservation; the countdown machine simulated over synthetic bucket streams
+  entered at ALL 16 phases, start always on a bar edge with >= three beats;
+  wall-clock-free scan of the advance functions with DBG scaffolding stripped),
+  **G1 rendering/map mirrors** (`GhostSpriteAndMap`: ghost table distinct from
+  the runner; REC carries a real job while the remaining unused rows keep
+  their reasons and the README list shrank truthfully).
 - `scripts/hello.txt` — host acceptance matrix (boot → PLAY → beats → shots →
   keys → end). `scripts/z-gliser_probe.txt` +
-  `scripts/probe_gliser.py` — the coupled-core probe: FOUR witnesses:
+  `scripts/z-gliser_persist.txt` + `scripts/z-gliser_race.txt` and
+  `scripts/probe_gliser.py` — the coupled-core probe: SEVEN witnesses:
   (1) determinism double-run byte-equality (WAV + PPM sha256), isolated
   against persisted state by construction (host storage is process-local RAM;
-  the script carries no SAVE/HOME surface — asserted); (2) coupled advance
+  the script carries no SAVE/HOME/REC surface — asserted); (2) coupled advance
   over ≥20 beat buckets; (3) worst-case tick cost (UIPROBE build);
   (4) persistence gating (`scripts/z-gliser_persist.txt`): mid-tune SAVE
   withheld, settle+gap honoured (writes land exactly at 2000/4600 ms), dedupe
   confirmed (third unchanged SAVE -> NO third erase, yet the lamp confirms),
   SAVE-LED confirm pulses witnessed in the film log (BTN_SAVE bit derived from
   platform.c, not hardcoded), post-stop tail RMS < 1 (release-on-stop makes
-  silence reachable).
-- Root-suite wiring: RepoB root discovery stays green (the baseline grows via
-  the root-level gliser manifest test added in the GO-B wave plus this wave's
-  persistence-witness additions; the app suite runs via
+  silence reachable); (5) GHOST DETERMINISM double-run over the race script:
+  every output byte AND the ordered instrumented trace (recorded streams as
+  hex, ghost trajectories as cell sequences) byte-identical across runs —
+  same inputs ⇒ same ghost replay — plus the v2 record size checked against
+  the length RECOMPUTED from parsed schema constants ([54, 54] written twice
+  per run); (6) HAZARD-DENSITY CORRELATION: conservation osum == d on every
+  raced beat, quiet race accr=0/chops=0 vs dense race accr≥18/chops≥3
+  (measured 36/6), finish-score arithmetic and the strict-improvement
+  best-slot rule, bar-aligned timing windows within ±500 ms; (7) TICK COST
+  INCLUDING RACES: UIPROBE build over the race script with the full regatta
+  field active (countdown plate, ghost sprites, whitewater bursts, banners):
+  worst-case draw pass 180–979 µs across repeated host runs — an order of
+  magnitude under the 40 ms redraw floor (ceiling asserted at 2000 µs).
+- Root-suite wiring: RepoB root discovery stays green and grows (the baseline
+  grew 118 → 122 with the persistence wave, 122 → 124 with the G1 race wave:
+  race-script house format + manifest honesty class; the app suite runs via
   `python3 -m unittest discover -s apps/gliser/tests`).
 
 ## 8. Identity + builder relay
@@ -254,6 +286,12 @@ never be stored. GAME state (boat cell, laps, wake trail) stays RAM-only by
 design: a saved session restores the SETUP, never the crossing — and the
 transport ALWAYS powers up halted (a restored session must not blast audio at
 boot).
+
+**G1 update (race-modes wave):** the record evolved to schema v2 — the SAME
+parameter prefix plus bounded ghost-run records (best-run replays) — and v1
+records now LOAD for their parameters with ghosts starting empty, migrating
+whole on the next armed write. Full evolution, migration verdict and the
+storage/wear budget math live in section 14.
 
 ### 10.2 Where writes happen (absolute laws)
 
@@ -384,3 +422,210 @@ GPL-3.0-only, like the repo. Original engine/sprite/ring/renderer written for
 this wave; patterns studied (not copied) from the fm1-scene-survey dossiers;
 studied forks' licences untouched because nothing is copied. Full statement:
 `CREDITS.md`.
+
+## 14. Race modes (G1 wave — masterplan Axis A)
+
+REGATTA stopped being just the dense pattern and became real racing. Everything
+in this section is MAIN-LOOP DOMAIN over the existing fusion core: the audio
+ISR (`gl_tick`, `gl_render`, the whole AUDIO-PATH block) is **untouched by this
+wave** — no new resident code, no ISR-path pixels, zero residency-set change.
+
+### 14.1 The race flow (UX + laws)
+
+- **REC arms the race clock** (one tap = one attempt). Selection alone never
+  springs a countdown: KNOB 3 / PRESETS keep their own jobs, and a mid-run
+  switch to REGATTA stays a casual performance switch (witness-stability AND
+  good taste: no surprise countdowns mid-tune). Entry needs arm + running
+  transport + REGATTA selected, all three agreeing in `gl_race_poll()`.
+- **Countdown**: at least three beats counted at beat boundaries, and the start
+  ALWAYS lands on a bar edge — the `s16 == 0` downbeat bucket consumed off the
+  kit_clock cadence. If the frame governor clamped a downbeat away, the go-flag
+  simply waits for the next bar edge: still bar-aligned, never off-grid. Digits
+  ride the CONSUMED beats (tick domain); the plate shares the sea strip's single
+  DMA pass (no flicker, no second paint).
+- **The race** runs `GL_RACE_BARS` = 4 bars and its FINISH is the
+  `GL_RACE_BEATS` = 16th beat boundary from a bar-edge start — also
+  bar-aligned by construction. Start and finish detection are tied to transport
+  bars on the kit_clock cadence with ZERO wall-clock involvement (R2 by
+  construction; an app-suite test simulates the machine entered at all 16
+  phases and proves the invariant).
+- **Void rules**: a stop (PLAY/HOME/MIDI), a pattern change away from REGATTA,
+  or a REC retap ends a live run as UNFINISHED — never stored, and the armed
+  intent dies with it (a fresh attempt taps REC again). Committed ghosts survive
+  voids: they are records, not crossing state.
+- **Finish UX**: score banner on the canvas (`NEW BEST n!` / `RACE n`, deadline-
+  driven presentation), HUD race row (`RACE n/16 CHOP k`, `COUNTDOWN`,
+  `RACE DONE score [NEW BEST]`, idle affordance line `REGATTA - tap REC to
+  race` / `RACE ARMED - press PLAY`, `BEST n` prefix when a record stands).
+  FULL progression/scoring is G2 territory — this wave keeps the tight loop:
+  finish ⇒ candidate for ghost storage + best-run banner.
+
+### 14.2 The regatta law (density-fed hazards)
+
+Difficulty is fed by musical density — the DT dossier Q8 activity-weight lesson
+(`DT-DEEP-STUDY.md`, STUDY-ONLY, cited in CREDITS.md), re-expressed as GLISER's
+own shared advance law `gl_race_step(d)`, used by the runner AND every ghost
+mirror (same inputs ⇒ same trajectory, by construction):
+
+| beat density d (pattern events + player events) | step | water |
+|---|---|---|
+| d < GL_BUSY_ON (6) | 1 cell | flat |
+| 6 ≤ d < GL_RUSH_ON (12) | 2 cells | busy groove |
+| d ≥ GL_RUSH_ON (12) | 3 cells | WHITEWATER: chop event, −GL_CHOP_PEN (2) points at the finish |
+
+- A clean REGATTA groove sits at 9 events/beat (kick 1 + hat 4 + bass 2 + lead
+  2, recomputed from the parsed tables under every mute by the app suite):
+  busy but FLAT — hazards need PLAYER density on top. Pile notes into one beat
+  and the water picks up speed AND stir: "too many notes stir the chop" is the
+  felt rule. Mutes only lower density, never raise it.
+- **O(1) discipline holds**: the law is two compares per beat; the recorder's
+  per-bucket fold is four table reads + compares per consumed bucket (racing
+  only); rendering adds ≤ 2 ghost sprites (128 authored-table pixels each), six
+  mirrored chop bursts, and bounded canvas text. No loop trip count depends on
+  game history beyond the rings. Witness 7 measures the worst-case tick cost
+  WITH the full regatta field active: 180–979 µs across repeated host runs vs
+  the 40 ms redraw floor (ceiling asserted at 2000 µs).
+- **Recorder conservation witness**: every booked beat emits `DBG RBEAT` with
+  `osum` (raw sum of bucket `.on` across the beat) and `d` (frozen pattern-beat
+  table + player accrual). Both counts come from the SAME applied buckets, so
+  `osum == d` holds beat-for-beat — clamp-drops included (a dropped sixteenth
+  under-counts both sides equally). Probe witness 6 asserts it on all 32 raced
+  beats of the script. En-route trap class caught and fixed during development:
+  boundary-only sampling missed three fourths of each beat (the per-bucket fold
+  now feeds the accrual from EVERY applied bucket), and countdown sixteenths
+  could contaminate the first booked beat (the beat accumulator resets AT race
+  start).
+- **Publisher-weighting transparency** (honesty note, pre-existing behaviour
+  consumed AS-IS): since GO-B, `gl_player_note()` stamps BOTH the request ring
+  and the pending merge, so a player note carries double weight in bucket `.on`
+  (meter/busy/onsum have always seen it that way; the pre-wave witness outputs
+  encode it). The race law consumes published truth, so record, replay and
+  conservation all agree — measured dense-race accrual is 36 for 18 scripted
+  note-ons. Changing publisher weighting would move pre-wave witness numbers
+  (witnesses 1–4 must stay byte-stable): a separate-wave decision, documented
+  here, NOT silently altered.
+
+### 14.3 Ghost records (schema v2 slots)
+
+A ghost is NOT a stored trajectory — it is the runner's INPUT STREAM plus the
+signature it was run under. The trajectory reconstructs exactly through the
+same consumption arithmetic (tick-domain buckets only), which is why replays
+are byte-identical (witness 5) and why no wall clock can ever enter the replay
+path.
+
+Slot layout (21 bytes each, `GL_GHOST_SLOTS` = 2 — slot 0 BEST, slot 1 most
+RECENT): `[pat][mute][score_lo][score_hi][steps][stream × GL_RACE_BEATS]`.
+`stream[beat]` = the player-events accrued in that beat of the recorded run
+(saturating byte; realistic values ≤ ~10). Empty-slot rule: `steps == 0` ⇒ the
+WHOLE slot must read zero (unambiguous emptiness). Validity allow-lists:
+pat/mute within their ceilings, score ≤ `GL_SCORE_HI` (999), steps ≤
+`GL_RACE_BEATS`. Playback activation at race start: slot valid ∧ stream
+complete ∧ signature `(pat, mute)` matches the frozen race conditions — a
+mismatch parks the slot (HUD shows no BEST for it) rather than replaying under
+wrong physics. Best-slot rule: the recent slot always takes a complete run;
+the best slot takes it only on STRICT improvement (ties keep the earlier run —
+deterministic, witnessed by witness 6's best-rule check).
+
+### 14.4 Migration verdict (v1 records under v2 firmware)
+
+**DECIDED: v1 LOADS FINE for its session parameters; its ghosts simply start
+EMPTY. It is NOT refused.** Justification (also carried in the GL-PERSIST
+block header):
+
+1. The `[2..9]` parameter positions are IDENTICAL in both epochs (drift-guarded
+   by the app-suite prefix-identity test), so accepting a v1 record misreads
+   nothing — it is a proved fact, not a hope.
+2. Refusing would destroy an owner's saved setup (tempo/sea/pattern/levels/
+   colours/mutes) for a feature that did not exist when they saved it.
+3. "No ghost fields" is semantically TRUE for a v1 era ("no runs recorded
+   yet"), not corruption.
+4. Wear economy: migration rides the user's NEXT natural armed write — one
+   erase, whole record, params + empty ghosts — never a boot-time forced
+   rewrite (the refuse-whole alternative would burn an erase at first boot with
+   no user intent behind it).
+
+The loud-refusal discipline is preserved everywhere else: boot loads in TWO
+bounded steps because the platform envelope carries the record LENGTH (current
+epoch 54 B first, legacy 11 B second — a wrong-length image refuses AT the
+envelope before any inner layer runs); a future v3 refuses v2 by epoch+length,
+and v2 refuses v3 (plus truncated/extended/gver/checksum/allow-list violations)
+WHOLE, compiled defaults standing. Never a crash-boot, never a hang.
+
+### 14.5 Storage budget + wear-economy math (done BEFORE implementing)
+
+- **Record size**: v2 = 54 bytes FIXED — `[0..9]` head+parameters, `[10]` ghost
+  epoch, 2×21 slot bytes, trailing CRC-8. Sector capacity after the platform
+  envelope (magic+len+crc32 = 12 B): 4084 B — the record uses **1.3%** of one
+  sector. Ghost payload adds 42 B over v1's 11 B; the stream length is PINNED
+  by `GL_RACE_BARS` (a compile-time constant), so the record length NEVER grows
+  with play. App-suite bound test: `LEN2 ≤ capacity/10` enforced.
+- **RAM mirrors**: 2 slots × (16 stream + 5 header) ≈ 42 B + playback mirrors
+  (2 × ~8 B) + race state ≈ 60 B total .bss — trivial against the 98 KiB RAM
+  budget (device gate re-measured: see §14.8).
+- **Erase cycles**: there is exactly ONE writer path — the ghosts ride the
+  session record through `settings_save()` inside the existing silence-gated
+  chain (transport stopped ∧ engine quiet ∧ platform-silent ∧ 2 s settle ∧
+  inter-write gap ∧ signature dedupe ∧ bounded retries ∧ read-back verification).
+  A race finish arms `gl_sess_req` ONCE (coalescing: parameter changes and
+  ghost commits between gates become a SINGLE erase; witness 5 measured exactly
+  two writes per two-race script, each 54 B, landing at commit+settle+ε).
+  Worst-case theoretical erase rate under the gates (~1 per 2 s while stopped
+  and silent) is IDENTICAL to the shipped v1 exposure — the ghost feature added
+  ZERO independent erase events (scan-enforced: no flash primitive anywhere
+  outside the GL-PERSIST block). Realistic use (a handful of writes per play
+  session, writes only while the transport is stopped): ~100k-cycle sector life
+  (platform.c:235 doctrine: "save when nothing plays, not on every knob step")
+  spans years-to-decades of daily heavy play. Debounce/coalescing doctrine
+  inherited whole from the platform culture — no new timers, no new gates, no
+  per-note writes (recording is RAM-only until a finish arms the chain).
+
+### 14.6 Determinism + isolation (how cross-run variance is neutralised)
+
+Ghost persistence introduces persisted state — the determinism contract had to
+say HOW it stays byte-identical:
+
+1. **Cross-run**: the host fake-FM-1 keeps ALL storage in process-local RAM
+   (`tests/host.c`), so every probe run boots against a KNOWN BLANK SLATE — a
+   run's committed ghosts die with its process; leakage between double-runs is
+   structurally impossible, not hoped against. On device, the refusal layers +
+   validate-then-apply make a bad record equal to "no record".
+2. **Within-run**: the determinism script (`z-gliser_probe.txt`) carries NO
+   SAVE/HOME/REC surface (assertion extended to btn 13 in witness 4), so
+   witnesses 1–3 renders are persistence- AND race-neutral even inside a single
+   run; the race machinery sleeps unless armed.
+3. **Replay purity**: a ghost trajectory is a PURE function of
+   (frozen pattern-beat table, recorded stream) — integer arithmetic, tick-domain
+   buckets only, no wall clock in the advance or replay path (app-suite scan:
+   the advance functions carry no `fm1_ms`/monotonic token once DBG scaffolding
+   is stripped; `fm1_ms` appears ONLY in presentation deadlines — pylon flash,
+   chop burst, banner expiry — and DBG witness anchors).
+4. **Seeded slate**: compiled defaults are static initialisers; a blank-slate
+   boot therefore starts ghosts EMPTY deterministically, and the race script is
+   self-contained (its own arms/stops/docks). Witness 5 then requires the two
+   runs' OUTPUT BYTES and ORDERED TRACE (streams as hex, trajectories as cell
+   sequences) to be byte-identical: measured PASS (73 trace lines, 3 commits,
+   32 echo-beats, writes [54, 54] twice).
+
+### 14.7 Witnesses + gates (evidence ladder pointers)
+
+- (A) Host probes: witnesses 5–7 above; witnesses 1–4 outputs byte-stable vs
+  the pre-wave baselines (race dormant without a REC surface in the old
+  scripts). Suites: root 122 → **124 OK**, app 29 → 34 → **42 OK** (grow-not-
+  shrink floors held at every step).
+- (C) Device gates: overlay relay build + residency audit procedure recorded in
+  the PR body (residency SET 17 names UNCHANGED — this wave adds no AG_RESIDENT
+  marks; carve/budget lines re-measured; package sha recorded there).
+- (D) Schema-v2 migration verdict + budget math: §14.4/§14.5 above, mirrored
+  independently by `SchemaV2` in the app suite.
+- Freeze clause: this wave was delivered as a DRAFT PR under the ACTIVE
+  merge-freeze on apps/gliser (owner's pending gliser-v0.1 tag act targets the
+  pre-wave main); merge only after the overseer unfreeze steer + clean rebase +
+  re-passed gates.
+
+### 14.8 What G2 owns (scope boundary, kept tight here)
+
+Full progression/scoring (session stats, local records board, milestone unlocks
+coupling rewards to Axis B), hazard VARIETY beyond chop, and multi-boat fields
+beyond the two committed slots are G2/G3 territory per the masterplan ladder.
+This wave ships the tight loop: arm → countdown → bar-aligned race → density-
+fed chop → finish ⇒ ghost candidate + best-run banner.

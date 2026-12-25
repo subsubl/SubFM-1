@@ -1,0 +1,79 @@
+# GLISER race-modes probe script (host side, '<ms>' prefixes required).
+# Exercises the G1 regatta machinery end to end (witnesses 5-7):
+#   phase 0  casual crossing on OPEN WATER; mid-run switch to REGATTA
+#            (NOT armed: selection alone never springs a countdown)
+#   phase 1  QUIET RACE: stop -> REC arm -> PLAY -> countdown (>=3 beats,
+#            bar-edge start ~5800) -> 4 bars finish ~13665 with ZERO player
+#            events (stream all-zero, chops must be 0) -> SAVE withheld
+#            mid-tune -> stop -> HOME docks; the committed ghost rides the
+#            gated write at settle+2s (~15665, record size 54 B = schema v2)
+#   phase 2  DENSE RACE: re-arm -> PLAY (start ~19801, ghosts live=11 from
+#            the committed slots) -> three 6-note bursts (fold-latency proof:
+#            every note reaches the beat accrual) -> whitewater expected
+#            (chops >= 3) -> finish ~27667 scores dist - 2*chops; recent slot
+#            overwritten, best slot keeps the earlier run (strict improvement)
+#            -> stop -> HOME -> second gated write (~29667, 54 B)
+#   The determinism double-run compares EVERY output byte plus the ordered
+#   DBG trace (RACE/RBEAT/GRACE/GHOST/PERSIST lines): same inputs => same
+#   ghost replay, byte-identical (R2 by construction: tick domain only).
+0 shot
+200 btn 12
+2600 btn 12
+3000 enc 4 1
+3400 btn 13
+3800 btn 12
+4200 shot
+5600 shot
+7000 shot
+9000 shot
+11000 shot
+12200 btn 9
+13800 shot
+14400 btn 12
+14800 btn 8
+16200 shot
+17400 btn 13
+17800 btn 12
+20000 shot
+21000 midi 0x90 64 110
+21080 midi 0x90 67 100
+21160 midi 0x90 69 120
+21240 midi 0x90 71 90
+21320 midi 0x90 72 110
+21400 midi 0x90 74 100
+21500 midi 0x90 64 0
+21600 midi 0x90 67 0
+21700 midi 0x90 69 0
+21800 midi 0x90 71 0
+21900 midi 0x90 72 0
+22000 midi 0x90 74 0
+23000 midi 0x90 64 110
+23080 midi 0x90 67 100
+23160 midi 0x90 69 120
+23240 midi 0x90 71 90
+23320 midi 0x90 72 110
+23400 midi 0x90 74 100
+23500 midi 0x90 64 0
+23600 midi 0x90 67 0
+23700 midi 0x90 69 0
+23800 midi 0x90 71 0
+23900 midi 0x90 72 0
+24000 shot
+24100 midi 0x90 74 0
+25000 midi 0x90 64 110
+25080 midi 0x90 67 100
+25160 midi 0x90 69 120
+25240 midi 0x90 71 90
+25320 midi 0x90 72 110
+25400 midi 0x90 74 100
+25500 midi 0x90 64 0
+25600 midi 0x90 67 0
+25700 midi 0x90 69 0
+25800 midi 0x90 71 0
+25900 midi 0x90 72 0
+26000 midi 0x90 74 0
+27900 shot
+28400 btn 12
+28800 btn 8
+30200 shot
+31400 end
