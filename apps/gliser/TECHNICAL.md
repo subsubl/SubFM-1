@@ -1062,8 +1062,12 @@ provenance note vs committed MANIFEST must agree).
   trace laws (first move bar 3 >= init+1; offsets/intervals within the parsed
   tables); CONTAINMENT (beat buckets identical +-slice); sea-response delta
   0.061 of calm RMS (choppy-vs-calm paired renders); rails 0; post-dock tail
-  silent (bed reaches exact zero); slice-inclusive audio-block max 459 us
-  against the 1000 us ceiling (~87x under the 40 ms frame floor).
+  silent (bed reaches exact zero); slice-inclusive tick cost measured on the
+  final verification run: draw max=184 us, audio-block max=65 us mean=12 us
+  against the 1000 us ceiling (~15x under; HOST-measured timings carry
+  run-to-run load variance -- an earlier loaded run observed audio max
+  459 us, still >2x under the ceiling; the 40 ms frame floor is untouched
+  either way).
 - Witnesses 1-9 re-passed UNCHANGED on the slice engine (incl. modulation
   presence 0.538 energy delta / CV fingerprint, persistence gating writes
   [2000, 4600] with tail RMS 0.0 — the bed envelopes did not move a single
