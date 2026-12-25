@@ -115,6 +115,7 @@ static inline int32_t text_w(const felucca_font_t *f, const char *s) {
 
 static inline void platform_poll(void) {}
 static inline uint32_t fm1_input_edges(uint32_t *rel) { if (rel) *rel = 0; return 0; }
+static inline uint32_t fm1_input_note_edges(void) { return 0; }
 static inline int fm1_enc_take(int e) { (void)e; return 0; }
 static inline void fm1_led_key(int id, int on) { (void)id; (void)on; }
 static inline int settings_load(void *p, uint32_t n) {
@@ -312,6 +313,20 @@ int main(void) {
         assert(st.rms >= 150.0 && st.rms <= 16000.0);
         assert(fabs(st.mean) < 400.0);
         assert(st.max_diff < ((s.par[P_BTONE] >= 80 && s.par[P_BOCT] > 0) ? 22000 : 12000));
+    }
+
+    /* 5b. Packed SRAM sine table sign-extension & interpolation check */
+    {
+        uint32_t idx;
+        for (idx = 0; idx < 256u; idx++) {
+            int32_t got = sn(idx << 24);
+            assert(got == SIN256[idx]);
+        }
+        assert(abs(sn(0x00800000u) - ((SIN256[0] + SIN256[1]) / 2)) <= 1);
+        assert(abs(sn(0x40800000u) - ((SIN256[64] + SIN256[65]) / 2)) <= 1);
+        assert(abs(sn(0x80800000u) - ((SIN256[128] + SIN256[129]) / 2)) <= 1);
+        assert(abs(sn(0xFF800000u) - ((SIN256[255] + SIN256[0]) / 2)) <= 1);
+        assert(sn(0x40000000u) == 32767 && sn(0xC0000000u) == -32767);
     }
 
     /* 6. Voices dual-formant mode raw Q15 check */
