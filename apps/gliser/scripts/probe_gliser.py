@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """probe_gliser.py -- the coupled-core proof driver (host side).
 
-Four witnesses, one engine source (acceptance evidence A):
+Seven witnesses, one engine source (acceptance evidence A):
 
   1. DETERMINISM DOUBLE-RUN: the engine is built once and run twice over the
      SAME probe script; every output (WAV + every PPM screen) is sha256'd and
@@ -12,9 +12,9 @@ Four witnesses, one engine source (acceptance evidence A):
      storage in process-local RAM (tests/host.c: `host_set`/`host_blob`/
      `host_slot`, zero-initialised), so every run boots against a KNOWN BLANK
      SLATE by construction -- persisted state cannot leak between the two
-     runs. Additionally, the determinism script itself contains no SAVE/HOME
-     surface (asserted below), so witness 1-3 renders are persistence-neutral
-     even within a single run.
+     runs. Additionally, the determinism script itself contains no SAVE/HOME/
+     REC surface (asserted below), so witnesses 1-3 renders are
+     persistence- AND race-neutral even within a single run.
   2. COUPLED-CORE ADVANCE: an instrumented build (-DGLISER_DBG) prints one line
      per consumed beat bucket; the driver tabulates beat -> boat cell over the
      whole run and checks monotone advance coupled to the musical grid
@@ -29,10 +29,34 @@ Four witnesses, one engine source (acceptance evidence A):
      gap; a third SAVE with nothing changed exercises signature DEDUPE -- no
      erase, yet the SAVE lamp still confirms (the record IS stored). The film
      log witnesses the LED-confirm pulses (BTN_SAVE bit) main-loop-gated only.
+  5. GHOST DETERMINISM DOUBLE-RUN (G1 wave, scripts/z-gliser_race.txt): the
+     DBG build runs the race script TWICE; every output byte AND the ordered
+     instrumented trace (RACE/RBEAT/GRACE/GHOST/PERSIST lines -- recorded
+     streams as hex, ghost trajectories as cell sequences, density accruals)
+     must be BYTE-IDENTICAL across the two runs: same inputs => same ghost
+     replay. Isolation carries over from witness 1 (process-local RAM storage:
+     a run's committed ghosts die with its process; the blank-slate boot makes
+     cross-run variance structurally impossible) and the race script is
+     self-contained (its own arms/stops/docks). The v2 record size is asserted
+     from the platform writer's own log lines against the length recomputed
+     from the parsed schema constants (drift-resistant, never hardcoded).
+  6. HAZARD-DENSITY CORRELATION (G1 wave): per raced beat the CONSERVATION
+     identity osum == d must hold (raw bucket sum vs frozen-pattern + player
+     accrual -- both counted from the same applied buckets); the QUIET race
+     (zero scripted player events) must produce zero accrual and ZERO chops,
+     the DENSE race (18 scripted note-ons) must produce accrual >= 18 and
+     chops >= 3 -- difficulty fed by musical density demonstrated behaviourally
+     (the DT dossier Q8 lesson), with the finish-score arithmetic and the
+     strict-improvement best-slot rule checked on the same lines.
+  7. TICK COST INCLUDING RACES (G1 wave): the UIPROBE build re-run over the
+     race script times every draw pass with the full regatta field active
+     (countdown plate, ghost echo sprites, whitewater bursts, banners): the
+     worst-case tick cost stays orders of magnitude under the 40 ms redraw
+     floor (R1 law holds through the new rendering; ceiling asserted).
 
 Run:  python3 scripts/probe_gliser.py          (from apps/gliser/, or anywhere)
 Requires: cc, the SubCore pin at ../../firmware/subcore (or $GLISER_SUBCORE),
-python3 stdlib only. Exit 0 iff all four witnesses pass.
+python3 stdlib only. Exit 0 iff all seven witnesses pass.
 """
 import hashlib
 import os
@@ -194,10 +218,11 @@ def main():
     saves = [int(m.group(1)) for m in
              re.finditer(r"DBG PERSIST saved (\d+) ms", rp.stderr)]
     # isolation claim, asserted not assumed: the determinism script carries no
-    # SAVE/HOME surface, so witnesses 1-3 renders are persistence-neutral even
-    # within a single run (host storage is process-local RAM regardless).
+    # SAVE/HOME/REC surface, so witnesses 1-3 renders are persistence- AND
+    # race-neutral even within a single run (host storage is process-local RAM
+    # regardless -- ghosts committed by ANY script die with that process).
     det = script.read_text()
-    iso_ok = not re.search(r"^\s*\d+\s+btn\s+(8|9)\b", det, re.M)
+    iso_ok = not re.search(r"^\s*\d+\s+btn\s+(8|9|13)\b", det, re.M)
     # film log: SAVE-LED (derived id) ON intervals == confirm pulses
     save_id = fm1_btn_save_id()
     logp = BUILD / "persist" / "gliser-persist-log.txt"
@@ -230,7 +255,7 @@ def main():
     else:
         w4.append(("pulse widths ~300ms (+-frame quantisation)", False))
         w4.append(("pulse anchors near resolutions", False))
-    w4.append(("determinism script is persistence-neutral (no btn 8/9)", iso_ok))
+    w4.append(("determinism script is persistence-neutral (no btn 8/9/13)", iso_ok))
     # release-on-stop makes the silence window REACHABLE: post-stop tail silent
     import wave as _wave
     import array as _array
@@ -253,6 +278,127 @@ def main():
     for name, passed in w4:
         if not passed:
             print(f"    WITNESS-4 FAIL: {name}")
+        ok &= passed
+
+    # ---- witnesses 5-7: the G1 race-modes leg (scripts/z-gliser_race.txt) ----
+    appc = (APP / "src" / "app.c").read_text()
+
+    def define_u(name):
+        m = re.search(rf"#define {name}\s+(\d+)u", appc)
+        if m is None:
+            raise SystemExit(f"{name} define not found in app.c")
+        return int(m.group(1))
+
+    # schema v2 record length RECOMPUTED from the parsed constants (the
+    # witness never hardcodes 54: a schema tweak moves the expectation with it)
+    len2 = 11 + define_u("GL_GHOST_SLOTS") * (define_u("GL_GH_HDR")
+                                              + define_u("GL_RACE_BARS") * 4) + 1
+    rscript = HERE / "z-gliser_race.txt"
+    TRACE_KEYS = ("DBG RACE", "DBG RBEAT", "DBG GRACE", "DBG GHOST", "DBG PERSIST")
+
+    def trace_of(res):
+        return [l for l in res.stderr.splitlines() if l.startswith(TRACE_KEYS)]
+
+    # -- witness 5: ghost determinism double-run + v2 record size -------------
+    names_a, ra = run(dbg, rscript, BUILD / "race_a", "gliser-race")
+    names_b, rb = run(dbg, rscript, BUILD / "race_b", "gliser-race")
+    w5 = []
+    diffs5 = []
+    for n in sorted(set(names_a) | set(names_b)):
+        pa, pb_ = BUILD / "race_a" / n, BUILD / "race_b" / n
+        if not (pa.exists() and pb_.exists()):
+            diffs5.append((n, "missing in one run"))
+        elif sha(pa) != sha(pb_):
+            diffs5.append((n, "sha256 differs"))
+    ta, tb = trace_of(ra), trace_of(rb)
+    w5.append((f"outputs byte-identical ({len(names_a)} files)", not diffs5))
+    w5.append(("instrumented trace byte-identical (ordered)", ta == tb and bool(ta)))
+    commits = [l for l in ta if l.startswith("DBG GHOST commit")]
+    grace = [l for l in ta if l.startswith("DBG GRACE")]
+    w5.append((f"ghost runs committed ({len(commits)}) and replayed "
+               f"({len(grace)} echo-beats >= 32)", len(commits) >= 2 and len(grace) >= 32))
+    sizes_a = [int(m) for m in re.findall(r"settings 0 saved \((\d+) B\)", ra.stdout)]
+    sizes_b = [int(m) for m in re.findall(r"settings 0 saved \((\d+) B\)", rb.stdout)]
+    w5.append((f"both runs wrote exactly the v2 record size twice ({sizes_a}/{sizes_b} "
+               f"== [{len2}, {len2}])", sizes_a == [len2, len2] and sizes_b == [len2, len2]))
+    print(f"[5] ghost determinism double-run: outputs {'BYTE-IDENTICAL' if not diffs5 else 'MISMATCH ' + str(diffs5)}, "
+          f"trace lines={len(ta)} identical={ta == tb}, commits={len(commits)}, echo-beats={len(grace)}, "
+          f"writes={sizes_a}/{sizes_b} (v2 length recomputed={len2})")
+    for name, passed in w5:
+        if not passed:
+            print(f"    WITNESS-5 FAIL: {name}")
+        ok &= passed
+
+    # -- witness 6: hazard-density correlation + conservation + scoring --------
+    w6 = []
+    starts = [m for m in (re.match(r"DBG RACE start ms=(\d+) pat=(\d+) mute=(\d+) pb=([\d,]+) live=(\d)(\d)", l)
+                          for l in ta if l.startswith("DBG RACE start")) if m]
+    fins = [m for m in (re.match(r"DBG RACE finish ms=(\d+) dist=(\d+) chops=(\d+) score=(\d+) best=(\d) rec=(\d)", l)
+                        for l in ta if l.startswith("DBG RACE finish")) if m]
+
+    def fin_vals(m):
+        return {"ms": int(m.group(1)), "dist": int(m.group(2)), "chops": int(m.group(3)),
+                "score": int(m.group(4)), "best": int(m.group(5)), "rec": int(m.group(6))}
+
+    rb_lines = [m for m in (re.match(r"DBG RBEAT rb=(\d+) patb=(\d+) accr=(\d+) osum=(\d+) d=(\d+)", l)
+                            for l in ta if l.startswith("DBG RBEAT")) if m]
+    w6.append(("two races started and finished", len(starts) == 2 and len(fins) == 2))
+    w6.append(("all raced beats conserve (osum == d)",
+               bool(rb_lines) and all(int(m.group(4)) == int(m.group(5)) for m in rb_lines)))
+    summary6 = ""
+    if len(starts) == 2 and len(fins) == 2 and rb_lines:
+        half = len(rb_lines) // 2
+        accr_a = sum(int(m.group(3)) for m in rb_lines[:half])
+        accr_b = sum(int(m.group(3)) for m in rb_lines[half:])
+        f1, f2 = fin_vals(fins[0]), fin_vals(fins[1])
+        w6.append(("QUIET race: zero player accrual, ZERO chops",
+                   accr_a == 0 and f1["chops"] == 0))
+        w6.append(("DENSE race: accrual >= 18 scripted note-ons, chops >= 3",
+                   accr_b >= 18 and f2["chops"] >= 3))
+        w6.append(("finish arithmetic: score == max(0, dist - 2*chops) both races",
+                   f1["score"] == max(0, f1["dist"] - 2 * f1["chops"])
+                   and f2["score"] == max(0, f2["dist"] - 2 * f2["chops"])))
+        w6.append(("best-slot rule: first run best=1, lesser run best=0 (strict improvement)",
+                   f1["best"] == 1 and f2["best"] == 0))
+        w6.append(("race 2 replayed BOTH committed ghosts (live bits 11)",
+                   starts[1].group(5) == "1" and starts[1].group(6) == "1"))
+        t_s1, t_f1 = int(starts[0].group(1)), f1["ms"]
+        t_s2, t_f2 = int(starts[1].group(1)), f2["ms"]
+        w6.append((f"bar-aligned timing windows (slack +-500 ms): start1={t_s1} "
+                   f"finish1={t_f1} start2={t_s2} finish2={t_f2}",
+                   5300 <= t_s1 <= 6300 and 13100 <= t_f1 <= 14200
+                   and 19300 <= t_s2 <= 20300 and 27100 <= t_f2 <= 28200))
+        summary6 = (f"conservation={'HOLDS on all ' + str(len(rb_lines)) + ' raced beats' if w6[1][1] else 'BROKEN'}, "
+                    f"quiet(accr={accr_a}, chops={f1['chops']}), dense(accr={accr_b}, chops={f2['chops']}), "
+                    f"scores={f1['score']}/{f2['score']}, best-rule={f1['best']}/{f2['best']}")
+    else:
+        summary6 = f"INCOMPLETE PARSE (starts={len(starts)} fins={len(fins)} rbeats={len(rb_lines)})"
+    print(f"[6] hazard-density correlation: {summary6}")
+    for name, passed in w6:
+        if not passed:
+            print(f"    WITNESS-6 FAIL: {name}")
+        ok &= passed
+
+    # -- witness 7: tick cost INCLUDING races ----------------------------------
+    _, r7 = run(prb, rscript, BUILD / "race_uiprobe", "gliser-uiprobe-race")
+    us7 = [int(m.group(1)) for m in
+           re.finditer(r"GLISER UIPROBE frame=\d+ us=(\d+)", r7.stderr)]
+    msum7 = re.search(r"SUMMARY frames=(\d+) max_us=(\d+) mean_us=(\d+)", r7.stderr)
+    w7 = []
+    if not us7 or not msum7:
+        w7.append(("probe frames observed over the race script", False))
+    else:
+        us7s = sorted(us7)
+        p99_7 = us7s[min(len(us7s) - 1, int(len(us7s) * 0.99))]
+        mx7 = int(msum7.group(2))
+        w7.append(("worst-case tick cost with races active <= 2000 us "
+                   "(20x under the 40 ms redraw floor)", mx7 <= 2000))
+        print(f"[7] tick cost INCLUDING races (HOST-measured): frames={msum7.group(1)} "
+              f"max={mx7}us mean={msum7.group(3)}us p99={p99_7}us "
+              f"(countdown plate + ghost sprites + bursts + banners active)")
+    for name, passed in w7:
+        if not passed:
+            print(f"    WITNESS-7 FAIL: {name}")
         ok &= passed
 
     print("PROBE:", "ALL WITNESSES PASS" if ok else "FAILURES PRESENT")
