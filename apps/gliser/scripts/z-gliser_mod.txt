@@ -1,0 +1,31 @@
+# GLISER modulation-presence witness script (S1 sound wave).
+# Boots DEFAULT (LFO disengaged), plays the OPEN WATER groove with player
+# melody sprinkled through THREE windows -- PRE-engage, ENGAGED, post-
+# DISENGAGE -- then docks. Probe witness 8 compares the windows' envelope /
+# high-frequency statistics: the engaged window must carry a measurable
+# tremolo+pulse delta over baseline, and the post-disengage window must return
+# near baseline (the toggle is honest both ways). No shot events (audio-only
+# witness); NO SAVE/HOME/REC surfaces (btn 8/9/13 absent -- persistence- and
+# race-neutral, asserted by the probe driver). Every line carries the '<ms>'
+# prefix per the house shot-script law.
+200 btn 12
+700 midi 0x90 69 100
+1300 midi 0x90 72 100
+1900 midi 0x90 74 100
+2500 midi 0x90 76 100
+3100 midi 0x90 79 100
+4000 btn 5
+4500 midi 0x90 69 100
+5100 midi 0x90 72 100
+5700 midi 0x90 74 100
+6300 midi 0x90 76 100
+6900 midi 0x90 79 100
+7500 midi 0x90 72 100
+8000 btn 5
+8500 midi 0x90 69 100
+9100 midi 0x90 72 100
+9700 midi 0x90 74 100
+10300 midi 0x90 76 100
+10900 midi 0x90 69 100
+11200 btn 12
+11600 end

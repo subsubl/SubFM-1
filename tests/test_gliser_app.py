@@ -104,13 +104,16 @@ class GliserPersistenceWave(unittest.TestCase):
         self.assertNotIn("It does not save", readme)
         # the deliberately-unused list SHRINKS truthfully as features land:
         # SAVE landed in the persistence wave, REC landed in the G1 race-modes
-        # wave (race clock); the rest stay documented-unused until they earn rows
+        # wave (race clock), LFO landed in the S1 sound wave (modulation);
+        # the rest stay documented-unused until they earn rows
         unused_line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
-        for kept in ["LFO", "EDIT", "ARP", "SEQ"]:
+        for kept in ["EDIT", "ARP", "SEQ"]:
             self.assertIn(kept, unused_line, f"{kept} must remain documented-unused")
         self.assertNotIn("SAVE", unused_line, "SAVE is mapped now -- the list must shrink")
         self.assertNotIn("REC", unused_line, "REC races now (G1) -- the list must shrink")
+        self.assertNotIn("LFO", unused_line, "LFO modulates now (S1) -- the list must shrink")
         self.assertIn("**REC**", readme, "README control table must gain the REC row")
+        self.assertIn("**LFO**", readme, "README control table must gain the LFO row")
 
     def test_persistence_probe_script_house_format(self):
         """House shot-script law: every event line carries an '<ms>' timestamp
@@ -160,6 +163,66 @@ class GliserRaceWave(unittest.TestCase):
         self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
         self.assertEqual(aj["product"], "FM-1_170",
                          "assigned identity family FM-1_17x (PR #19) must not drift")
+
+
+class GliserSoundWave(unittest.TestCase):
+    """Root-level wiring for the S0+S1 sound wave: the things the ROOT must
+    know without duplicating the app's deep suite -- the new probe/fixture
+    scripts' house format (<ms> prefixes, exercised surfaces), the golden-audio
+    fixtures committed with an intact manifest, and manifest honesty about the
+    modulation feature. Identity/version fields stay untouched: NO publish acts
+    in this wave (the gliser-v0.1 tag act already happened on trunk; nothing
+    here re-tags or re-releases)."""
+
+    def test_sound_wave_scripts_house_format(self):
+        audio = APP / "scripts" / "z-gliser_audio.txt"
+        mod = APP / "scripts" / "z-gliser_mod.txt"
+        self.assertTrue(audio.exists(), "golden-audio phrase script missing")
+        self.assertTrue(mod.exists(), "modulation witness script missing")
+        for p, needles in ((audio, ("btn 12", "midi 0x90")),
+                           (mod, ("btn 5", "btn 12", "midi 0x90"))):
+            events = [l for l in p.read_text().splitlines()
+                      if l.strip() and not l.strip().startswith("#")]
+            self.assertTrue(events)
+            for line in events:
+                self.assertRegex(line.strip(), r"^\d+\s+\S+",
+                                 f"{p.name}: event line lacks the '<ms>' prefix "
+                                 f"(silently skipped): {line!r}")
+            self.assertTrue(events[-1].strip().endswith("end"),
+                            f"{p.name} must end with 'end'")
+            text = "\n".join(events)
+            for needle in needles:
+                self.assertIn(needle, text, f"{p.name} must exercise {needle!r}")
+
+    def test_golden_fixtures_committed_with_intact_manifest(self):
+        """The checked-in WAV golden + its machine-written MANIFEST are part of
+        the tree (the app suite proves sample-exact stability against them);
+        the ROOT only asserts the artifacts exist and agree."""
+        import hashlib
+        golden = APP / "tests" / "golden" / "gliser_audio.wav"
+        manifest = APP / "tests" / "golden" / "MANIFEST.txt"
+        self.assertTrue(golden.exists(), "golden-audio fixture not committed")
+        self.assertTrue(manifest.exists(), "golden MANIFEST not committed")
+        line = next(l for l in manifest.read_text().splitlines()
+                    if l.startswith("gliser_audio.wav"))
+        fields = dict(kv.split("=", 1) for kv in line.split()[1:])
+        self.assertEqual(hashlib.sha256(golden.read_bytes()).hexdigest(),
+                         fields["sha256"], "golden wav drifted from its MANIFEST")
+
+    def test_manifest_declares_lfo_modulation_without_identity_drift(self):
+        aj = json.loads((APP / "app.json").read_text())
+        self.assertIn("lfo-modulation", aj["features"],
+                      "the shipped modulation feature must be an honest manifest row")
+        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
+        self.assertEqual(aj["data_family"], "GLSR")
+        self.assertEqual(aj["product"], "FM-1_170",
+                         "assigned identity family FM-1_17x (PR #19) must not drift")
+        note = aj["_provenance"].get("sound_wave_note", "")
+        self.assertTrue(note, "the sound-wave provenance note must exist")
+        self.assertIn("deferr", note.lower(),
+                      "the schema-v3 persistence verdict (include OR defer) must "
+                      "be written down, not improvised")
 
 
 if __name__ == "__main__":

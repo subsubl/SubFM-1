@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """probe_gliser.py -- the coupled-core proof driver (host side).
 
-Seven witnesses, one engine source (acceptance evidence A):
+Nine witnesses, one engine source (acceptance evidence A):
 
   1. DETERMINISM DOUBLE-RUN: the engine is built once and run twice over the
      SAME probe script; every output (WAV + every PPM screen) is sha256'd and
@@ -53,10 +53,25 @@ Seven witnesses, one engine source (acceptance evidence A):
      (countdown plate, ghost echo sprites, whitewater bursts, banners): the
      worst-case tick cost stays orders of magnitude under the 40 ms redraw
      floor (R1 law holds through the new rendering; ceiling asserted).
+  8. MODULATION PRESENCE + DETERMINISM (S1 sound wave, scripts/z-gliser_mod.txt):
+     the engine is run twice over the modulation script (byte-identical outputs
+     required -- the LFO phase is TICK-DOMAIN deterministic), then PAIRED
+     against a control render of the SAME script minus its LFO taps: the
+     divergence must be engagement-gated (bit-identical before the engage tap,
+     bounded by the disengage tap), carry a measured energy delta over baseline,
+     ride a pulsating envelope (the tremolo fingerprint), collapse after
+     disengage (the toggle is honest both ways), and never touch the rails
+     (headroom intact under modulation). Windows are PARSED from the script's
+     own tap times, never hardcoded.
+  9. TICK COST INCLUDING MODULATION PATHS (S1 sound wave): the UIPROBE build
+     re-run over the modulation script; BOTH the draw-pass frames AND the new
+     AUDPROBE audio-block timers (clock_gettime idiom, compiled out of device
+     builds) are reported: worst-case audio block including the vibrato/tremolo
+     paths stays orders of magnitude under the 40 ms floor (ceiling asserted).
 
 Run:  python3 scripts/probe_gliser.py          (from apps/gliser/, or anywhere)
 Requires: cc, the SubCore pin at ../../firmware/subcore (or $GLISER_SUBCORE),
-python3 stdlib only. Exit 0 iff all seven witnesses pass.
+python3 stdlib only. Exit 0 iff all nine witnesses pass.
 """
 import hashlib
 import os
@@ -399,6 +414,135 @@ def main():
     for name, passed in w7:
         if not passed:
             print(f"    WITNESS-7 FAIL: {name}")
+        ok &= passed
+
+    # ---- witnesses 8-9: the S1 sound-wave leg (scripts/z-gliser_mod.txt) ----
+    mscript = HERE / "z-gliser_mod.txt"
+    mtext = mscript.read_text()
+    # isolation claim, asserted not assumed (same culture as witness 4): the
+    # modulation script carries no SAVE/HOME/REC surface, so its renders are
+    # persistence- AND race-neutral even within a single run.
+    iso_m = not re.search(r"^\s*\d+\s+btn\s+(8|9|13)\b", mtext, re.M)
+    names_ma, _ = run(plain, mscript, BUILD / "mod_a", "gliser-mod")
+    names_mb, _ = run(plain, mscript, BUILD / "mod_b", "gliser-mod")
+    diffs8 = []
+    for n in sorted(set(names_ma) | set(names_mb)):
+        pa, pb_ = BUILD / "mod_a" / n, BUILD / "mod_b" / n
+        if not (pa.exists() and pb_.exists()):
+            diffs8.append((n, "missing in one run"))
+        elif sha(pa) != sha(pb_):
+            diffs8.append((n, "sha256 differs"))
+    # the control render: the SAME script minus its LFO taps (single source of
+    # truth -- windows below are parsed from the tap times, never hardcoded)
+    taps = [int(m.group(1)) for m in re.finditer(r"^\s*(\d+)\s+btn\s+5\b", mtext, re.M)]
+    ctrl_script = BUILD / "z-gliser_mod_ctrl.txt"
+    ctrl_lines = [l for l in mtext.splitlines()
+                  if not re.match(r"^\s*\d+\s+btn\s+5\b", l)]
+    ctrl_script.write_text("\n".join(ctrl_lines) + "\n")
+    run(plain, ctrl_script, BUILD / "mod_ctrl", "gliser-mod")
+
+    import wave as _wv
+    import array as _ar
+
+    def _load_l(p):
+        w = _wv.open(str(p))
+        srf = w.getframerate()
+        arr = _ar.array("h")
+        arr.frombytes(w.readframes(w.getnframes()))
+        w.close()
+        return arr[0::2], srf          # left channel
+
+    wav_m = BUILD / "mod_a" / "gliser-mod.wav"
+    wav_c = BUILD / "mod_ctrl" / "gliser-mod.wav"
+    w8 = []
+    w8.append((f"modulation double-run byte-identical ({len(names_ma)} outputs)",
+               not diffs8 and bool(names_ma)))
+    w8.append(("script is persistence/race-neutral (no btn 8/9/13)", iso_m))
+    if len(taps) >= 2 and wav_m.exists() and wav_c.exists():
+        xa, srf = _load_l(wav_c)
+        ya, _ = _load_l(wav_m)
+        t_on, t_off = taps[0] / 1000.0, taps[1] / 1000.0
+        same_len = len(xa) == len(ya)
+        d = [yi - xi for xi, yi in zip(xa, ya)] if same_len else []
+        nz = [i for i, v in enumerate(d) if v]
+
+        def _rms(seg):
+            return (sum(v * v for v in seg) / len(seg)) ** 0.5 if seg else 0.0
+
+        def _env_cv(seg):
+            subs = [seg[i:i + 256] for i in range(0, len(seg) - 255, 256)]
+            r = [(sum(v * v for v in s) / len(s)) ** 0.5 for s in subs]
+            if not r:
+                return 0.0
+            m = sum(r) / len(r)
+            return ((sum((q - m) ** 2 for q in r) / len(r)) ** 0.5 / m) if m else 0.0
+
+        ENG = (int((t_on + 0.05) * srf), int((t_off - 0.05) * srf))
+        POST = (int((t_off + 0.10) * srf), max(ENG[1], len(d) - int(0.3 * srf)))
+        eng_d, post_d = d[ENG[0]:ENG[1]], d[POST[0]:POST[1]]
+        ctrl_eng = xa[ENG[0]:ENG[1]]
+        energy_ratio = _rms(eng_d) / _rms(ctrl_eng) if _rms(ctrl_eng) else 0.0
+        cv_d, cv_c = _env_cv(eng_d), _env_cv(ctrl_eng)
+        drop_ratio = _rms(post_d) / _rms(eng_d) if _rms(eng_d) else 1.0
+        rails = sum(1 for v in list(xa) + list(ya) if abs(v) >= 32767)
+        pre_identical = all(v == 0 for v in d[:max(0, int((t_on - 0.01) * srf))])
+        bounded = bool(nz) and (nz[0] >= int((t_on - 0.15) * srf)
+                                and nz[-1] <= int((t_off + 0.15) * srf))
+        w8.append(("renders same length", same_len))
+        w8.append((f"bit-identical BEFORE engage ({t_on:.2f}s)", pre_identical))
+        w8.append((f"divergence bounded by the engage/disengage window "
+                   f"(first {nz[0]/srf*1000:.0f} ms, last {nz[-1]/srf*1000:.0f} ms "
+                   f"vs taps {t_on*1000:.0f}/{t_off*1000:.0f})" if nz else
+                   "divergence observed", bounded and bool(nz)))
+        w8.append((f"energy delta over baseline >= 0.20 (measured {energy_ratio:.3f})",
+                   energy_ratio >= 0.20))
+        w8.append((f"delta envelope pulsates: CV {cv_d:.3f} >= 2x control {cv_c:.3f} "
+                   f"(tremolo fingerprint; ratio {cv_d/cv_c if cv_c else 0:.2f})",
+                   cv_c > 0 and cv_d >= 2.0 * cv_c))
+        w8.append((f"post-disengage delta collapses <= 5% of engaged "
+                   f"(measured {drop_ratio:.3f} -- phase-aligned restart + retrigger "
+                   f"phase reset make full re-convergence the expected physics)",
+                   drop_ratio <= 0.05))
+        w8.append((f"zero rail-pinned samples in either render (headroom intact "
+                   f"under modulation; found {rails})", rails == 0))
+        summary8 = (f"energy delta {energy_ratio:.3f}, env CV {cv_d:.3f} vs {cv_c:.3f}, "
+                    f"drop {drop_ratio:.3f}, divergence window "
+                    f"{nz[0]/srf*1000:.0f}-{nz[-1]/srf*1000:.0f} ms" if nz else "INCOMPLETE")
+    else:
+        summary8 = f"INCOMPLETE PARSE (taps={taps})"
+        w8.append(("both LFO taps parsed and WAVs present", False))
+    print(f"[8] modulation presence + determinism: {summary8}")
+    for name, passed in w8:
+        if not passed:
+            print(f"    WITNESS-8 FAIL: {name}")
+        ok &= passed
+
+    # -- witness 9: tick cost INCLUDING the modulation paths ------------------
+    _, r9 = run(prb, mscript, BUILD / "mod_uiprobe", "gliser-uiprobe-mod")
+    us9 = [int(m.group(1)) for m in
+           re.finditer(r"GLISER UIPROBE frame=\d+ us=(\d+)", r9.stderr)]
+    msum9 = re.search(r"UIPROBE SUMMARY frames=(\d+) max_us=(\d+) mean_us=(\d+)", r9.stderr)
+    aud9 = re.search(r"AUDPROBE SUMMARY blocks=(\d+) max_us=(\d+) mean_us=(\d+)", r9.stderr)
+    w9 = []
+    if not us9 or not msum9 or not aud9:
+        w9.append(("probe frames + audio-block summaries observed over the mod script",
+                   False))
+    else:
+        mx9 = int(msum9.group(2))
+        amx9 = int(aud9.group(2))
+        w9.append((f"draw-pass worst case with the LFO lamp active <= 2000 us "
+                   f"(measured {mx9})", mx9 <= 2000))
+        w9.append((f"AUDIO-BLOCK worst case INCLUDING vibrato/tremolo paths "
+                   f"<= 1000 us (measured {amx9}; 40x under the 40 ms floor)",
+                   amx9 <= 1000))
+        p99_9 = sorted(us9)[min(len(us9) - 1, int(len(us9) * 0.99))]
+        print(f"[9] tick cost INCLUDING modulation (HOST-measured): draw frames="
+              f"{msum9.group(1)} max={mx9}us p99={p99_9}us | audio blocks="
+              f"{aud9.group(1)} max={amx9}us mean={aud9.group(3)}us "
+              f"(LFO engaged mid-script; AUDPROBE timers compile out of device builds)")
+    for name, passed in w9:
+        if not passed:
+            print(f"    WITNESS-9 FAIL: {name}")
         ok &= passed
 
     print("PROBE:", "ALL WITNESSES PASS" if ok else "FAILURES PRESENT")

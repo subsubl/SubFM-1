@@ -1201,20 +1201,165 @@ class GhostSpriteAndMap(unittest.TestCase):
         self.assertNotEqual(rows, runner, "ghost art vacated into a copy of the runner")
         self.assertTrue(any(rows), "ghost art did not vacate entirely either")
 
-    def test_rec_has_a_real_job_and_unused_rows_shrank(self):
+    def test_rec_and_lfo_have_real_jobs_and_unused_rows_shrank(self):
         cm = ControlMapCompleteness().ctrl_map()
         rec = cm.get("BTN_REC", "")
         self.assertIn("race", rec.lower(), "REC must carry the race-clock job")
         self.assertNotIn("unused", rec.lower())
+        # S1 sound wave: the LFO earned dead-button arc #2 -- it left the
+        # deliberately-unused list THIS wave (truthful shrink, owner law)
+        lfo = cm.get("BTN_LFO", "")
+        self.assertIn("modulation", lfo.lower(), "LFO must carry the modulation job")
+        self.assertIn("vibrato", lfo.lower())
+        self.assertNotIn("unused", lfo.lower())
         # the deliberately-unused rows that REMAIN still carry reasons
-        for k in ("BTN_LFO", "BTN_EDIT", "BTN_ARP", "BTN_SEQ"):
+        for k in ("BTN_EDIT", "BTN_ARP", "BTN_SEQ"):
             self.assertIn(k, cm)
             self.assertIn("unused", cm[k].lower())
-        # README's unused list shrank truthfully with the feature landing
+        # README's unused list shrank truthfully with each feature landing
         readme = (APP / "README.md").read_text()
         line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
         self.assertNotIn("REC", line)
+        self.assertNotIn("LFO", line, "LFO is mapped since S1 -- the list must shrink")
         self.assertIn("**REC**", readme, "README control table must gain the REC row")
+        self.assertIn("**LFO**", readme, "README control table must gain the LFO row")
+
+
+class ModulationLaw(unittest.TestCase):
+    """S1 sound-wave mirrors: the shared-LFO surfaces recomputed independently
+    in pure python from the constants parsed out of app.c -- the rate law
+    (two cycles per beat off clk_tempo), the vibrato depth law (constant cents
+    at every pitch + the int32 overflow bound PROVEN against the real GL_INC
+    table), the tremolo gain bounds (downward-only, unity-capped, mix product
+    bounded), the control-map delta, and the runtime-only persistence deferral
+    enforced STRUCTURALLY (the engage flag must not appear in the persist block
+    and the schema length must not have moved)."""
+
+    def consts(self) -> dict:
+        t = src()
+        out = {}
+        for name in ["GL_LFO_CYCLES_PER_BEAT", "GL_LFO_INC_K", "GL_VIB_SHIFT",
+                     "GL_VIB_TOP_SHIFT", "GL_VIB_BOT_SHIFT", "GL_TREM_DEPTH_Q15"]:
+            m = re.search(rf"#define {name}\s+(\d+)u", t)
+            self.assertIsNotNone(m, f"{name} define not found")
+            out[name] = int(m.group(1))
+        return out
+
+    def inc_table(self):
+        t = src()
+        m = re.search(r"static const uint32_t GL_INC\[GL_NOTES\] = \{(.*?)\};", t, re.S)
+        vals = [int(x.strip().rstrip("u")) for x in m.group(1).replace("\n", " ").split(",") if x.strip()]
+        self.assertEqual(len(vals), 56)
+        return vals
+
+    def test_lfo_rate_law_two_cycles_per_beat(self):
+        c = self.consts()
+        FS_ = 44100
+        cyc, K = c["GL_LFO_CYCLES_PER_BEAT"], c["GL_LFO_INC_K"]
+        # the constant itself: K == round(2^32 * cycles / (60 * FS)), our own derivation
+        ideal = (2**32 * cyc) / (60.0 * FS_)
+        self.assertLessEqual(abs(K - ideal), 0.5 + 1e-9,
+                             f"K={K} drifts from the ideal {ideal:.3f}")
+        for bpm in list(range(60, 181, 7)) + [240]:       # session range + kit max
+            inc = bpm * K
+            freq = inc * FS_ / 2**32
+            want = cyc * bpm / 60.0
+            self.assertLess(abs(freq - want) / want, 0.001,
+                            f"LFO rate at {bpm} BPM off by >0.1%")
+            self.assertLess(inc, 2**32, "phase step overflow")
+
+    def test_vibrato_depth_constant_cents_and_overflow_bound(self):
+        import math
+        c = self.consts()
+        top, bot, shift = c["GL_VIB_TOP_SHIFT"], c["GL_VIB_BOT_SHIFT"], c["GL_VIB_SHIFT"]
+        # structural coherence: the split shifts must reconstruct the musical law
+        self.assertEqual(top + bot, 15 + shift,
+                         "shift split must equal lfo Q15 full scale * 2^GL_VIB_SHIFT")
+        lo, hi = 40.0, 70.0                                # musical band for vibrato
+        for i, inc in enumerate(self.inc_table()):
+            # int32 intermediate bound PROVED against the real table value
+            inter = (inc >> top) * 32767
+            self.assertLess(inter, 2**31, f"GL_INC[{i}] vibrato product overflows int32")
+            vib_max = (inter) >> bot
+            ratio = vib_max / inc
+            cents = 1200.0 * math.log2(1.0 + ratio)
+            self.assertGreater(cents, lo, f"note {24+i}: vibrato too shallow ({cents:.1f}c)")
+            self.assertLess(cents, hi, f"note {24+i}: vibrato too deep ({cents:.1f}c)")
+
+    def test_tremolo_gain_bounds_downward_only(self):
+        c = self.consts()
+        D = c["GL_TREM_DEPTH_Q15"]
+        gains = []
+        for lfo in (-32767, -16384, 0, 16384, 32767):
+            g = 32767 - (((32767 + lfo) * D) >> 15)
+            gains.append(g)
+        self.assertEqual(max(gains), 32767, "tremolo gain must never rise above unity")
+        self.assertGreaterEqual(min(gains), 32767 - 2 * D, "gain floor outside the proven band")
+        self.assertGreaterEqual(min(gains) / 32767.0, 0.70, "tremolo dip deeper than musical 30%")
+        # mix-product bound: worst-case post-trim mix * unity gain < 2^31. The
+        # worst mix is RECOMPUTED here from the oscillator flavours + GL_LVL
+        # (not pasted): kick/bass sine 32767; hat blip 32767/3; lead sine +
+        # odd sparkle 32767 + 32767>>2; four lanes, Q15 level, >>1 trim.
+        t = src()
+        lvl = int(re.search(r"#define GL_LVL\s+(\d+)", t).group(1))
+        worst_lane_sum = 32767 + (32767 // 3) + 32767 + (32767 + (32767 >> 2))
+        worst_mix = (worst_lane_sum * lvl >> 15) >> 1
+        self.assertLess(worst_mix, 32767, "pre-existing headroom claim broken")
+        self.assertLess(worst_mix * 32767, 2**31, "tremolo-scaled mix overflows int32")
+
+    def test_ctrl_map_documents_the_dual_context_and_the_deferral(self):
+        cm = ControlMapCompleteness().ctrl_map()
+        knob1 = cm.get("ENC_KNOB1", "")
+        self.assertIn("tempo", knob1.lower())
+        self.assertIn("dual-context", knob1.lower(),
+                      "KNOB1's LFO-following context must be DOCUMENTED, never silent")
+        lfo = cm.get("BTN_LFO", "")
+        self.assertIn("runtime-only", lfo.lower(),
+                      "the deferral verdict must be citable from the control map")
+
+    def test_modulation_is_runtime_only_persistence_deferred(self):
+        """The deferral is ENFORCED, not just written: the engage flag defaults
+        OFF (golden/persistence neutrality by construction), the GL-PERSIST
+        block never mentions it, and the schema length did not move."""
+        t = src()
+        self.assertRegex(t, r"static volatile uint8_t gl_mod_on = 0;",
+                         "gl_mod_on must default OFF (pre-S1 witnesses byte-stable)")
+        a = t.index("GL-PERSIST BEGIN")
+        b = t.index("GL-PERSIST END")
+        self.assertNotIn("gl_mod_on", t[a:b],
+                         "modulation params leaked into the persist block -- that "
+                         "is a schema-v3 decision, not a silent one")
+        m = re.search(r"#define GL_SESS_LEN2\s+\(([^)]*)\)", t)
+        self.assertIsNotNone(m)
+        # evaluate the constant expressions exactly as written, resolving the
+        # derived defines in dependency order (GL_GH_SLOT rides GL_GH_HDR +
+        # GL_RACE_BARS): 11 + slots*(hdr + bars*4) + 1 == 54
+        def define_expr(name):
+            mm = re.search(rf"#define {name}\s+([^\n]+)", t)
+            expr = mm.group(1).split("/*")[0].strip().strip("()").replace("u", "")
+            return expr
+
+        ns = {}
+        for name in ("GL_GH_HDR", "GL_RACE_BARS", "GL_RACE_BEATS", "GL_GHOST_SLOTS"):
+            ns[name] = eval(define_expr(name), {"__builtins__": {}}, ns)
+        ns["GL_GH_SLOT"] = eval(define_expr("GL_GH_SLOT"), {"__builtins__": {}}, ns)
+        val = eval(m.group(1).replace("u", ""), {"__builtins__": {}}, ns)
+        self.assertEqual(val, 54, "schema v2 length moved -- v3 needs the full ritual")
+
+    def test_audio_path_hooks_live_outside_the_scanned_region(self):
+        """R3 discipline keeps its teeth: the AUDIO-PATH region carries the two
+        probe-hook CALLS (benign tokens) but NO timing machinery -- the
+        clock_gettime definitions live after the region marker, compiled out of
+        device builds entirely."""
+        t = src()
+        a = t.index("AUDIO PATH BEGIN")
+        b = t.index("AUDIO PATH END")
+        region = t[a:b]
+        self.assertIn("gl_audprobe_begin()", region)
+        self.assertNotIn("clock_gettime", region)
+        tail = t[b:]
+        self.assertIn("clock_gettime", tail)
+        self.assertIn("AUDPROBE SUMMARY", tail)
 
 
 if __name__ == "__main__":
