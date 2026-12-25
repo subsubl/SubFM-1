@@ -105,17 +105,18 @@ class GliserPersistenceWave(unittest.TestCase):
         # the deliberately-unused list SHRINKS truthfully as features land:
         # SAVE landed in the persistence wave, REC landed in the G1 race-modes
         # wave (race clock), LFO landed in the S1 sound wave (modulation),
-        # EDIT landed in the S2 pattern-bank wave (tool bench); the rest stay
-        # documented-unused until they earn rows
-        unused_line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
-        for kept in ["ARP", "SEQ"]:
-            self.assertIn(kept, unused_line, f"{kept} must remain documented-unused")
-        self.assertNotIn("SAVE", unused_line, "SAVE is mapped now -- the list must shrink")
-        self.assertNotIn("REC", unused_line, "REC races now (G1) -- the list must shrink")
-        self.assertNotIn("LFO", unused_line, "LFO modulates now (S1) -- the list must shrink")
-        self.assertNotIn("EDIT", unused_line, "EDIT is the tool bench now (S2) -- the list must shrink")
+        # EDIT landed in the S2 pattern-bank wave (tool bench), ARP landed in
+        # the S2 sound wave (acid line), SEQ landed in the S3 sound wave (the
+        # drone bed took dead-button arc #5) -- NO buttons remain
+        # deliberately-unused now; the README says the board is fully mapped
+        full_line = next(l for l in readme.splitlines() if "real job" in l)
+        for gone in ["SAVE", "REC", "LFO", "EDIT", "ARP", "SEQ"]:
+            self.assertNotIn(gone, full_line,
+                             f"{gone} is mapped now -- the unused claim must be gone")
         self.assertIn("**REC**", readme, "README control table must gain the REC row")
         self.assertIn("**LFO**", readme, "README control table must gain the LFO row")
+        self.assertIn("**ARP**", readme, "README control table must gain the ARP row")
+        self.assertIn("**SEQ**", readme, "README control table must gain the SEQ row")
 
     def test_persistence_probe_script_house_format(self):
         """House shot-script law: every event line carries an '<ms>' timestamp
