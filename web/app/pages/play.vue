@@ -76,6 +76,7 @@
 
 <script setup lang="ts">
 import type { CatalogEntry } from '~/composables/useCatalog'
+import { snapshotCatalog } from '~/composables/useCatalog'
 import { buildEmbedSrc, isTelemetryReadout, playerFeatures, resolvePlayTarget } from '~/composables/usePlayer'
 
 useSeoMeta({
@@ -198,13 +199,61 @@ const statusNote = computed(() => {
 onMounted(async () => {
   // honest feature gate FIRST — before any multi-MB wasm fetch
   gate.value = playerFeatures()
-  const cat = await loadCatalog()
   const fw = typeof route.query.fw === 'string' ? route.query.fw : null
-  resolved.value = resolvePlayTarget(cat, fw)
-  if (resolved.value.ok) {
-    // the vendored runtime page, mounted SAME-ORIGIN under the project path
-    embedSrc.value = buildEmbedSrc(`${base}emu/index.html`, resolved.value.pkg, resolved.value.entry.name)
+
+  // FAST PATH (busy-audit F1, parity with index.vue / app/[id].vue): resolve
+  // from the committed build-time snapshot SYNCHRONOUSLY, before any fetch,
+  // so the iframe mounts from the payload in the same tick as hydration —
+  // instead of waiting on catalog.json + the JSON-schema + the dynamically
+  // imported ajv chunk (the audit measured a 0.45 s "Loading the exhibit…"
+  // window on a warm, cache-disabled reload; on slow networks it stretched to
+  // seconds while the reserved well sat empty). Deliberately in onMounted
+  // rather than setup(): /play/ is prerendered WITHOUT the ?fw= query, so a
+  // setup-time resolve would make the client's first paint structurally
+  // differ from the served HTML on every deep link (hydration mismatch).
+  // Here the first paint matches the server exactly and the window closes
+  // one tick later; the served string survives only as the honest
+  // pre-hydration fallback, per the audit's own framing.
+  const snap = snapshotCatalog()
+  if (snap) {
+    const early = resolvePlayTarget(snap, fw)
+    resolved.value = early
+    if (early.ok) {
+      // the vendored runtime page, mounted SAME-ORIGIN under the project path
+      embedSrc.value = buildEmbedSrc(`${base}emu/index.html`, early.pkg, early.entry.name)
+    }
   }
+
+  // behind-the-scenes refresh (exactly like the shelf pages): the runtime
+  // catalog wins when it disagrees with the snapshot. An identical package
+  // NEVER remounts the frame; a newer one remounts at most once, within the
+  // first second of page life — long before any performance can be underway.
+  const cat = await loadCatalog()
+  const fresh = resolvePlayTarget(cat, fw)
+  const cur = resolved.value
+  const withdrawn = !fresh.ok && ['opt-out', 'unknown-id', 'no-package-url'].includes(fresh.kind)
+  if (withdrawn) {
+    // the refreshed catalog DEFINITIVELY withdraws playability (author opted
+    // out, the id is gone, the entry carries no package): the honest failure
+    // state replaces any optimistic snapshot mount. TRANSIENT unreadability
+    // never yanks a frame — loadCatalog() already fell back to the committed
+    // snapshot internally on network blips, so a here-'invalid-catalog' means
+    // the snapshot itself is bad and nothing was mounted from it anyway.
+    resolved.value = fresh
+    embedSrc.value = ''
+  } else if (fresh.ok && (!cur || !cur.ok || cur.pkg !== fresh.pkg)) {
+    // runtime catalog offers a playable target the snapshot lacked (or a
+    // newer package for the same id): swap at most once, pre-performance
+    resolved.value = fresh
+    const src = buildEmbedSrc(`${base}emu/index.html`, fresh.pkg, fresh.entry.name)
+    if (src !== embedSrc.value) embedSrc.value = src
+  } else if (!cur) {
+    // no usable snapshot and nothing withdrawn: the runtime outcome stands,
+    // honest failure kinds included
+    resolved.value = fresh
+  }
+  // else: the snapshot mount stands untouched — identical package, or a
+  // disagreement too transient to act on mid-session.
 })
 
 onMounted(() => {
