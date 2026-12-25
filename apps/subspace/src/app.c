@@ -559,6 +559,18 @@ static volatile uint8_t e_frozen = 0;
 static volatile uint8_t e_cmd_next = 0;
 static volatile uint8_t e_cmd_regrow = 0;
 
+/* Live keys + phrase recorder (main loop = single writer of ev_head/e_rec; ISR = single writer of ev_tail) */
+#define SS_NEV   16u
+#define SS_RECN  32u            /* 32 sixteenths = a 2-bar phrase */
+#define REC_OFF  0u
+#define REC_ARM  1u             /* recording the keys you play */
+#define REC_LOOP 2u             /* replaying the phrase every 2 bars */
+static volatile uint8_t ev_note[SS_NEV];
+static volatile uint8_t ev_head = 0, ev_tail = 0;
+static volatile uint8_t e_rec = 0;
+static volatile uint8_t e_rec_clear = 0;
+static int8_t rec_note[SS_RECN][2];
+
 /* Shadow copies inside ISR so changes trigger smooth handoffs/rebuilds */
 static int16_t s_par[P_NPARAMS];
 static uint16_t s_pool = 0x05ADu;
@@ -665,7 +677,7 @@ static int32_t bass_amp_q24 = 0;
 static uint8_t bass_midi = 38, bass_rest = 0;
 
 /* Bells (6 FM voices, 4 unequal loops) */
-#define NBELL_V 6u
+#define NBELL_V 8u
 typedef struct {
     uint32_t cph, mph, cinc, minc;
     int32_t amp_q15;
@@ -1439,6 +1451,14 @@ static void on_sixteenth(void)
     uint32_t l, d;
     int32_t pa_q15 = clamp_i32(32768 + ((42598 * arcm_q15) >> 15), 9830, 37683); /* 0.3..1.15 */
 
+    if (e_rec == REC_LOOP) {
+        uint32_t s = sixteenth_count & (SS_RECN - 1u), q;
+        for (q = 0; q < 2u; q++) {
+            int n = rec_note[s][q];
+            if (n > 0) bell_voice((uint32_t)n & 3u, n, 22000, 0);
+        }
+    }
+
     if ((sixteenth_count & 15u) == 0u) {
         if (pulse_rest > 0) pulse_rest--;
         else if (ss_irand(32767) < m15(evolve_q15, 492)) pulse_rest = 2 + ss_irand(3);
@@ -1503,6 +1523,11 @@ static void control_block(uint32_t n)
         if (e_par[i] != s_par[i]) ss_apply(i, e_par[i]);
     }
     if (e_cmd_regrow) { e_cmd_regrow = 0; engine_regrow(); }
+    if (e_rec_clear) {
+        uint32_t q;
+        for (q = 0; q < SS_RECN; q++) rec_note[q][0] = rec_note[q][1] = 0;
+        e_rec_clear = 0;
+    }
     if (e_cmd_next) { e_cmd_next = 0; if (e_playing) change_pending = 1; else chord_apply(1); }
 
     /* Slow random modulators */
@@ -1885,9 +1910,24 @@ static void render_drums_block(uint32_t n)
 /* =========================================================================
  * Audio ISR (integer-only stereo Q15 frames: raw +/-32767, NO << 8!)
  * ========================================================================= */
+static void live_drain(void)
+{
+    while (ev_tail != ev_head) {
+        int m = ev_note[ev_tail];
+        ev_tail = (uint8_t)((ev_tail + 1u) & (SS_NEV - 1u));
+        bell_voice((uint32_t)m & 3u, m, 24000, 0);
+        if (e_rec == REC_ARM) {
+            uint32_t s = (sixteenth_count + ((step_acc * 2u >= step_len) ? 1u : 0u)) & (SS_RECN - 1u);
+            if (rec_note[s][0] <= 0) rec_note[s][0] = (int8_t)m;
+            else if (rec_note[s][1] <= 0 && rec_note[s][0] != m) rec_note[s][1] = (int8_t)m;
+        }
+    }
+}
+
 static void app_audio(int32_t *out, uint32_t n)
 {
     if (!e_ready) return;
+    live_drain();
     while (n > 0u) {
         uint32_t k = (n > SS_BLK) ? SS_BLK : n;
         uint32_t j;
@@ -2455,7 +2495,7 @@ static void draw_header(void)
     uint32_t h = 2166136261u;
     h = ss_hash(h, (uint32_t)proj.piece | ((uint32_t)proj.par[P_ROOT] << 8) | ((uint32_t)proj.par[P_MODE] << 16));
     h = ss_hash(h, (uint32_t)proj.par[P_TEMPO] | ((uint32_t)e_playing << 12) | ((uint32_t)e_frozen << 13) |
-                   ((uint32_t)ui_dirty << 14) | ((uint32_t)show_msg << 15) | (beat << 16));
+                   ((uint32_t)ui_dirty << 14) | ((uint32_t)show_msg << 15) | (beat << 16) | ((uint32_t)e_rec << 20));
     if (show_msg) {
         h = ss_hash(h, (uint32_t)(ui_msg[0] | (ui_msg[1] << 8) | (ui_msg2[0] << 16)));
         h = ss_hash(h, ui_msg_until);
@@ -2490,6 +2530,12 @@ static void draw_header(void)
         } else {
             int32_t j;
             for (j = 0; j < 5; j++) cv_rect(rx + 1 + j, 9 + j, 1, 9 - j * 2, K_DIM);
+        }
+        if (e_rec) {
+            const char *rt = (e_rec == REC_ARM) ? "REC" : "LOOP";
+            rx -= ss_micro_w(rt) + 8;
+            ss_disc(rx + 2, 13, 2, (e_rec == REC_ARM) ? K_CORAL : K_PULSE);
+            ss_micro_text(rx + 7, 11, rt, (e_rec == REC_ARM) ? K_CORAL : K_PULSE);
         }
         if (ui_dirty) {
             rx -= 9;
@@ -3124,8 +3170,8 @@ static void draw_main_help(uint8_t b)
     case BTN_GLO:  title = "SETUP";  l1 = "SCALE & SYSTEM"; l2 = "ROOT TUNE MIDI LIGHTS"; break;
     case BTN_PLAY: title = "PLAY";   l1 = "GROW OR REST"; l2 = "TAILS RING ON"; break;
     case BTN_REC:  title = "FREEZE"; l1 = "HOLD CHORD"; l2 = "INFINITE SHIMMER TAIL"; break;
-    case BTN_EDIT: title = "EDIT";   l1 = "NEXT CHORD"; l2 = "ADVANCE HARMONY NOW"; break;
-    case BTN_SEL:  title = "SELECT"; l1 = "CYCLE PAGE"; l2 = "7 VIEWS"; break;
+    case BTN_EDIT: title = "EDIT";   l1 = "TAP: NEXT CHORD"; l2 = "HOLD: REC / LOOP / OFF"; break;
+    case BTN_SEL:  title = "SELECT"; l1 = "TAP: NEXT PAGE"; l2 = "HOLD + KEY: EDIT SCALE"; break;
     case BTN_OCT_DOWN:
     case BTN_OCT_UP: title = "OCTAVE"; l1 = "BELL OCTAVE"; l2 = "-2 TO +2"; break;
     default: break;
@@ -3245,6 +3291,32 @@ static void ui_draw(void)
     draw_knobs();
 }
 
+/* The 27 note keys: bit n = MIDI 53 + n (F3 .. G5). rel = scale degree offset from the root, 0..11 */
+#define SS_NKEYS 27
+static int key_rel(int n)
+{
+    return ((53 + n - (int)proj.par[P_ROOT]) % 12 + 12) % 12;
+}
+
+/* Key -> MIDI note, snapped up into the scale so you can't play a wrong note; OCT-/OCT+ transpose */
+static int key_midi(int n)
+{
+    int m = 53 + n + 12 * (int)proj.par[P_BOCT];
+    int i, root = proj.par[P_ROOT];
+    uint32_t pool = (uint32_t)(proj.pool | 1u);
+    for (i = 0; i < 12; i++) {
+        int rel = ((m + i - root) % 12 + 12) % 12;
+        if ((pool >> rel) & 1u) { m += i; break; }
+    }
+    return clamp_i32(m, 36, 103);
+}
+
+static void live_push(int midi)
+{
+    uint8_t nh = (uint8_t)((ev_head + 1u) & (SS_NEV - 1u));
+    if (nh != ev_tail) { ev_note[ev_head] = (uint8_t)midi; ev_head = nh; }
+}
+
 static void ui_update_leds(void)
 {
     static const uint8_t page_btn[SS_NVIEWS] = {
@@ -3253,14 +3325,16 @@ static void ui_update_leds(void)
     int i;
     int all_on = (proj.leds == 1);
     int keys_on = (proj.leds != 0);
+    int rec_led = (e_rec == REC_LOOP) || (e_rec == REC_ARM && ((fm1_ms >> 8) & 1u));
 
     fm1_led_key(BTN_PLAY, all_on && e_playing);
     fm1_led_key(BTN_REC, all_on && e_frozen);
+    fm1_led_key(BTN_EDIT, all_on && rec_led);
     for (i = 0; i < (int)SS_NVIEWS; i++) {
         fm1_led_key(page_btn[i], all_on && (ui_view == (uint8_t)i));
     }
-    for (i = 0; i < 12; i++) {
-        int in_pool = (proj.pool & (1u << i)) != 0u;
+    for (i = 0; i < SS_NKEYS; i++) {
+        int in_pool = (((uint32_t)proj.pool | 1u) >> key_rel(i)) & 1u;
         fm1_led_key(KEY_LED(i), keys_on && in_pool);
     }
 }
@@ -3276,6 +3350,8 @@ static void app_main(void)
 {
     uint32_t prev_keys = 0;
     uint32_t next_draw = 0;
+    uint32_t edit_down_ms = 0;
+    uint8_t edit_handled = 1, sel_down = 0, sel_used = 0;
     int i;
 
     e_ready = 0;
@@ -3304,21 +3380,29 @@ static void app_main(void)
             if (released & (1u << i)) {
                 if (ui_help == (uint8_t)(i + 1)) ui_help = 0;
             }
-            if (i != BTN_SAVE && (fm1_in.buttons & (1u << i)) && !ui_help &&
+            if (i != BTN_SAVE && i != BTN_EDIT && i != BTN_SEL && (fm1_in.buttons & (1u << i)) && !ui_help &&
                 (fm1_ms - ui_btn_down_ms[i]) >= 800u) {
                 ui_help = (uint8_t)(i + 1);
             }
         }
 
-        /* Keys: toggle pitch class in scale pool (root stays locked on) */
+        /* SEL is a modifier: SEL + key = toggle that note in the scale; SEL alone = next page (on release) */
+        if (pressed & (1u << BTN_SEL)) { sel_down = 1; sel_used = 0; }
+
+        /* Keys: play scale-snapped bells (all 27 keys); with SEL held, toggle the note in the scale pool */
         if (kdown) {
-            for (i = 0; i < 12; i++) {
-                if (kdown & (1u << i)) {
-                    if (i != 0) proj.pool ^= (uint16_t)(1u << i);
+            for (i = 0; i < SS_NKEYS; i++) {
+                if (!(kdown & (1u << i))) continue;
+                if (sel_down || (fm1_in.buttons & (1u << BTN_SEL))) {
+                    int rel = key_rel(i);
+                    if (rel != 0) proj.pool ^= (uint16_t)(1u << rel);
                     proj.pool |= 1u;
                     e_pool = proj.pool;
                     ui_dirty = 1;
-                    ui_flash_msg2("SCALE", NOTE_NAME[(proj.par[P_ROOT] + i) % 12]);
+                    sel_used = 1;
+                    ui_flash_msg2("SCALE", NOTE_NAME[(53 + i) % 12]);
+                } else {
+                    live_push(key_midi(i));
                 }
             }
         }
@@ -3332,12 +3416,33 @@ static void app_main(void)
             e_frozen ^= 1u;
             ui_flash_msg(e_frozen ? "FROZEN" : "THAWED");
         }
-        if (pressed & (1u << BTN_EDIT)) {
+        /* EDIT: tap = next chord now; hold 0.5 s = phrase recorder REC -> LOOP -> OFF */
+        if (pressed & (1u << BTN_EDIT)) { edit_down_ms = fm1_ms; edit_handled = 0; }
+        if ((fm1_in.buttons & (1u << BTN_EDIT)) && !edit_handled && (fm1_ms - edit_down_ms) >= 500u) {
+            edit_handled = 1;
+            if (e_rec == REC_OFF) {
+                e_rec_clear = 1;
+                e_rec = REC_ARM;
+                if (!e_playing) e_playing = 1;
+                ui_flash_msg2("REC", "PLAY THE KEYS");
+            } else if (e_rec == REC_ARM) {
+                e_rec = REC_LOOP;
+                ui_flash_msg("LOOP");
+            } else {
+                e_rec = REC_OFF;
+                e_rec_clear = 1;
+                ui_flash_msg("LOOP OFF");
+            }
+            ui_sig_hdr = 0;
+        }
+        if ((released & (1u << BTN_EDIT)) && !edit_handled) {
+            edit_handled = 1;
             e_cmd_next = 1;
             ui_flash_msg("NEXT CHORD");
         }
-        if (pressed & (1u << BTN_SEL)) {
-            ui_view = (uint8_t)((ui_view + 1u) % SS_NVIEWS);
+        if (released & (1u << BTN_SEL)) {
+            if (!sel_used) ui_view = (uint8_t)((ui_view + 1u) % SS_NVIEWS);
+            sel_down = 0;
         }
         if (pressed & (1u << BTN_HOME)) ui_view = V_GARDEN;
         if (pressed & (1u << BTN_ENV))  ui_view = V_PAD;

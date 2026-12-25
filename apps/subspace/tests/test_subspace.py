@@ -468,6 +468,12 @@ int main(void) {
     draw_knobs();
     assert(stub_blit_calls == 1);
 
+    { for(int i=0;i<27;i++){int m=key_midi(i); if(m<36||m>103){puts("KEYMIDI BAD");return 1;}}
+      e_rec=REC_ARM; for(int i=0;i<20;i++) live_push(key_midi(i));
+      int32_t lb[512]; for(int b=0;b<40;b++) app_audio(lb,256);
+      int mx=0; for(int i=0;i<512;i++){int a=lb[i]<0?-lb[i]:lb[i]; if(a>mx)mx=a;}
+      if(mx>32000){puts("LIVE CLIP");return 1;}
+      e_rec=0; }
     ui_update_leds();
     puts("SUBSPACE SUITE OK");
     return 0;
