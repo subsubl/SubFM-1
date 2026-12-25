@@ -76,7 +76,8 @@
 
 <script setup lang="ts">
 import type { CatalogEntry } from '~/composables/useCatalog'
-import { buildEmbedSrc, playerFeatures, resolvePlayTarget } from '~/composables/usePlayer'
+import { snapshotCatalog } from '~/composables/useCatalog'
+import { buildEmbedSrc, isTelemetryReadout, playerFeatures, resolvePlayTarget } from '~/composables/usePlayer'
 
 useSeoMeta({
   title: 'Play in the browser — SubFM-1',
@@ -97,6 +98,91 @@ const frameHeight = ref(640)
 // permanently mismatch at hydration — see the NOTE in pages/index.vue)
 const NO_JSCRIPT = 'This page needs JavaScript: it resolves the app’s package and mounts the emulator runtime into the exhibit above. With JavaScript off nothing can boot — the credits further down still hold, and the hub lists every app.'
 
+// ---------------------------------------------------------------------------
+// Busy-chrome containment — owner law #8: "No busy sign on live performance
+// instruments is allowed." The vendored fm1-emu bundle stays BYTE-INTACT
+// (site/emu/VENDORED.md: never edit files inside site/emu/); the iframe is
+// SAME-ORIGIN, so OUR shell reaches into its document after load and contains
+// the two chrome pieces the busy audit reproduced MID-PERFORMANCE
+// (hyp1-study/BUSY-AUDIT.md [B]1-2, evidence in site-audit-shots/busy-audit/):
+//
+//  1. #status per-second telemetry ("GLISER … · 100 MHz · 1.0x real time ·
+//     load 97% · 91.7 s", written once per second by the vendored main.js) —
+//     a system-monitor readout ticking beside the instrument. Once its text
+//     carries the telemetry signature it is collapsed (display:none) via a
+//     single class toggle; boot-phase strings ("click Start to boot",
+//     "starting audio…", "booting …") never match the signature and stay
+//     visible, so guidance is never swallowed and the line self-heals back
+//     whenever the runtime rewrites it as a non-telemetry string.
+//  2. #perfwarn — a REAL audio-quality diagnostic ("the sound breaks up"),
+//     never silenced: restyled from amber alarm to a quiet neutral footnote
+//     (card ink, no amber fill) and reanchored to the END of the deck column
+//     (grid order, below the synth) so a slow device reads as a calm notice,
+//     not a busy sign above the well. All four controls (lower clock / copy a
+//     report / report link / dismiss) stay visible and functional.
+//
+// Mechanism = one host-injected <style> + one class toggle on #status, the
+// same same-origin injection pattern the flasher chassis already uses
+// (pages/flasher.vue retint()). Every rule is scoped to [data-embed], so the
+// runtime's standalone page keeps its upstream look untouched. Known residual
+// (documented, accepted): an error string that the runtime PREPENDS to a
+// telemetry line ("boot failed: … · load …") matches the signature and is
+// collapsed with it — rare (mid-run boot failure), the Start button re-enables
+// on every failure path, and the chassis note keeps guiding the player.
+// ---------------------------------------------------------------------------
+const BUSY_CONTAIN_STYLE_ID = 'subfm-busy-contain'
+const BUSY_CONTAIN_CSS = `
+/* host-injected busy-chrome containment (owner law #8) — zero vendored bytes
+   edited; see the long comment in pages/play.vue. Scoped to [data-embed]: the
+   runtime's standalone page keeps its upstream chrome untouched. */
+[data-embed] #status.sf1-telemetry { display: none; }
+[data-embed] #perfwarn {
+  order: 99;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--dim);
+  font-size: 12.5px;
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+[data-embed] #perfwarn p { flex: 1 1 100%; }
+[data-embed] #perfwarn .acts { font-size: 12.5px; }
+[data-embed] #perfwarn button.primary {
+  background: var(--well);
+  border-color: var(--line);
+  color: var(--ink);
+  font-weight: 400;
+}
+`
+
+/** Idempotent containment pass over the same-origin frame document. Safe to
+ *  call on every frame load AND on the cached-load retry (both markers guard
+ *  against double-injection / double-observation). The telemetry predicate
+ *  itself lives in web/shared/player-core.mjs (pure, node --test covered). */
+function containBusyChrome(doc: Document) {
+  try {
+    if (doc.head && !doc.getElementById(BUSY_CONTAIN_STYLE_ID)) {
+      const style = doc.createElement('style')
+      style.id = BUSY_CONTAIN_STYLE_ID
+      style.textContent = BUSY_CONTAIN_CSS
+      doc.head.appendChild(style)
+    }
+    const status = doc.getElementById('status')
+    if (!status || status.hasAttribute('data-sf1-contained')) return
+    status.setAttribute('data-sf1-contained', '')
+    const sync = () => {
+      status.classList.toggle('sf1-telemetry', isTelemetryReadout(status.textContent ?? ''))
+    }
+    sync()
+    // the vendored main.js rewrites #status once per second (textContent);
+    // observe text so the collapse tracks the telemetry phase exactly
+    new MutationObserver(sync).observe(status, { childList: true, characterData: true, subtree: true })
+  } catch {
+    // cross-origin safety net (cannot happen on our same-origin mount): the
+    // frame keeps its upstream chrome; the shell around it is unaffected
+  }
+}
+
 const statusNote = computed(() => {
   const r = resolved.value
   if (!r) return 'Loading the exhibit…'
@@ -113,19 +199,80 @@ const statusNote = computed(() => {
 onMounted(async () => {
   // honest feature gate FIRST — before any multi-MB wasm fetch
   gate.value = playerFeatures()
-  const cat = await loadCatalog()
   const fw = typeof route.query.fw === 'string' ? route.query.fw : null
-  resolved.value = resolvePlayTarget(cat, fw)
-  if (resolved.value.ok) {
-    // the vendored runtime page, mounted SAME-ORIGIN under the project path
-    embedSrc.value = buildEmbedSrc(`${base}emu/index.html`, resolved.value.pkg, resolved.value.entry.name)
+
+  // FAST PATH (busy-audit F1, parity with index.vue / app/[id].vue): resolve
+  // from the committed build-time snapshot SYNCHRONOUSLY, before any fetch,
+  // so the iframe mounts from the payload in the same tick as hydration —
+  // instead of waiting on catalog.json + the JSON-schema + the dynamically
+  // imported ajv chunk (the audit measured a 0.45 s "Loading the exhibit…"
+  // window on a warm, cache-disabled reload; on slow networks it stretched to
+  // seconds while the reserved well sat empty). Deliberately in onMounted
+  // rather than setup(): /play/ is prerendered WITHOUT the ?fw= query, so a
+  // setup-time resolve would make the client's first paint structurally
+  // differ from the served HTML on every deep link (hydration mismatch).
+  // Here the first paint matches the server exactly and the window closes
+  // one tick later; the served string survives only as the honest
+  // pre-hydration fallback, per the audit's own framing.
+  const snap = snapshotCatalog()
+  if (snap) {
+    const early = resolvePlayTarget(snap, fw)
+    resolved.value = early
+    if (early.ok) {
+      // the vendored runtime page, mounted SAME-ORIGIN under the project path
+      embedSrc.value = buildEmbedSrc(`${base}emu/index.html`, early.pkg, early.entry.name)
+    }
   }
+
+  // behind-the-scenes refresh (exactly like the shelf pages): the runtime
+  // catalog wins when it disagrees with the snapshot. An identical package
+  // NEVER remounts the frame; a newer one remounts at most once, within the
+  // first second of page life — long before any performance can be underway.
+  const cat = await loadCatalog()
+  const fresh = resolvePlayTarget(cat, fw)
+  const cur = resolved.value
+  const withdrawn = !fresh.ok && ['opt-out', 'unknown-id', 'no-package-url'].includes(fresh.kind)
+  if (withdrawn) {
+    // the refreshed catalog DEFINITIVELY withdraws playability (author opted
+    // out, the id is gone, the entry carries no package): the honest failure
+    // state replaces any optimistic snapshot mount. TRANSIENT unreadability
+    // never yanks a frame — loadCatalog() already fell back to the committed
+    // snapshot internally on network blips, so a here-'invalid-catalog' means
+    // the snapshot itself is bad and nothing was mounted from it anyway.
+    resolved.value = fresh
+    embedSrc.value = ''
+  } else if (fresh.ok && (!cur || !cur.ok || cur.pkg !== fresh.pkg)) {
+    // runtime catalog offers a playable target the snapshot lacked (or a
+    // newer package for the same id): swap at most once, pre-performance
+    resolved.value = fresh
+    const src = buildEmbedSrc(`${base}emu/index.html`, fresh.pkg, fresh.entry.name)
+    if (src !== embedSrc.value) embedSrc.value = src
+  } else if (!cur) {
+    // no usable snapshot and nothing withdrawn: the runtime outcome stands,
+    // honest failure kinds included
+    resolved.value = fresh
+  }
+  // else: the snapshot mount stands untouched — identical package, or a
+  // disagreement too transient to act on mid-session.
+})
+
+onMounted(() => {
+  // cached-load safety net (same pattern as flasher.vue retint()): the frame
+  // may have fired load before hydration wired the handler — containment is
+  // idempotent, so retrying is always safe
+  setTimeout(() => {
+    const doc = frameEl.value?.contentDocument
+    if (doc) containBusyChrome(doc)
+  }, 800)
 })
 
 function onFrameLoad() {
   nextTick(() => {
+    const doc = frameEl.value?.contentDocument
+    // law #8 containment FIRST: inject the override sheet + start tracking
+    // #status before the vendored runtime's first per-second rewrite lands
+    if (doc) containBusyChrome(doc)
     try {
-      const doc = frameEl.value?.contentDocument
       if (doc?.documentElement) {
         const h = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0)
         if (h > 200) frameHeight.value = Math.min(h + 24, 4000)

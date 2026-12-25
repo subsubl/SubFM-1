@@ -112,3 +112,22 @@ export function playerFeatures(env = globalThis) {
   if (!audioWorklet) reasons.push('this browser exposes no WebAudio worklet processor')
   return { webassembly, secure, audioWorklet, ok: reasons.length === 0, reasons }
 }
+
+/**
+ * Busy-chrome containment predicate (owner law #8: "No busy sign on live
+ * performance instruments is allowed"). True when a #status string is the
+ * vendored fm1-emu runtime's per-second telemetry readout — its exact format
+ * at the pinned commit e8efd2af (site/emu/main.js, frame-message handler):
+ *
+ *   "<fw name> · <mhz> MHz · <speed>x real time · load <n>% · <t> s"
+ *
+ * Both markers ('· load', 'real time') appear together in every telemetry
+ * rewrite; boot-phase strings ("click Start to boot", "starting audio…",
+ * "booting …") and plain error strings never carry either, so only the
+ * ticking system-monitor line matches. Pure + framework-free by house rule
+ * (tests/test_play.mjs runs this module under bare node --test). The page
+ * glue toggles one class on #status when this holds; see pages/play.vue.
+ */
+export function isTelemetryReadout(text) {
+  return typeof text === 'string' && (text.includes('· load') || text.includes('real time'))
+}

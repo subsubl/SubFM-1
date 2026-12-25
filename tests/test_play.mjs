@@ -28,6 +28,7 @@ import {
   resolvePlayTarget,
   buildEmbedSrc,
   playerFeatures,
+  isTelemetryReadout,
 } from "../web/shared/player-core.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -222,4 +223,54 @@ test("with the REAL site/catalog.json, the resolved package is same-origin on th
     assert.equal(q.get("embed"), "1");
   }
   assert.ok(catalog.firmwares.length >= 1, "catalog must be populated for this test to mean anything");
+});
+
+// ------------------------------- busy-chrome containment: telemetry predicate
+// Owner law #8 ("No busy sign on live performance instruments is allowed"):
+// the play chassis collapses the vendored runtime's per-second #status
+// telemetry readout while it ticks. These pins are taken from the BYTE-INTACT
+// vendored bundle itself (site/emu/main.js @ e8efd2af) — not from memory — so
+// the predicate stays honest even if someone restyles or re-pins the mount.
+
+const EMU_MAIN = readFileSync(join(REPO_ROOT, "site", "emu", "main.js"), "utf8");
+
+test("isTelemetryReadout matches the vendored telemetry template EXACTLY as main.js writes it", () => {
+  // the real per-second rewrite in the vendored frame-message handler:
+  //   `${on.fw.name} · ${on.mhz} MHz · ${perf.speedText()} · load ${perf.loadText()} · ` +
+  //   `${(m.ms / 1000).toFixed(1)} s`
+  // Both marker substrings ('· load', 'real time') must exist verbatim in the
+  // vendored source, and the assembled example line must match:
+  assert.ok(EMU_MAIN.includes("· load ${"), "vendored main.js must carry the '· load' telemetry marker");
+  assert.ok(EMU_MAIN.includes("real time"), "vendored main.js must carry the 'real time' speed marker");
+  const example = "GLISER Sound System · 100 MHz · 1.0x real time · load 97% · 91.7 s";
+  assert.equal(isTelemetryReadout(example), true);
+  // the boot-phase and error strings the audit enumerated must NEVER match,
+  // so guidance is never swallowed and the line self-heals between phases:
+  for (const s of [
+    "click Start to boot",
+    "starting audio…",
+    "booting GLISER…",
+    "click Start to play the try-out",
+    "GLISER Sound System: the emulated CPU halted",
+    "",
+  ]) {
+    assert.equal(isTelemetryReadout(s), false, `non-telemetry string must stay visible: ${JSON.stringify(s)}`);
+  }
+  // each vendored status literal actually present in the bundle (main.js writes
+  // most; index.html carries the initial #status text) is classified too:
+  const EMU_INDEX = readFileSync(join(REPO_ROOT, "site", "emu", "index.html"), "utf8");
+  for (const lit of ["click Start to boot", "starting audio…", "click Start to play the try-out"]) {
+    assert.ok(EMU_MAIN.includes(lit) || EMU_INDEX.includes(lit),
+      `sanity: the vendored bundle should contain ${JSON.stringify(lit)}`);
+    assert.equal(isTelemetryReadout(lit), false);
+  }
+});
+
+test("isTelemetryReadout is total: non-strings and junk never throw, never false-positive", () => {
+  for (const v of [null, undefined, 42, {}, [], NaN, true]) {
+    assert.equal(isTelemetryReadout(v), false, `non-string input must be false: ${String(v)}`);
+  }
+  // near-misses that are NOT the telemetry readout stay visible:
+  assert.equal(isTelemetryReadout("load forecasting is fun"), false);
+  assert.equal(isTelemetryReadout("real talk: click Start to boot"), false);
 });

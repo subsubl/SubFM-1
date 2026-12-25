@@ -10,4 +10,5 @@ export {
   buildEmbedSrc,
   resolveEmuPageBase,
   playerFeatures,
+  isTelemetryReadout,
 } from '../../shared/player-core.mjs'
