@@ -10,8 +10,8 @@
     <div v-if="!entry" class="panel mt-4">
       <h1 class="text-2xl font-extrabold mb-2">App not found</h1>
       <p class="note">
-        That app isn’t in the current shelf. It may have been renamed, or the list is still
-        loading — <NuxtLink to="/#apps" class="text-mag hover:underline">back to all apps</NuxtLink>,
+        That app isn’t in the current shelf. It may have been renamed, or it isn’t published —
+        <NuxtLink to="/#apps" class="text-mag hover:underline">back to all apps</NuxtLink>,
         or try reloading.
       </p>
     </div>
