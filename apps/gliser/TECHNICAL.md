@@ -1906,10 +1906,77 @@ engage defaults DISALLOWED -- NO re-baseline ritual invoked). app.json
 engine_sha256 repinned to shipped source in the same commit; features +=
 drone-bed; provenance engine_source prefixed with the S3 narrative.
 
-### 20.6 Stage 4 -- PAD FAMILY (min-viable)
+### 20.6 Stage 4 -- PAD FAMILY (min-viable): DEFERRED WITH DESIGN NOTES (staging honesty)
 
-(see landing notes appended when shipped)
+Verdict: NOT landed this iteration -- disclosed, not silent. Two structural
+findings drove the call, both witnessed rather than assumed:
 
-### 20.7 Stage 5 -- ECHO (DESIGN-ONLY by contract)
+1. SURFACE EXHAUSTION. The dead-button arc is COMPLETE: OCT_DOWN/OCT_UP/FX/
+   SEL/ENV/LFO/EDIT/GLO/HOME/SAVE/ARP(S2 acid)/SEQ(S3 drone)/PLAY/REC plus
+   SELECT/ALGORITHM/KNOB1..4/PRESETS all carry live jobs or documented
+   exclusions (CTRL-MAP block; ControlMapCompleteness parses all 14 buttons +
+   7 encoders and fails on a missing job-or-reason). A pad voice therefore
+   CANNOT take a fresh engage surface without either (a) a documented
+   dual-context growth on an existing control -- the precedents (KNOB1+S1 LFO
+   rate, KNOB2+kick drive, KNOB3+slot kit flavor) each grew EXACTLY ONE
+   behaviour above their own job, on three DIFFERENT knobs -- or (b) an owner
+   surface act. Stacking a further dual-context (the least-bad remaining
+   candidate being KNOB4/lead-trim) inside a CORRECTION wave whose owner ear
+   verdict is still open on stages 1-3 would concentrate hidden behaviour
+   where the ear cannot see it -- the smoothness absolutism and the
+   all-surface law's "earned job OR documented exclusion" clause cut toward
+   disclosing this deferral rather than shipping the grab.
+2. CHORD-CARRYING CONTEXT GAP. amb.c:697-735's pad is a SUNG-TAPE construct:
+   each breath takes "its note of the chord as it starts, so the chord forms
+   and dissolves" (amb.c:699-702 comment verbatim), BREATH[]={1.0,1.21,1.43,
+   1.67} unequal cycles x START_T stagger {0.0,0.9,0.82,0.95} (amb.c:721-722),
+   handoff fades on key changes (pad_t.hand/midi_note, amb.c:716-718), four
+   independent voices panned {-0.55,-0.18,+0.18,+0.55} (PAD_PAN, amb.c:720),
+   bus = 4-pole one-pole cascade LP ~700 Hz x sound-factor x brightness +
+   EXPLICITLY NO CHORUS (designer wisdom: width from voice places + echo
+   heads + plate, never modulated delay against pure tones). GLISER carries
+   no chord engine (the stage-3 TRIG_BARS fold already documented exactly
+   this gap) and a MONO master bus (gl_render sums four lanes into L=R), so
+   the pan law and the chord-forming breath handoff have no faithful target
+   here without inventing stereo width the platform does not publish.
 
-(see design+witness section appended when written)
+DESIGN NOTES CARRIED FORWARD (what a future landing owes, citations of
+record): formant pair = two TPT band-pass-ish SVFs per voice fed by two saws
+a few cents apart (detune constant amb.c:720 detune=0.00144 turns); VOWEL[4]
+centres {oo 320/800, ah 480/900, eh-ish 730/1090, 530/1840} amb.c:723
+VERBATIM -- the generator already emits GL_SYN_VOWEL[8][8] (4 vowels x 2
+voices x F1/F2 rows, k=0.45/0.30 per amb.c:897-898 voice scaling
+(1+0.03i)/(1-0.02i)) into app.c BETWEEN MARKERS, drift-guarded and currently
+UNUSED (compiler-flagged) awaiting this stage; breath envelope = the cos^2
+rise/hang/fall/rest shape of amb.c:737-749 breath() re-expressed in integer
+Q15 over per-voice 32-sample tick phases; bright-knob morph = vowel index
+interpolation along the SAME table; RAM estimate for ONE voice: ph[2]+inc[2]
+(16 B) + note/target/t/rate/peak/amp (24 B) + fa/fh/fr (12 B) + ic/c1/c2
+(48 B) + vib/pan/hf (12 B) + flags (~6 B padded) ~= 118 B/voice -> 2 voices
+~236 B + globals, against the measured stage-3 RAM delta (+~64 B expected,
+device-gated) -- affordable ONLY with the pool-headroom witness re-run at
+the device gate BEFORE any merge claim (storage clause discipline). Stabs
+mode stays optional-later per the wave contract.
+
+### 20.7 Stage 5 -- ECHO (DESIGN-ONLY by contract; 274 KiB wall STANDS)
+
+No engine bytes ship for echo this wave -- the contract is DESIGN+WITNESS
+ONLY unless provably inside room with margin, and the arithmetic below shows
+it is not. Budget witness vs the measured priors (this repo's device gate,
+stage-3 run): POOL .pool 43008 B used of 344064 B cap -- headroom 301056 B
+(~294 KiB) LOOKS sufficient on paper, BUT the studied echo families weigh:
+plate reverb buffers 138,824 B + tape delay 43,600 + 14,200 B + FX ring
+84,000 B ~= 274 KiB combined (wave-contract figures, carried from the P3
+slice dossier study). 274 KiB vs 294 KiB nominal headroom leaves ~20 KiB
+margin -- BELOW the house reserve culture (every prior growth disclosed its
+delta against priors BEFORE landing; a 20 KiB margin on a SHARED pool that
+future waves also draw from is not "inside room with margin", it is inside
+room with hope). Additionally the pool is FLAT 43008 across every shipped
+build to date (stage 1/1C/2/3 all hold it) -- breaking flatness mid-wave
+without an owner pool-budget act violates the storage-clause posture.
+Downscaled tempo-synced mono echo study (quarter-rate tape idea, u8 cells,
+short clock-gated tails) remains the candidate shape for a FUTURE wave:
+its own budget math (u8 delay line <= 661500/bpm x quarters x cell-size,
+clock-gated write window, single readback tap) must be shown AGAINST the
+then-current pool measurement before any implement act. VERDICT: excluded
+pending owner pool-budget act; nothing attempted, nothing half-shipped.
