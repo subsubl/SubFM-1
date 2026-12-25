@@ -4,25 +4,23 @@
     <!-- real device-screen render from the curated gallery (home cards carry
          actual imagery — owner grievance c); graceful fallback art when an
          entry has no screens yet -->
-    <NuxtLink :to="`/app/${entry.id}/`" class="block" tabindex="-1" aria-hidden="true">
-      <img
-        v-if="heroScreen"
-        :src="base + heroScreen"
-        :alt="`${entry.name} running on the FM-1 device screen`"
-        class="w-full h-auto rounded-md border border-line bg-ink-deep"
-        width="850"
-        height="480"
-        loading="lazy"
-        decoding="async"
-      />
-      <div v-else class="shot-fallback" aria-hidden="true">
-        <span class="note">art coming with the next release</span>
-      </div>
-    </NuxtLink>
+    <img
+      v-if="heroScreen"
+      :src="base + heroScreen"
+      :alt="`${entry.name} running on the FM-1 device screen`"
+      class="w-full h-auto rounded-md border border-line bg-ink-deep"
+      width="850"
+      height="480"
+      loading="lazy"
+      decoding="async"
+    />
+    <div v-else class="shot-fallback" aria-hidden="true">
+      <span class="note">art coming with the next release</span>
+    </div>
 
     <div class="flex items-baseline gap-2 flex-wrap">
-      <h3 :id="`card-h-${entry.id}`" class="m-0 text-[1.1rem] font-extrabold">
-        <NuxtLink :to="`/app/${entry.id}/`" class="text-lav no-underline hover:text-cyanx">{{ entry.name }}</NuxtLink>
+      <h3 :id="`card-h-${entry.id}`" class="m-0 text-[1.1rem] font-extrabold text-balance">
+        <NuxtLink :to="`/app/${entry.id}/`" class="card-link text-lav no-underline hover:text-cyanx">{{ entry.name }}</NuxtLink>
       </h3>
       <span class="chip chip-version">v{{ entry.version }}</span>
       <!-- honest channel badge, derived MECHANICALLY from release metadata -->
@@ -40,7 +38,7 @@
       <span v-for="t in entry.tags" :key="t" class="chip">{{ t }}</span>
     </div>
 
-    <div class="mt-auto flex flex-wrap gap-2 items-center pt-1">
+    <footer class="mt-auto flex flex-wrap gap-2 items-center pt-1.5">
       <!-- CTAs wired: install-via-flasher (preselected), play-in-browser, notes -->
       <a class="btn text-[0.85rem]" :href="flasherDeepLink(entry)">Install via flasher</a>
       <a
@@ -54,7 +52,7 @@
         rel="noopener" target="_blank"
         class="chip ml-auto"
       >Release notes ↗</a>
-    </div>
+    </footer>
   </article>
 </template>
 

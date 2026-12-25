@@ -37,13 +37,15 @@
 
     <!-- FLASH & BACKUP -->
     <section class="panel panel-accent mt-6" aria-labelledby="flash-title">
-      <h2 id="flash-title" class="text-xl font-extrabold mb-1"><span aria-hidden="true">⚡</span> Flash &amp; backup</h2>
-      <p class="mb-2">
+      <h2 id="flash-title" class="text-xl font-extrabold mb-2 text-balance"><span aria-hidden="true">⚡</span> Flash &amp; backup</h2>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mb-2.5">
         <NuxtLink to="/flasher/" class="btn">Open the web flasher</NuxtLink>
-        &nbsp;— back up your unit first, always.
-        <NuxtLink to="/rescue/" class="text-mag hover:underline ml-1">Read the rescue guide</NuxtLink> before your first flash.
-      </p>
-      <p id="midi-note" class="note" role="status">{{ midiNote }}</p>
+        <p class="m-0">
+          Back up your unit first, always —
+          <NuxtLink to="/rescue/" class="text-mag hover:underline">read the rescue guide</NuxtLink> before your first flash.
+        </p>
+      </div>
+      <p id="midi-note" class="note m-0" role="status">{{ midiNote }}</p>
       <!-- NOTE: text-only interpolation on purpose. With scripting enabled the
            HTML parser treats <noscript> children as RAW TEXT, so element
            children here would permanently mismatch at hydration (console.error);
@@ -54,14 +56,13 @@
 
     <!-- APPS -->
     <section id="apps" class="mt-8" aria-labelledby="apps-title">
-      <h2 id="apps-title" class="text-xl font-extrabold mb-1"><span aria-hidden="true">🎛️</span> Apps for your FM-1</h2>
+      <h2 id="apps-title" class="text-xl font-extrabold mb-1 text-balance"><span aria-hidden="true">🎛️</span> Apps for your FM-1</h2>
       <p class="note mb-3" role="status">{{ statusNote }}</p>
 
-      <div v-if="tags.length > 1" class="flex flex-wrap gap-1.5 mb-3" role="group" aria-label="Filter apps by tag">
+      <div v-if="tags.length > 1" class="flex flex-wrap gap-1.5 mb-4" role="group" aria-label="Filter apps by tag">
         <button
           type="button"
-          class="chip"
-          :class="activeTag === null ? 'chip-beta' : ''"
+          class="chip chip-filter"
           :aria-pressed="activeTag === null"
           @click="activeTag = null"
         >all</button>
@@ -69,14 +70,13 @@
           v-for="t in tags"
           :key="t"
           type="button"
-          class="chip"
-          :class="activeTag === t ? 'chip-beta' : ''"
+          class="chip chip-filter"
           :aria-pressed="activeTag === t"
           @click="activeTag = t"
         >{{ t }}</button>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-5 mt-3">
         <AppCard v-for="entry in visibleEntries" :key="entry.id" :entry="entry" />
       </div>
 
