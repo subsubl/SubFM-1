@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-25T15:45:01Z",
+  "updated": "2026-12-25T16:05:03Z",
   "generator": "tools/make_catalog.py",
   "data_license": "CC-BY-4.0",
   "firmwares": [
@@ -39,7 +39,7 @@
     {
       "id": "subspace",
       "name": "SubSpace",
-      "version": "0.3",
+      "version": "0.4",
       "author": "Prometheus lab / subsubl",
       "license": "GPL-3.0-only",
       "description": "Generative ambient machine for the FM-1, ported 1:1 from AMB-1 onto SubCore with a 7-page canvas GUI, pseudo-3D UFO SpeedBoat voyage, stereo orbital chorus, warm tape saturation, and shimmer tail. Eight pieces, four bell loops, Euclidean pulse, freeze.",
@@ -50,16 +50,16 @@
         "subcore"
       ],
       "artifact": {
-        "url": "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.3/subspace-0.3.fwsc",
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.4/subspace-0.4.fwsc",
         "urls": [
-          "https://subsubl.github.io/SubFM-1/fw/subspace-0.3.fwsc",
-          "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.3/subspace-0.3.fwsc"
+          "https://subsubl.github.io/SubFM-1/fw/subspace-0.4.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/subspace-v0.4/subspace-0.4.fwsc"
         ],
-        "sha256": "2cfaee9ab51b390cd72db3dfd09fd38562cd821afb30160d90e482bf3e1c335c",
+        "sha256": "53a8661adc4d46589e672b6fc6a22027764ad1412003627950ba30fc90d12e8a",
         "size_bytes": 612280,
         "format": "fwsc"
       },
-      "identity": "FM-1_343",
+      "identity": "FM-1_344",
       "min_subcore": "subcore-v0.3.1",
       "boards": [
         "fm1"
@@ -71,7 +71,7 @@
     {
       "id": "subtest",
       "name": "SUBTEST",
-      "version": "0.3",
+      "version": "0.4",
       "author": "Prometheus lab / subsubl",
       "license": "GPL-3.0-only",
       "description": "A precision test instrument for subwoofers: calibrated sines, sweeps, polarity bursts, noise and dual-tone distortion probes — with two speakers on screen that move with the sound. Find your sub's limits, check polarity, tune the room, hear its honest distortion.",
@@ -82,16 +82,16 @@
         "lf"
       ],
       "artifact": {
-        "url": "https://github.com/subsubl/SubFM-1/releases/download/subtest-v0.3/subtest-0.3.fwsc",
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/subtest-v0.4/subtest-0.4.fwsc",
         "urls": [
-          "https://subsubl.github.io/SubFM-1/fw/subtest-0.3.fwsc",
-          "https://github.com/subsubl/SubFM-1/releases/download/subtest-v0.3/subtest-0.3.fwsc"
+          "https://subsubl.github.io/SubFM-1/fw/subtest-0.4.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/subtest-v0.4/subtest-0.4.fwsc"
         ],
-        "sha256": "c2c3ce04a2594cacc672cb040e84682354913330d5b74dc79320adf52ab20970",
+        "sha256": "b4b593d8fde1d27de5fad11fd75813b4f36823615607e819a478038b70252b66",
         "size_bytes": 612263,
         "format": "fwsc"
       },
-      "identity": "FM-1_653",
+      "identity": "FM-1_654",
       "min_subcore": "subcore-v0.3.1",
       "boards": [
         "fm1"
@@ -103,27 +103,27 @@
     {
       "id": "twoop",
       "name": "TWOOP",
-      "version": "0.1",
+      "version": "0.5",
       "author": "Prometheus lab / subsubl",
       "license": "GPL-3.0-only",
-      "description": "Two-operator FM, eight voices — the smallest thing that makes FM on an FM-1.",
+      "description": "Two-operator FM, eight voices — now with a 3-view canvas GUI: live twin-operator FM oscilloscope, ADSR envelope curve with 8 voice meters, keyboard strip, 270° rotary dials, 4 curated patches, octave shift, and soft-limited polyphonic output.",
       "tags": [
         "synth",
         "fm",
         "two-op"
       ],
       "artifact": {
-        "url": "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.1/twoop-0.1.fwsc",
+        "url": "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.5/twoop-0.5.fwsc",
         "urls": [
-          "https://subsubl.github.io/SubFM-1/fw/twoop-0.1.fwsc",
-          "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.1/twoop-0.1.fwsc"
+          "https://subsubl.github.io/SubFM-1/fw/twoop-0.5.fwsc",
+          "https://github.com/subsubl/SubFM-1/releases/download/twoop-v0.5/twoop-0.5.fwsc"
         ],
-        "sha256": "dd4da991a86d3382399d7e514eb0d1c0e6e20630751332726ea0e0c7c4d391e5",
-        "size_bytes": 611892,
+        "sha256": "d18115c62f4d890b6cd34b02a65dd94ca7b24a62cdc836b0076d83ac525a40ce",
+        "size_bytes": 612276,
         "format": "fwsc"
       },
-      "identity": "FM-1_651",
-      "min_subcore": "subcore-v0.1",
+      "identity": "FM-1_655",
+      "min_subcore": "subcore-v0.3.1",
       "boards": [
         "fm1"
       ],
