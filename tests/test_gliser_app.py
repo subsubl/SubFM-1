@@ -104,14 +104,16 @@ class GliserPersistenceWave(unittest.TestCase):
         self.assertNotIn("It does not save", readme)
         # the deliberately-unused list SHRINKS truthfully as features land:
         # SAVE landed in the persistence wave, REC landed in the G1 race-modes
-        # wave (race clock), LFO landed in the S1 sound wave (modulation);
-        # the rest stay documented-unused until they earn rows
+        # wave (race clock), LFO landed in the S1 sound wave (modulation),
+        # EDIT landed in the S2 pattern-bank wave (tool bench); the rest stay
+        # documented-unused until they earn rows
         unused_line = next(l for l in readme.splitlines() if "deliberately do nothing" in l)
-        for kept in ["EDIT", "ARP", "SEQ"]:
+        for kept in ["ARP", "SEQ"]:
             self.assertIn(kept, unused_line, f"{kept} must remain documented-unused")
         self.assertNotIn("SAVE", unused_line, "SAVE is mapped now -- the list must shrink")
         self.assertNotIn("REC", unused_line, "REC races now (G1) -- the list must shrink")
         self.assertNotIn("LFO", unused_line, "LFO modulates now (S1) -- the list must shrink")
+        self.assertNotIn("EDIT", unused_line, "EDIT is the tool bench now (S2) -- the list must shrink")
         self.assertIn("**REC**", readme, "README control table must gain the REC row")
         self.assertIn("**LFO**", readme, "README control table must gain the LFO row")
 
@@ -380,6 +382,96 @@ class GliserProgressWave(unittest.TestCase):
         credits = (APP / "CREDITS.md").read_text()
         self.assertIn("Milestone-cadence shape", credits,
                       "CREDITS.md must cite the studied pattern where leaned on")
+
+
+class GliserPatternWave(unittest.TestCase):
+    """S2 pattern-bank wave root wiring (house idiom: mirror the G2 wave class
+    -- script house format + manifest honesty without identity drift + docs
+    sweep coverage). The deep bank/bench mirrors live in the app suite
+    (PatternBank); here the ROOT only verifies the delivery contract."""
+
+    def test_bank_script_house_format(self):
+        p = APP / "scripts" / "z-gliser_bank.txt"
+        self.assertTrue(p.exists(), "pattern-bank witness script missing")
+        events = [l for l in p.read_text().splitlines()
+                  if l.strip() and not l.strip().startswith("#")]
+        self.assertTrue(events)
+        for line in events:
+            self.assertRegex(line.strip(), r"^\d+\s+\S+",
+                             f"{p.name}: event line lacks the '<ms>' prefix "
+                             f"(silently skipped): {line!r}")
+        self.assertTrue(events[-1].strip().endswith("end"),
+                        f"{p.name} must end with 'end'")
+        # declared surfaces ONLY: transport, bench taps, race arm/refusal,
+        # slot turn, dock (HOME = btn 8 per platform.c; SAVE = btn 9 is NOT
+        # used -- the dock's arm-if-dirty path witnesses the write). No SEL
+        # page cycles, no MIDI, no shots (audio+trace witness; pixel culture
+        # belongs to the gear/livery legs). Its isolation claim is the
+        # double-run itself, asserted inside the probe driver.
+        text = "\n".join(events)
+        for needle in ("btn 12", "btn 6", "btn 13", "enc 4", "btn 8"):
+            self.assertIn(needle, text,
+                          f"{p.name} must exercise {needle!r}")
+        for stray in ("shot", "midi", "btn 3", "btn 9", "btn 5", "btn 10",
+                      "btn 11"):
+            self.assertNotIn(stray, text,
+                             f"{p.name} declares surfaces it must not use: {stray!r}")
+
+    def test_manifest_declares_pattern_bank_without_identity_drift(self):
+        aj = json.loads((APP / "app.json").read_text())
+        for feat in ("pattern-bank", "groove-tools"):
+            self.assertIn(feat, aj["features"],
+                          "the shipped S2 features must be honest manifest rows")
+        self.assertEqual(aj["version"], "0.1", "version must stay as-is (no publish acts)")
+        self.assertEqual(aj["store_magic"], "0x474C5352", "'GLSR' anchor must not drift")
+        self.assertEqual(aj["data_family"], "GLSR")
+        self.assertEqual(aj["product"], "FM-1_170",
+                         "assigned identity family FM-1_17x must not drift")
+        note = aj["_provenance"].get("pattern_bank_note", "")
+        self.assertTrue(note, "the S2-wave provenance note must exist")
+        low = note.lower()
+        self.assertIn("runtime-only", low,
+                      "the STORAGE-STANCE verdict must be written down "
+                      "(runtime-only), not improvised mid-wave")
+        self.assertIn("54", note,
+                      "the frozen schema-v2 length figure must appear in the "
+                      "verdict (the clause demands the stance be prominent)")
+        src = aj["_provenance"]["engine_source"]
+        self.assertIn("S2 pattern-bank wave", src,
+                      "engine_source must announce the wave")
+        self.assertIn("UNCHANGED", src[src.index("S2 pattern-bank wave"):],
+                      "engine_source must state the golden-audio fixture was "
+                      "NOT re-baselined by this wave")
+
+    def test_docs_sweep_covers_the_new_surfaces(self):
+        """README gains the musician-voice rows (EDIT wheel + the shelf/tide
+        section + the honesty-corner runtime statement); TECHNICAL.md gains
+        the engineering home with the PROMINENT verdict; CREDITS.md cites the
+        studied verb-family scope and the VARY adaptation WITH its divergence
+        noted."""
+        readme = (APP / "README.md").read_text()
+        edit_row = next(l for l in readme.splitlines() if l.startswith("| **EDIT**"))
+        self.assertIn("workbench", edit_row.lower(),
+                      "README control table must document the EDIT job")
+        self.assertIn("## A tune that keeps a few readings", readme,
+                      "README must carry the musician-voice bank/tide rows")
+        honesty = readme[readme.index("## Honesty corner"):]
+        self.assertIn("workbench", honesty.lower(),
+                      "the honesty corner must state what the bench does NOT keep")
+        tech = (APP / "TECHNICAL.md").read_text()
+        self.assertIn("## 18. Pattern bank + tool bench", tech,
+                      "TECHNICAL.md must carry the engineering home")
+        v = tech[tech.index("### 18.6"):]
+        v = v[:v.index("### 18.7")]
+        self.assertIn("STORAGE-STANCE VERDICT", v,
+                      "the verdict must be PROMINENT per the storage clause")
+        self.assertIn("RUNTIME-ONLY", v)
+        self.assertIn("54", v, "the frozen length figure must appear in the verdict")
+        credits = (APP / "CREDITS.md").read_text()
+        self.assertIn("Fune study", credits,
+                      "CREDITS.md must cite the studied verb-family scope")
+        self.assertIn("VARY dice-discipline", credits,
+                      "CREDITS.md must cite the DT rolling discipline where leaned on")
 
 
 if __name__ == "__main__":
