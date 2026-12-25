@@ -200,16 +200,18 @@ static int32_t sat16(int32_t x)
     return x;
 }
 
-/* Warm soft-clip (SubSpace tape saturation): smooth cubic curve in Q15 */
+/* Warm soft-clip (SubSpace tape saturation): exact odd-symmetric cubic curve in Q15 */
 static int32_t soft_tape(int32_t x)
 {
-    int32_t c, x2, x3;
-    if (x > 32767) x = 32767;
-    else if (x < -32767) x = -32767;
-    x2 = (x * x) >> 15;
-    x3 = (x2 * x) >> 15;
-    c = x - (x3 / 3);
-    return (c * 3) >> 1;
+    int32_t neg = (x < 0);
+    int32_t ax = neg ? -x : x;
+    int32_t x2, x3, c;
+    if (ax > 32767) ax = 32767;
+    x2 = (ax * ax) >> 15;
+    x3 = (x2 * ax) >> 15;
+    c = ((ax - (x3 / 3)) * 3) >> 1;
+    if (c > 32767) c = 32767;
+    return neg ? -c : c;
 }
 
 static int32_t sn(uint32_t ph)
@@ -446,6 +448,8 @@ typedef struct {
     uint32_t breath_pos; /* samples into current breath */
     uint32_t breath_len; /* total breath length in samples */
     int32_t lp_l, lp_r;
+    /* Dual-formant vowel filter state (Voices mode) */
+    int32_t f1_l, f1_r, f2_l, f2_r;
 } pad_v_t;
 static pad_v_t pads[SS_NPAD];
 
@@ -474,7 +478,7 @@ static uint32_t drum_pat[SS_NDRUM];
 static uint8_t drum_pos[SS_NDRUM];
 static int32_t kick_env = 0, kick_ph = 0, kick_inc = 0;
 static int32_t ch_env = 0, oh_env = 0;
-static int32_t hat_hp = 0, hat_prev = 0;
+static int32_t hat_hp = 0, hat_prev = 0, hat_lp = 0;
 
 /* Harmony & clocks */
 static int chord_deg = 0;
@@ -488,10 +492,16 @@ static uint32_t arc_ph = 0;
 /* Space buffers (integer Q15, sized conservatively for SubCore RAM budget) */
 #define ECHO_LEN   7056u   /* ~160 ms Echoplex slap */
 #define LOOP_LEN_S 22050u  /* ~500 ms stereo-spread long tape loop */
+#define AP1_LEN    142u    /* input all-pass diffuser 1 */
+#define AP2_LEN    211u    /* input all-pass diffuser 2 */
 #define REV_A      1327u
 #define REV_B      1789u
 #define REV_C      2293u
 #define REV_D      2719u
+
+static int16_t ap1_buf[AP1_LEN], ap2_buf[AP2_LEN];
+static uint32_t ap1_p = 0, ap2_p = 0;
+static uint32_t rev_lfo_ph = 0;
 
 static int16_t echo_buf[ECHO_LEN];
 static uint32_t echo_pos = 0;
@@ -688,7 +698,16 @@ static void app_audio(int32_t *out, uint32_t n)
     int32_t rev_fb = 16000 + (e_par[P_SIZE] * 145);
     int32_t bright = 1024 + (e_par[P_BRIGHT] * 120);
     uint32_t step_len = (uint32_t)((SS_SR * 15u) / (uint32_t)(e_par[P_TEMPO] > 0 ? e_par[P_TEMPO] : 72));
+    uint32_t swing_add = (step_len * (uint32_t)e_par[P_SWING]) / 300u;
+    int32_t hat_cut = 3000 + (e_par[P_HATS] * 260);
     int32_t glide_shift = 12 - (e_par[P_GLIDE] / 12);
+    uint32_t etime_idx = (uint32_t)((e_par[P_ETIME] >= 0 && e_par[P_ETIME] < 6) ? e_par[P_ETIME] : 3);
+    uint32_t echo_span = (step_len * ETIME_Q16_BEATS[etime_idx]);
+    uint32_t tape_span;
+    if (echo_span < 1024u) echo_span = 1024u;
+    if (echo_span > ECHO_LEN) echo_span = ECHO_LEN;
+    tape_span = echo_span * 3u;
+    if (tape_span > LOOP_LEN_S) tape_span = LOOP_LEN_S;
     if (glide_shift < 4) glide_shift = 4;
 
     if (e_cmd_regrow) { e_cmd_regrow = 0; engine_regrow(); }
@@ -701,23 +720,29 @@ static void app_audio(int32_t *out, uint32_t n)
         int32_t L = 0, R = 0;
         int32_t bells_sum = 0;
 
-        /* Slow ARC tide */
+        /* Slow ARC tide + gentle reverb tank modulation LFO */
         arc_ph += 22u;
         ui_arc = (int8_t)(sn(arc_ph) >> 8);
+        rev_lfo_ph += 97u;
 
-        /* Transport step clock */
+        /* Transport step clock (with P_SWING on off-sixteenths) */
         if (e_playing) {
+            uint32_t cur_step = (sixteenth_count & 1u) ? (step_len + swing_add) : step_len;
             step_acc++;
-            if (step_acc >= step_len) {
+            if (step_acc >= cur_step) {
                 step_acc = 0;
                 on_sixteenth();
             }
         }
 
-        /* ---- PAD (4 breathing voices + SubSpace stereo orbital chorus) ---- */
+        /* ---- PAD (4 breathing voices + Voices dual-formant + stereo orbital chorus) ---- */
         if (e_playing && pad_g > 0) {
             int32_t pl = 0, pr = 0;
-            for (v = 0; v < SS_NPAD; v++) {
+            int32_t f1_k = 1800 + ((e_par[P_BRIGHT] * 24) + (ui_arc * 6));
+            int32_t f2_k = 6400 + ((e_par[P_BRIGHT] * 48) - (ui_arc * 10));
+            if (f1_k < 800) f1_k = 800;
+            if (f2_k < 2400) f2_k = 2400;
+            for (v = 0; v < (uint32_t)SS_NPAD; v++) {
                 pad_v_t *p = &pads[v];
                 uint32_t detune = 1200u + (v * 350u); /* anti-phase orbital width */
                 int32_t s_l, s_r, env;
@@ -739,9 +764,21 @@ static void app_audio(int32_t *out, uint32_t n)
 
                 p->ph_l += p->inc + detune;
                 p->ph_r += p->inc - detune;
-                p->mph += (e_par[P_PADTONE] == 1) ? (p->inc * 3u) : (p->inc * 2u);
-                {
-                    int32_t mod = (sn(p->mph) * (e_par[P_PADTONE] == 1 ? 6500 : 2800)) >> 15;
+                if (e_par[P_PADTONE] == 1) {
+                    /* Voices mode: saw excitation through two vowel formant resonators */
+                    int32_t saw_l = (int32_t)(p->ph_l >> 17) - 16384;
+                    int32_t saw_r = (int32_t)(p->ph_r >> 17) - 16384;
+                    p->f1_l += ((saw_l - p->f1_l) * f1_k) >> 15;
+                    p->f1_r += ((saw_r - p->f1_r) * f1_k) >> 15;
+                    p->f2_l += ((saw_l - p->f1_l - p->f2_l) * f2_k) >> 15;
+                    p->f2_r += ((saw_r - p->f1_r - p->f2_r) * f2_k) >> 15;
+                    s_l = (p->f1_l + (p->f2_l >> 1));
+                    s_r = (p->f1_r + (p->f2_r >> 1));
+                } else {
+                    /* Rhodes mode: warm 2-op FM blooming brighter with swell */
+                    int32_t mod;
+                    p->mph += p->inc * 2u;
+                    mod = (sn(p->mph) * 2800) >> 15;
                     s_l = sn(p->ph_l + (uint32_t)(mod << 14));
                     s_r = sn(p->ph_r - (uint32_t)(mod << 14));
                 }
@@ -757,8 +794,6 @@ static void app_audio(int32_t *out, uint32_t n)
         /* ---- BASS (sine + sub, gliding) ---- */
         if (e_playing && bass_g > 0) {
             int32_t bs;
-            int32_t diff = (int32_t)(bass_target_inc - bass_ph) * 0; /* keep compiler clean */
-            (void)diff;
             if (bass_inc < bass_target_inc) bass_inc += ((bass_target_inc - bass_inc) >> glide_shift) + 1u;
             else if (bass_inc > bass_target_inc) bass_inc -= ((bass_inc - bass_target_inc) >> glide_shift) + 1u;
             bass_ph += bass_inc;
@@ -792,7 +827,7 @@ static void app_audio(int32_t *out, uint32_t n)
             }
         }
 
-        /* ---- PULSE (thump + hats) ---- */
+        /* ---- PULSE (thump + P_HATS-filtered hats) ---- */
         if (kick_env > 12) {
             int32_t ks;
             kick_ph += kick_inc;
@@ -808,21 +843,22 @@ static void app_audio(int32_t *out, uint32_t n)
             int32_t hp = nz - hat_prev;
             hat_prev = nz;
             hat_hp = (hat_hp + hp) >> 1;
+            hat_lp += ((hat_hp - hat_lp) * hat_cut) >> 15;
             if (ch_env > 12) {
-                int32_t h = m15(m15(hat_hp, ch_env), pulse_g);
+                int32_t h = m15(m15(hat_lp, ch_env), pulse_g);
                 L += h >> 1;
                 R += (h * 3) >> 2;
                 ch_env -= (ch_env >> 6) + 4;
             }
             if (oh_env > 12) {
-                int32_t h = m15(m15(hat_hp, oh_env), pulse_g);
+                int32_t h = m15(m15(hat_lp, oh_env), pulse_g);
                 L += (h * 3) >> 2;
                 R += h >> 1;
                 oh_env -= (oh_env >> 8) + 2;
             }
         }
 
-        /* ---- ECHO (warm soft-clip tape saturation — SubSpace update) ---- */
+        /* ---- ECHO (tempo-synced P_ETIME + warm soft-clip tape saturation) ---- */
         {
             int32_t dry = (L + R) >> 1;
             int32_t er = echo_buf[echo_pos];
@@ -834,35 +870,53 @@ static void app_audio(int32_t *out, uint32_t n)
             echo_buf[echo_pos] = (int16_t)sat16(ew);
             tape_buf[tape_pos] = (int16_t)sat16(soft_tape((dry >> 1) + m15(tape_lp, 20000)));
             echo_pos++;
-            if (echo_pos >= ECHO_LEN) echo_pos = 0;
+            if (echo_pos >= echo_span) echo_pos = 0;
             tape_pos++;
-            if (tape_pos >= LOOP_LEN_S) tape_pos = 0;
+            if (tape_pos >= tape_span) tape_pos = 0;
             L += m15(echo_lp, echo_amt);
             R += m15(tape_lp, echo_amt);
         }
 
-        /* ---- REVERB + SUBSPACE SHIMMER TAIL ---- */
+        /* ---- REVERB (input all-pass diffusers + modulated tank + SubSpace shimmer) ---- */
         {
             int32_t rin = ((L + R) >> 1);
-            int32_t da = rev_a[ra_p], db = rev_b[rb_p], dc = rev_c[rc_p], dd = rev_d[rd_p];
-            int32_t shim = 0;
-            if (shim_env > 64) {
-                shim_ph += (note_inc(72 + e_par[P_ROOT]) * 3u) >> 1; /* gentle fifth air */
-                shim = m15(sn(shim_ph), shim_env >> 2);
-                if ((i & 15u) == 0u) shim_env -= (shim_env >> 10) + 1;
+            /* Two cascaded input all-pass diffusers (Dattorro plate topology) */
+            int32_t a1d = ap1_buf[ap1_p];
+            int32_t a1x = rin + m15(a1d, 20480);
+            int32_t a1y = a1d - m15(a1x, 20480);
+            int32_t a2d, a2x, a2y;
+            ap1_buf[ap1_p] = (int16_t)sat16(a1x);
+            ap1_p++; if (ap1_p >= AP1_LEN) ap1_p = 0;
+            a2d = ap2_buf[ap2_p];
+            a2x = a1y + m15(a2d, 19660);
+            a2y = a2d - m15(a2x, 19660);
+            ap2_buf[ap2_p] = (int16_t)sat16(a2x);
+            ap2_p++; if (ap2_p >= AP2_LEN) ap2_p = 0;
+
+            /* Gentle LFO modulation offset (±8 samples) on tank A read */
+            {
+                int32_t mod_off = sn(rev_lfo_ph) >> 12;
+                uint32_t ra_rd = (uint32_t)(((int32_t)ra_p + mod_off + (int32_t)REV_A) % (int32_t)REV_A);
+                int32_t da = rev_a[ra_rd], db = rev_b[rb_p], dc = rev_c[rc_p], dd = rev_d[rd_p];
+                int32_t shim = 0;
+                if (shim_env > 64) {
+                    shim_ph += (note_inc(72 + e_par[P_ROOT]) * 3u) >> 1; /* gentle fifth air */
+                    shim = m15(sn(shim_ph), shim_env >> 2);
+                    if ((i & 15u) == 0u) shim_env -= (shim_env >> 10) + 1;
+                }
+                rev_lp_l += ((da + dc - rev_lp_l) * 10000) >> 15;
+                rev_lp_r += ((db + dd - rev_lp_r) * 10000) >> 15;
+                rev_a[ra_p] = (int16_t)sat16(a2y + shim + m15(rev_lp_r, rev_fb));
+                rev_b[rb_p] = (int16_t)sat16(a2y - m15(rev_lp_l, rev_fb));
+                rev_c[rc_p] = (int16_t)sat16(m15(da, 18000) + m15(dc, rev_fb >> 1));
+                rev_d[rd_p] = (int16_t)sat16(m15(db, 18000) + m15(dd, rev_fb >> 1));
+                ra_p = (ra_p + 1u) % REV_A;
+                rb_p = (rb_p + 1u) % REV_B;
+                rc_p = (rc_p + 1u) % REV_C;
+                rd_p = (rd_p + 1u) % REV_D;
+                L += m15(rev_lp_l + (bells_sum >> 2), rev_amt);
+                R += m15(rev_lp_r + (bells_sum >> 2), rev_amt);
             }
-            rev_lp_l += ((da + dc - rev_lp_l) * 10000) >> 15;
-            rev_lp_r += ((db + dd - rev_lp_r) * 10000) >> 15;
-            rev_a[ra_p] = (int16_t)sat16(rin + shim + m15(rev_lp_r, rev_fb));
-            rev_b[rb_p] = (int16_t)sat16(rin - m15(rev_lp_l, rev_fb));
-            rev_c[rc_p] = (int16_t)sat16(m15(da, 18000) + m15(dc, rev_fb >> 1));
-            rev_d[rd_p] = (int16_t)sat16(m15(db, 18000) + m15(dd, rev_fb >> 1));
-            ra_p = (ra_p + 1u) % REV_A;
-            rb_p = (rb_p + 1u) % REV_B;
-            rc_p = (rc_p + 1u) % REV_C;
-            rd_p = (rd_p + 1u) % REV_D;
-            L += m15(rev_lp_l + (bells_sum >> 2), rev_amt);
-            R += m15(rev_lp_r + (bells_sum >> 2), rev_amt);
         }
 
         out[i * 2u]      = sat16(L) << 8;
@@ -916,6 +970,10 @@ static uint32_t ui_save_down_ms = 0;
 static uint8_t ui_reset_done = 0;
 static uint32_t ui_msg_until = 0;
 static char ui_msg[24] = "";
+static uint8_t ui_inited = 0;
+static uint32_t ui_sig_hdr = 0xFFFFFFFFu;
+static uint32_t ui_sig_mid = 0xFFFFFFFFu;
+static uint32_t ui_sig_knobs = 0xFFFFFFFFu;
 
 static void ui_flash_msg(const char *s)
 {
@@ -923,6 +981,22 @@ static void ui_flash_msg(const char *s)
     while (s[i] && i < 23) { ui_msg[i] = s[i]; i++; }
     ui_msg[i] = 0;
     ui_msg_until = fm1_ms + 1400u;
+    ui_sig_mid = 0xFFFFFFFFu;
+}
+
+static uint32_t ui_hash_knobs(void)
+{
+    uint32_t h = 2166136261u;
+    int i;
+    int active = (ui_touched >= 0 && (int32_t)(ui_touch_until - fm1_ms) > 0) ? ui_touched : -1;
+    h = (h ^ (uint32_t)ui_view) * 16777619u;
+    h = (h ^ (uint32_t)(active + 1)) * 16777619u;
+    for (i = 0; i < 4; i++) {
+        int p = VIEW_KNOB[ui_view][i];
+        int val = (p == K_LEDS) ? proj.leds : proj.par[p];
+        h = (h ^ (uint32_t)(val + 128)) * 16777619u;
+    }
+    return h;
 }
 
 static void ui_draw(void)
@@ -931,25 +1005,38 @@ static void ui_draw(void)
     int pcs[SS_NPAD];
     int i, l, d;
     uint16_t acc = e_frozen ? K_FROST : K_ACC;
+    uint8_t show_msg = (ui_msg[0] && (int32_t)(ui_msg_until - fm1_ms) > 0) ? 1u : 0u;
+    uint32_t sig_hdr, sig_mid, sig_knobs;
 
-    /* Void backdrop */
-    lcd_fill(0, 0, 240, 240, K_BG);
+    if (!ui_inited) {
+        /* Paint the deep-space backdrop once at boot (avoids 115 KB SPI1 clears) */
+        lcd_fill(0, 0, 240, 240, K_BG);
+        lcd_fill(6, 40, 228, 118, K_PANEL);
+        lcd_fill(6, 40, 228, 1, K_LINE);
+        lcd_fill(6, 157, 228, 1, K_LINE);
+        ui_inited = 1;
+        ui_sig_hdr = 0xFFFFFFFFu;
+        ui_sig_mid = 0xFFFFFFFFu;
+        ui_sig_knobs = 0xFFFFFFFFu;
+    }
 
-    /* Top header strip: piece, chord, status */
-    lcd_fill(0, 0, 240, 32, K_PANEL);
-    lcd_fill(0, 32, 240, 2, acc);
-    draw_text_box(6, 8, 128, &FONT_S, PIECES[proj.piece].name, K_TEXT, 0);
-    for (i = 0; i < (int)ui_chord_n; i++) pcs[i] = ui_chord_pcs[i];
-    ss_chord_name(pcs, ui_chord_n, buf);
-    draw_text_box(134, 8, 52, &FONT_S, buf, K_PAD, 1);
-    draw_text_box(188, 8, 46, &FONT_S, e_frozen ? "ICE" : (e_playing ? "RUN" : "RST"), e_frozen ? K_FROST : K_PULSE, 2);
+    sig_hdr = ((uint32_t)proj.piece << 16)
+            | ((uint32_t)ui_chord_pcs[0] << 8)
+            | ((uint32_t)ui_chord_n << 4)
+            | ((uint32_t)e_frozen << 1)
+            | (uint32_t)e_playing;
+    if (sig_hdr != ui_sig_hdr) {
+        ui_sig_hdr = sig_hdr;
+        lcd_fill(0, 0, 240, 32, K_PANEL);
+        lcd_fill(0, 32, 240, 2, acc);
+        draw_text_box(6, 8, 128, &FONT_S, PIECES[proj.piece].name, K_TEXT, 0);
+        for (i = 0; i < (int)ui_chord_n; i++) pcs[i] = ui_chord_pcs[i];
+        ss_chord_name(pcs, ui_chord_n, buf);
+        draw_text_box(134, 8, 52, &FONT_S, buf, K_PAD, 1);
+        draw_text_box(188, 8, 46, &FONT_S, e_frozen ? "ICE" : (e_playing ? "RUN" : "RST"), e_frozen ? K_FROST : K_PULSE, 2);
+    }
 
-    /* Middle constellation card */
-    lcd_fill(6, 40, 228, 118, K_PANEL);
-    lcd_fill(6, 40, 228, 1, K_LINE);
-    lcd_fill(6, 157, 228, 1, K_LINE);
-
-    /* 4 breathing pad bars (magenta nebula) */
+    /* Constellation card telemetry (bounded sub-rect updates, no full clear) */
     for (i = 0; i < (int)SS_NPAD; i++) {
         int bx = 14 + i * 16;
         int h = 6 + ((ui_pad_amp[i] * 38) >> 8);
@@ -957,7 +1044,6 @@ static void ui_draw(void)
         lcd_fill(bx, 94 - h, 10, h, K_PAD);
     }
 
-    /* 4 bell tape loops (cyan constellation strips) */
     for (l = 0; l < (int)SS_NLOOP; l++) {
         int ly = 50 + l * 12;
         int len = LOOP_LEN[l];
@@ -971,7 +1057,6 @@ static void ui_draw(void)
         }
     }
 
-    /* 3 Euclidean pulse rows (teal-jade) */
     for (d = 0; d < (int)SS_NDRUM; d++) {
         int dy = 108 + d * 11;
         int n = DRUM_N[d];
@@ -983,7 +1068,6 @@ static void ui_draw(void)
         }
     }
 
-    /* ARC tide indicator bar (amber bass core) */
     {
         int aw = 106 + ui_arc;
         if (aw < 8) aw = 8;
@@ -992,25 +1076,56 @@ static void ui_draw(void)
         lcd_fill(14, 145, aw, 5, K_BASS);
     }
 
-    /* Active page label + toast message */
-    if (ui_msg[0] && (int32_t)(ui_msg_until - fm1_ms) > 0) {
-        draw_text_box(8, 163, 224, &FONT_S, ui_msg, K_ACC, 1);
-    } else {
-        draw_text_box(8, 163, 100, &FONT_S, VIEW_NAME[ui_view], acc, 0);
-        draw_text_box(112, 163, 120, &FONT_S, MODE_NAME[proj.par[P_MODE]], K_DIM, 2);
+    sig_mid = ((uint32_t)ui_view << 16)
+            | ((uint32_t)proj.par[P_MODE] << 8)
+            | ((uint32_t)e_frozen << 1)
+            | (uint32_t)show_msg;
+    if (sig_mid != ui_sig_mid) {
+        ui_sig_mid = sig_mid;
+        lcd_fill(0, 160, 240, 22, K_BG);
+        if (show_msg) {
+            draw_text_box(8, 163, 224, &FONT_S, ui_msg, K_ACC, 1);
+        } else {
+            draw_text_box(8, 163, 100, &FONT_S, VIEW_NAME[ui_view], acc, 0);
+            draw_text_box(112, 163, 120, &FONT_S, MODE_NAME[proj.par[P_MODE]], K_DIM, 2);
+        }
     }
 
-    /* Bottom 4-knob strip */
-    for (i = 0; i < 4; i++) {
-        int kx = 6 + i * 57;
-        int p = VIEW_KNOB[ui_view][i];
-        int val = (p == K_LEDS) ? proj.leds : proj.par[p];
-        uint16_t border = (ui_touched == i && (int32_t)(ui_touch_until - fm1_ms) > 0) ? K_ACC : K_LINE;
-        lcd_fill(kx, 184, 54, 48, K_PANEL2);
-        lcd_fill(kx, 184, 54, 2, border);
-        draw_text_box(kx + 2, 189, 50, &FONT_S, KNOB_LABEL[ui_view][i], K_DIM, 1);
-        fmt_param(p, val, buf);
-        draw_text_box(kx + 2, 209, 50, &FONT_S, buf, K_TEXT, 1);
+    sig_knobs = ui_hash_knobs();
+    if (sig_knobs != ui_sig_knobs) {
+        ui_sig_knobs = sig_knobs;
+        for (i = 0; i < 4; i++) {
+            int kx = 6 + i * 57;
+            int p = VIEW_KNOB[ui_view][i];
+            int val = (p == K_LEDS) ? proj.leds : proj.par[p];
+            uint16_t border = (ui_touched == i && (int32_t)(ui_touch_until - fm1_ms) > 0) ? K_ACC : K_LINE;
+            lcd_fill(kx, 184, 54, 48, K_PANEL2);
+            lcd_fill(kx, 184, 54, 2, border);
+            draw_text_box(kx + 2, 189, 50, &FONT_S, KNOB_LABEL[ui_view][i], K_DIM, 1);
+            fmt_param(p, val, buf);
+            draw_text_box(kx + 2, 209, 50, &FONT_S, buf, K_TEXT, 1);
+        }
+    }
+}
+
+static void ui_update_leds(void)
+{
+    static const uint8_t page_btn[SS_NVIEWS] = {
+        BTN_HOME, BTN_ENV, BTN_ARP, BTN_LFO, BTN_SEQ, BTN_FX, BTN_GLO
+    };
+    int i;
+    int all_on = (proj.leds == 1);
+    int keys_on = (proj.leds != 0);
+
+    fm1_led_key(BTN_PLAY, all_on && e_playing);
+    fm1_led_key(BTN_REC, all_on && e_frozen);
+    for (i = 0; i < (int)SS_NVIEWS; i++) {
+        if (page_btn[i] == BTN_ARP) continue;
+        fm1_led_key(page_btn[i], all_on && (ui_view == (uint8_t)i));
+    }
+    for (i = 0; i < 12; i++) {
+        int in_pool = (proj.pool & (1u << i)) != 0u;
+        fm1_led_key(KEY_LED(i), keys_on && in_pool);
     }
 }
 
@@ -1148,9 +1263,8 @@ static void app_main(void)
             }
         }
 
-        /* LEDs */
-        fm1_led_key(BTN_PLAY, e_playing);
-        fm1_led_key(BTN_REC, e_frozen);
+        /* LEDs (honors proj.leds: 0=OFF, 1=ALL, 2=KEYS) */
+        ui_update_leds();
 
         /* Refresh screen at ~20 Hz */
         if ((int32_t)(fm1_ms - next_draw) >= 0) {
