@@ -63,7 +63,7 @@ static void app_idle(void) {}
 #define SS_KNB_H        76
 
 #define SS_PROJ_MAGIC   0x53535043u  /* "SSPC" */
-#define SS_PROJ_FORMAT  1u
+#define SS_PROJ_FORMAT  2u
 
 enum {
     MODE_IONIAN, MODE_DORIAN, MODE_PHRYGIAN, MODE_LYDIAN,
@@ -481,6 +481,9 @@ static void ss_chord_name(const int *pcs, int n, char *buf)
 typedef struct {
     int16_t par[P_NPARAMS];
     uint16_t pool;
+    int8_t rec_note[32][2];
+    uint8_t rec_active;
+    uint8_t rsv;
 } ss_slot_t;
 
 typedef struct {
@@ -495,31 +498,48 @@ typedef struct {
 } ss_proj_t;
 
 static ss_proj_t proj;
+static int8_t rec_note[32][2];
+static volatile uint8_t e_rec;
+static volatile uint8_t e_rec_clear;
 
 static int is_global_par(int p) { return (p == P_TUNE || p == P_MIDI); }
 
 static void piece_recipe(int i, ss_slot_t *s)
 {
-    int p;
+    int p, q;
     if (i < 0 || i >= (int)SS_NPIECES) i = 0;
     for (p = 0; p < P_NPARAMS; p++) s->par[p] = PIECES[i].v[p];
     s->pool = MODE_POOL[PIECES[i].v[P_MODE]];
+    for (q = 0; q < 32; q++) s->rec_note[q][0] = s->rec_note[q][1] = 0;
+    s->rec_active = 0;
+    s->rsv = 0;
 }
 
 static void proj_take(const ss_slot_t *s)
 {
-    int p;
+    int p, q;
     for (p = 0; p < P_NPARAMS; p++) {
         if (!is_global_par(p)) proj.par[p] = s->par[p];
     }
     proj.pool = s->pool | 1u;
+    for (q = 0; q < 32; q++) {
+        rec_note[q][0] = s->rec_note[q][0];
+        rec_note[q][1] = s->rec_note[q][1];
+    }
+    e_rec_clear = 0;
+    e_rec = s->rec_active ? 2u : 0u;
 }
 
 static void proj_keep(void)
 {
-    int p;
+    int p, q;
     for (p = 0; p < P_NPARAMS; p++) proj.slot[proj.piece].par[p] = proj.par[p];
     proj.slot[proj.piece].pool = proj.pool | 1u;
+    for (q = 0; q < 32; q++) {
+        proj.slot[proj.piece].rec_note[q][0] = rec_note[q][0];
+        proj.slot[proj.piece].rec_note[q][1] = rec_note[q][1];
+    }
+    proj.slot[proj.piece].rec_active = (e_rec != 0u) ? 1u : 0u;
 }
 
 static void proj_defaults(void)
@@ -551,6 +571,7 @@ static void proj_load(void)
 {
     int r = settings_load(&proj, sizeof(proj));
     if (r != 0 || !proj_valid()) proj_defaults();
+    else proj_take(&proj.slot[proj.piece]);
 }
 
 static void proj_save(void)
@@ -578,9 +599,7 @@ static volatile uint8_t e_cmd_regrow = 0;
 #define REC_LOOP 2u             /* replaying the phrase every 2 bars */
 static volatile uint8_t ev_note[SS_NEV];
 static volatile uint8_t ev_head = 0, ev_tail = 0;
-static volatile uint8_t e_rec = 0;
-static volatile uint8_t e_rec_clear = 0;
-static int8_t rec_note[SS_RECN][2];
+static volatile uint8_t ui_rec_step = 0;
 
 /* Shadow copies inside ISR so changes trigger smooth handoffs/rebuilds */
 static int16_t s_par[P_NPARAMS];
@@ -761,6 +780,11 @@ static uint32_t fx_par = 0;
 static uint32_t shim_ph = 0;
 static uint32_t shim_inc = 0;
 static int32_t shim_env = 0;
+#define SHIM_LEN 4096u
+static SS_POOL int16_t shim_buf[SHIM_LEN];
+static uint32_t shim_wr = 0;
+static uint32_t shim_rd = 0;
+static volatile uint8_t ui_shim_level = 0;
 
 SS_INLINE int32_t dl_tap(const dl_t *d, int k)
 {
@@ -824,6 +848,10 @@ static void plate_init(void)
     pl_lfo_ph = 0;
     shim_ph = 0;
     shim_env = 0;
+    for (i = 0; i < (int)SHIM_LEN; i++) shim_buf[i] = 0;
+    shim_wr = 0;
+    shim_rd = 0;
+    ui_shim_level = 0;
 }
 
 SS_INLINE void plate_step(int32_t in_q15, int32_t mod_s_q8, int32_t mod_c_q8, int32_t *ol_q15, int32_t *or_q15)
@@ -1239,6 +1267,7 @@ static void bell_voice(uint32_t l, int midi, int vel_q15, int32_t wait)
     idx_t_q12 = 98 + ((bt2_q15 * 4236) >> 15);
     idx_t_q12 = (idx_t_q12 * LOOP_IDX_Q8[l]) >> 8;
     idx_t_q12 = (idx_t_q12 * (19661 + m15(13106, vel_q15))) >> 15;
+    idx_t_q12 = (idx_t_q12 * (32768 + m15_32(8192, arcm_q15))) >> 15;
     v->idx_q12 = idx_t_q12;
     idec_ms = 350 + ((2600 * btone_q15) >> 15);
     v->idec_rate_q30 = q30_decay_rate((uint32_t)idec_ms);
@@ -1461,6 +1490,7 @@ static void on_sixteenth(void)
     uint32_t l, d;
     int32_t pa_q15 = clamp_i32(32768 + ((42598 * arcm_q15) >> 15), 9830, 37683); /* 0.3..1.15 */
 
+    ui_rec_step = (uint8_t)(sixteenth_count & (SS_RECN - 1u));
     if (e_rec == REC_LOOP) {
         uint32_t s = sixteenth_count & (SS_RECN - 1u), q;
         for (q = 0; q < 2u; q++) {
@@ -1710,6 +1740,7 @@ static void render_pad_block(uint32_t n)
         }
         idx_q15 = m15_32(1311 + m15_32(3277, bright_q15) + m15_32(3277, br_q15),
                          32768 + m15_32(13107, arcm_q15)); /* Rhodes bloom */
+        idx_q15 = clamp_i32(idx_q15 + m15_32(m15_32(1400, motion_q15), s_mod[i].v), 400, 16384);
 
         pn = clamp_i32(v->pan_q15 + m15_32(m15_32(11469, motion_q15), s_mod[(i + 3u) % SS_NMOD_PAD].v), -32767, 32767);
         pan_ph = (uint32_t)((pn + 32768) << 14);
@@ -2022,7 +2053,7 @@ static void live_drain(void)
         int m = ev_note[ev_tail];
         ev_tail = (uint8_t)((ev_tail + 1u) & (SS_NEV - 1u));
         bell_voice((uint32_t)m & 3u, m, 24000, 0);
-        if (e_rec == REC_ARM) {
+        if (e_rec == REC_ARM || e_rec == REC_LOOP) {
             uint32_t s = (sixteenth_count + ((step_acc * 2u >= step_len) ? 1u : 0u)) & (SS_RECN - 1u);
             if (rec_note[s][0] <= 0) rec_note[s][0] = (int8_t)m;
             else if (rec_note[s][1] <= 0 && rec_note[s][0] != m) rec_note[s][1] = (int8_t)m;
@@ -2071,19 +2102,34 @@ static void app_audio(int32_t *out, uint32_t n)
             int32_t wetl, wetr, l, r;
             int32_t es = esend[j], rs = rsend[j];
             if ((fx_par++ & 1u) == 0u) {
-                int32_t el, er, xl, xr, wl, wr, rin_pre, rin, shim = 0;
+                int32_t el, er, xl, xr, wl, wr, rin_pre, rin, shim = 0, oct_shim;
                 int32_t es_avg = (es + fx_es_prev) >> 1;
                 int32_t rs_avg = (rs + fx_rs_prev) >> 1;
+                uint32_t d_shim = (shim_rd - shim_wr) & (SHIM_LEN - 1u);
+                int32_t tri = (d_shim < (SHIM_LEN >> 1)) ? (int32_t)d_shim : (int32_t)(SHIM_LEN - d_shim);
+                int32_t w1 = tri << 4;
+                int32_t s1 = shim_buf[shim_rd & (SHIM_LEN - 1u)];
+                int32_t s2 = shim_buf[(shim_rd + (SHIM_LEN >> 1)) & (SHIM_LEN - 1u)];
+                int32_t shim_g = e_frozen ? 7200 : m15_32(rev_send_q15, 4915 + m15_32(4915, arcm_q15));
+                oct_shim = ((s1 * w1) + (s2 * (32768 - w1))) >> 15;
                 echoes_step_half(((es_avg >> 1) * eg_q15) >> 14, &el, &er, &xl, &xr);
                 if (shim_env > 16 && !e_frozen) {
                     shim_ph += shim_inc << 1;
                     shim = m15_32(sn(shim_ph), shim_env >> 3);
                     shim_env -= (shim_env >> 9) + 2;
                 }
+                shim += m15_32(oct_shim, shim_g);
                 rin_pre = (((rs_avg >> 1) * rg_q15) >> 14) +
                           ((((el + er + xl + xr) >> 2) * er_mix_q15) >> 13) + shim;
                 rin = ((rin_pre >> 1) * 26214) >> 14;
                 plate_step(rin, mod_s_q8, mod_c_q8, &wl, &wr);
+                shim_buf[shim_wr] = (int16_t)sat16((wl + wr) >> 1);
+                shim_wr = (shim_wr + 1u) & (SHIM_LEN - 1u);
+                shim_rd = (shim_rd + 2u) & (SHIM_LEN - 1u);
+                {
+                    int32_t sa = (oct_shim < 0) ? -oct_shim : oct_shim;
+                    ui_shim_level = (uint8_t)clamp_i32(sa >> 7, 0, 255);
+                }
                 fx_pl = fx_cl;
                 fx_pr = fx_cr;
                 fx_cl = (el - (el >> 2)) + m15_32(xl, 9830) + wl + m15_32(wl, 9830);
@@ -2452,23 +2498,36 @@ static uint32_t ui_sig_main = 0;
 static uint32_t ui_frame = 0;
 static uint16_t sky_lut[54];
 static uint16_t water_lut[82];
-static int8_t grad_lut_frozen = -1;
+static int16_t grad_lut_key = -1;
 
-static void ui_update_grad_luts(int frozen)
+static void ui_update_grad_luts(int frozen, int piece)
 {
+    static const uint16_t PIECE_SKY[8][3] = {
+        { RGB(6, 6, 24),  RGB(24, 14, 58), RGB(68, 22, 78) }, /* Garden: twilight violet */
+        { RGB(8, 8, 28),  RGB(28, 18, 64), RGB(82, 34, 62) }, /* Departures: dusk rose */
+        { RGB(8, 6, 26),  RGB(36, 12, 56), RGB(86, 20, 82) }, /* Voices: aurora magenta */
+        { RGB(10, 8, 22), RGB(34, 20, 52), RGB(92, 42, 48) }, /* Afternoon: warm sunset */
+        { RGB(4, 6, 20),  RGB(12, 16, 48), RGB(30, 32, 80) }, /* Night Bus: midnight indigo */
+        { RGB(4, 10, 26), RGB(12, 28, 56), RGB(26, 64, 78) }, /* Shoreline: coastal teal */
+        { RGB(6, 10, 28), RGB(18, 26, 64), RGB(44, 58, 98) }, /* Glass: crystal blue */
+        { RGB(4, 8, 22),  RGB(10, 24, 50), RGB(20, 56, 72) }  /* Tides: deep ocean */
+    };
     int32_t y, hy = 54;
-    uint16_t sky_a = frozen ? RGB(4, 12, 30) : K_SKY_TOP;
-    uint16_t sky_b = frozen ? RGB(10, 32, 62) : K_SKY_MID;
-    uint16_t sky_c = frozen ? RGB(22, 62, 98) : K_SKY_LOW;
-    if (grad_lut_frozen == (int8_t)frozen) return;
-    grad_lut_frozen = (int8_t)frozen;
+    int p = piece & 7;
+    int16_t key = (int16_t)((frozen ? 16 : 0) | p);
+    uint16_t sky_a = frozen ? RGB(4, 12, 30)  : PIECE_SKY[p][0];
+    uint16_t sky_b = frozen ? RGB(10, 32, 62) : PIECE_SKY[p][1];
+    uint16_t sky_c = frozen ? RGB(22, 62, 98) : PIECE_SKY[p][2];
+    if (grad_lut_key == key) return;
+    grad_lut_key = key;
     for (y = 0; y < hy; y++) {
         sky_lut[y] = (y < 28)
             ? ss_mix(sky_a, sky_b, (y * 16) / 28)
             : ss_mix(sky_b, sky_c, ((y - 28) * 16) / (hy - 28));
     }
     for (y = 0; y < 82; y++) {
-        water_lut[y] = ss_mix(K_WATER_TOP, K_WATER_BOT, (y * 16) / 82);
+        water_lut[y] = ss_mix(frozen ? RGB(8, 20, 48) : K_WATER_TOP,
+                              frozen ? RGB(12, 34, 62) : K_WATER_BOT, (y * 16) / 82);
     }
 }
 
@@ -2728,7 +2787,7 @@ static void draw_main_garden(void)
     uint32_t abs_pool = ((uint32_t)(proj.pool | 1u) << (proj.par[P_ROOT] % 12));
     uint32_t chord_mask = 0;
 
-    ui_update_grad_luts(e_frozen);
+    ui_update_grad_luts(e_frozen, proj.piece);
     abs_pool = (abs_pool | (abs_pool >> 12)) & 0xFFFu;
     for (i = 0; i < (int)ui_chord_n; i++) chord_mask |= (1u << (ui_chord_pcs[i] % 12));
 
@@ -3088,6 +3147,25 @@ static void draw_main_bells(void)
     ss_micro_text_c(201, 78, "OCTAVE", K_DIM);
     fmt_param(P_BOCT, proj.par[P_BOCT], octbuf);
     ss_cv_text_c(201, 90, &FONT_S, octbuf, K_TEXT);
+
+    /* 32-step phrase recorder strip */
+    {
+        int32_t s, any = (e_rec != REC_OFF);
+        for (s = 0; s < 32 && !any; s++) {
+            if (rec_note[s][0] > 0 || rec_note[s][1] > 0) any = 1;
+        }
+        if (any) {
+            int32_t gx = 16;
+            for (s = 0; s < 32; s++) {
+                int32_t x = gx + s * 6;
+                int has = (rec_note[s][0] > 0 || rec_note[s][1] > 0);
+                int cur = (e_playing && (int32_t)ui_rec_step == s);
+                uint16_t c = cur ? (e_rec == REC_ARM ? K_CORAL : K_WHITE)
+                                 : (has ? (e_rec == REC_LOOP ? K_PULSE : K_BELL) : K_LINE);
+                cv_rect(x, cur ? 123 : 125, 4, cur ? 7 : (has ? 5 : 2), c);
+            }
+        }
+    }
 }
 
 /* =========================================================================
@@ -3206,12 +3284,17 @@ static void draw_main_space(void)
     ss_micro_text_c(64, 106, ETIME_NAME[proj.par[P_ETIME] % 6], K_ACC);
 
     /* Right: Shimmer plate chamber */
-    ss_round(126, 16, 104, 104, 8, e_frozen ? K_FROST_T : K_PANEL);
-    if (e_frozen) {
-        cv_rect(126, 16, 104, 1, K_FROST);
-        cv_rect(126, 119, 104, 1, K_FROST);
-        cv_rect(126, 16, 1, 104, K_FROST);
-        cv_rect(229, 16, 1, 104, K_FROST);
+    {
+        int32_t sg = (int32_t)(ui_shim_level >> 4);
+        uint16_t bgc = e_frozen ? K_FROST_T : ss_mix(K_PANEL, K_PAD_T, sg >> 1);
+        uint16_t bdc = e_frozen ? K_FROST : ss_mix(K_LINE, K_ACC, sg);
+        ss_round(126, 16, 104, 104, 8, bgc);
+        if (e_frozen || sg > 2) {
+            cv_rect(126, 16, 104, 1, bdc);
+            cv_rect(126, 119, 104, 1, bdc);
+            cv_rect(126, 16, 1, 104, bdc);
+            cv_rect(229, 16, 1, 104, bdc);
+        }
     }
     {
         int32_t stars = 8 + (proj.par[P_REVERB] / 5);
@@ -3559,8 +3642,21 @@ static void app_main(void)
             e_frozen ^= 1u;
             ui_flash_msg(e_frozen ? "FROZEN" : "THAWED");
         }
-        /* EDIT: tap = next chord now; hold 0.5 s = phrase recorder REC -> LOOP -> OFF */
-        if (pressed & (1u << BTN_EDIT)) { edit_down_ms = fm1_ms; edit_handled = 0; }
+        /* EDIT: tap = next chord now; SEL+EDIT = clear phrase; hold 0.5 s = REC -> LOOP -> OFF */
+        if (pressed & (1u << BTN_EDIT)) {
+            if (sel_down) {
+                sel_used = 1;
+                edit_handled = 1;
+                e_rec = REC_OFF;
+                e_rec_clear = 1;
+                ui_dirty = 1;
+                ui_sig_hdr = 0;
+                ui_flash_msg("PHRASE CLEARED");
+            } else {
+                edit_down_ms = fm1_ms;
+                edit_handled = 0;
+            }
+        }
         if ((fm1_in.buttons & (1u << BTN_EDIT)) && !edit_handled && (fm1_ms - edit_down_ms) >= 500u) {
             edit_handled = 1;
             if (e_rec == REC_OFF) {
@@ -3570,10 +3666,10 @@ static void app_main(void)
                 ui_flash_msg2("REC", "PLAY THE KEYS");
             } else if (e_rec == REC_ARM) {
                 e_rec = REC_LOOP;
+                ui_dirty = 1;
                 ui_flash_msg("LOOP");
             } else {
                 e_rec = REC_OFF;
-                e_rec_clear = 1;
                 ui_flash_msg("LOOP OFF");
             }
             ui_sig_hdr = 0;

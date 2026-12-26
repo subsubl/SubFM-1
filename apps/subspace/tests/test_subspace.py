@@ -61,7 +61,7 @@ static int32_t cv_oy = 0;
 
 static int stub_blit_calls = 0;
 static int stub_save_calls = 0;
-static uint8_t stub_store[1024];
+static uint8_t stub_store[4096];
 static uint32_t stub_store_len = 0;
 
 static inline uint16_t swap16(uint32_t c) { return (uint16_t)(((c >> 8) & 0xFFu) | ((c & 0xFFu) << 8)); }
@@ -289,6 +289,28 @@ int main(void) {
     stub_store[0] ^= 0xFF; /* corrupt magic */
     proj_load();
     assert(proj.piece == 0 && proj.magic == SS_PROJ_MAGIC);
+
+    /* 4b. Phrase persistence, REC_LOOP overdub, and piece sky palettes */
+    proj_defaults();
+    e_rec = REC_LOOP;
+    ev_note[ev_head] = 69;
+    ev_head = (uint8_t)((ev_head + 1u) & (SS_NEV - 1u));
+    live_drain();
+    assert(rec_note[0][0] == 69 || rec_note[1][0] == 69);
+    rec_note[5][0] = 74;
+    proj_save();
+    proj_defaults();
+    assert(rec_note[5][0] == 0);
+    proj_load();
+    assert(rec_note[5][0] == 74 && e_rec == REC_LOOP);
+    {
+        uint16_t sky0, sky4;
+        ui_update_grad_luts(0, 0);
+        sky0 = sky_lut[40];
+        ui_update_grad_luts(0, 4);
+        sky4 = sky_lut[40];
+        assert(sky0 != sky4);
+    }
 
     /* 5. Raw Q15 audio audit across all 8 pieces (~4s each) */
     for (i = 0; i < (int)SS_NPIECES; i++) {
